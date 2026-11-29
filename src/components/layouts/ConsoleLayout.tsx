@@ -1,4 +1,4 @@
-import { Star, Sprout, Gauge, Globe, FolderOpen, FileSignature, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2, ChevronDown } from 'lucide-react'
+import { Star, Sprout, Gauge, Globe, FolderOpen, FileSignature, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2, ChevronDown, BarChart3, Trophy, Wallet } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
@@ -26,16 +26,18 @@ interface EnlaceMenu {
 
 interface SeccionMenu {
   seccion: string
+  items: EnlaceMenu[]
   /**
    * Si la sección es un SUBMENÚ desplegable: rótulo e icono de la fila padre
    * que abre y cierra sus `items`. Sin esto, la sección se pinta como siempre:
    * título chico y sus enlaces debajo.
    *
-   * Existe para no gastar seis renglones del menú lateral en un solo módulo
-   * (Acuerdos Comerciales es medio menú para sus dos roles).
+   * Existe para no gastar varios renglones del menú lateral en un solo
+   * módulo. En el objeto literal va DESPUÉS de `items`: varios tests leen
+   * estos bloques con `/seccion: '…',\s*items: \[/` y un campo en medio los
+   * rompe (ver el comentario en «Gestión»).
    */
   submenu?: { label: string; icon: ReactNode }
-  items: EnlaceMenu[]
 }
 
 const enlaces: SeccionMenu[] = [
@@ -43,7 +45,7 @@ const enlaces: SeccionMenu[] = [
     { to: '/dashboard', label: 'Indicadores', end: true, icon: <Gauge className="h-5 w-5" /> },
     { to: '/dashboard/responsables', label: 'Seguimiento por cargo', icon: <Users className="h-5 w-5" /> },
     { to: '/dashboard/historial', label: 'Historial', icon: <History className="h-5 w-5" /> }
-  ]},
+  ], submenu: { label: 'Resultados', icon: <BarChart3 className="h-5 w-5" /> } },
   // Gran Cosecha va en SU sección y no dentro de «Resultados»: es un concurso
   // al que entra toda la empresa (presentan los trabajadores, dan seguimiento
   // los jueces), no una pantalla de indicadores.
@@ -62,7 +64,7 @@ const enlaces: SeccionMenu[] = [
     // así que el item tampoco se muestra a nadie más (no es un guard, es
     // sólo el menú: la ruta y la RLS siguen pidiendo lo mismo).
     { to: '/gran-cosecha/pagina', label: 'Página', icon: <Globe className="h-5 w-5" />, soloLider: true }
-  ]},
+  ], submenu: { label: 'Gran Cosecha', icon: <Trophy className="h-5 w-5" /> } },
   // La Mesa de Ayuda va en SU sección, sin `roles`: la abre cualquier
   // colaborador con sesión (reporta un caso desde su vista de sucursal) y
   // la vista de TI que gestiona la habilita el RLS, no el menú.
@@ -79,7 +81,7 @@ const enlaces: SeccionMenu[] = [
   // para el Coordinador y el Auditor este módulo es el menú entero, y seis
   // renglones fijos dejaban el resto de la barra sin aire. El submenú nace
   // abierto cuando el menú está parado en una de sus rutas.
-  { seccion: 'Comercial', submenu: { label: 'Acuerdos comerciales', icon: <Handshake className="h-5 w-5" /> }, items: [
+  { seccion: 'Comercial', items: [
     { to: '/acuerdos', label: 'Dashboard', end: true, icon: <Gauge className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
     { to: '/acuerdos/planos', label: 'Planos', icon: <Table2 className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
     { to: '/acuerdos/proveedores', label: 'Proveedores', icon: <Users className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
@@ -88,7 +90,7 @@ const enlaces: SeccionMenu[] = [
     { to: '/acuerdos/acuerdos', label: 'Acuerdos', icon: <FileSignature className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
     { to: '/acuerdos/calendario', label: 'Calendario', icon: <History className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
     { to: '/acuerdos/historial', label: 'Historial', icon: <FolderOpen className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] }
-  ]}
+  ], submenu: { label: 'Acuerdos comerciales', icon: <Handshake className="h-5 w-5" /> } }
 ]
 
 /**
@@ -241,7 +243,11 @@ function ConsoleLayoutInterna() {
         // cualquier tienda y es el ÚNICO que escribe (RLS
         // `menu_productos_gestion`); el Gerente de Sucursal lo mira.
         { to: '/menu-editor', label: 'Menús', icon: <BookOpen className="h-5 w-5" /> }
-      ]
+      ],
+      // OJO: el campo va DESPUÉS de `items` — `bonos-integracion.test.ts` y
+      // `tabuladorPaquetes-integracion.test.ts` leen el bloque con
+      // `/seccion: 'Gestión',\s*items: \[/` y un `submenu` en medio lo rompe.
+      submenu: { label: 'Gestión', icon: <Settings className="h-5 w-5" /> }
     },
     // COMPENSACIÓN: lo que es plata de RRHH, en SU bloque —mismo criterio
     // que «Gran Cosecha»—. Los DOS roles que lo gestionan entran por acá
@@ -255,7 +261,10 @@ function ConsoleLayoutInterna() {
         // Las cifras de Talento Humano: misma cerradura que los bonos
         // (cifra de sueldo) y los DOS roles los editan.
         { to: '/config/bonos/tabulador', label: 'Tabulador de paquetes', icon: <Table2 className="h-5 w-5" /> }
-      ]
+      ],
+      // Después de `items`: ver el comentario de «Gestión» (mismos tests
+      // leyendo el bloque de Compensación).
+      submenu: { label: 'Compensación', icon: <Wallet className="h-5 w-5" /> }
     }
   ] : profile && profile.rol === 'GERENTE_TH' ? [
     // El Gerente de Talento Humano no configura evaluaciones —por eso no ve
@@ -268,7 +277,8 @@ function ConsoleLayoutInterna() {
         // Mismo dueño que los bonos: el área de Talento Humano también
         // carga y consulta el tabulador de paquetes.
         { to: '/config/bonos/tabulador', label: 'Tabulador de paquetes', icon: <Table2 className="h-5 w-5" /> }
-      ]
+      ],
+      submenu: { label: 'Compensación', icon: <Wallet className="h-5 w-5" /> }
     }
   ] : profile && profile.rol === 'EVALUADOR' ? [
     // El evaluador no configura nada, pero sí necesita entrar a Módulos para
