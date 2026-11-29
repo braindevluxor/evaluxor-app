@@ -46,7 +46,7 @@ Los datos viven en `supabase/schema.sql`, bloque `bonos.sql` (tablas `bonos_carg
 
 ## Acuerdos comerciales
 
-Módulo en el menú (sección **Comercial**, ruta `/acuerdos`) para `COOR_ACU`, `AUD_EX` y `LÍDER` (que **sólo ve**):
+Módulo en el menú lateral (sección **Comercial**, ruta `/acuerdos`) para `COOR_ACU`, `AUD_EX` y `LÍDER` (que **sólo ve**): sus seis vistas —Dashboard, Planos, Proveedores, Acuerdos, Calendario y Historial— cuelgan de un **submenú desplegable «Acuerdos comerciales»**, que nace abierto cuando el menú está parado en alguna de ellas.
 
 - **Planos**: la imagen del piso de venta de cada sucursal con sus espacios —cabezal, góndola, checkout, verificador de precios, pantalla, publiposte, valla, exhibidor, microperforado…— posicionados en porcentaje, con un **semáforo de estado**: **rojo** si está disponible, **verde** si está ocupado y al día con sus cobros, **amarillo** si está ocupado pero con cobros vencidos sin pagar.
 - **Proveedores**: registro con color asignado solo; es el que marca al proveedor en la lista y a su espacio en el plano.
