@@ -99,6 +99,25 @@ describe('acuerdos comerciales · los permisos de la pantalla', () => {
   })
 })
 
+describe('acuerdos comerciales · los días de corte', () => {
+  const pagina = fuente('../pages/acuerdos/AcuerdosComerciales.tsx')
+  const datos = fuente('./data/acuerdos.ts')
+
+  it('el formulario los pide, el guardado los valida y la base los recibe', () => {
+    // La pantalla: el campo y el pase al guardado.
+    expect(pagina).toContain('Días de corte del cobro')
+    expect(pagina).toContain('dias_corte: formAcuerdo.dias_corte')
+    // La capa de datos: al menos uno, y todos de 1 a 31.
+    expect(datos).toContain('Marcá al menos un día de corte del cobro.')
+    expect(datos).toContain('Los días de corte van de 1 a 31.')
+    expect(datos).toContain('dias_corte: dias')
+    // Y la columna, con su forma, en el bloque del esquema.
+    const sql = bloqueSql('acuerdos-comerciales.sql')
+    expect(sql).toContain('dias_corte smallint[]')
+    expect(sql).toContain('acuerdo_corte_chk')
+  })
+})
+
 describe('acuerdos comerciales · el bloque en el esquema', () => {
   it('existe, con sus tablas, sus tres funciones de permiso y el bucket', () => {
     const sql = bloqueSql('acuerdos-comerciales.sql')

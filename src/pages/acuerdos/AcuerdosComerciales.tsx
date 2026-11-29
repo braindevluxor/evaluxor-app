@@ -72,6 +72,8 @@ const FORM_ACUERDO = {
   fecha_fin: '',
   monto: '',
   frecuencia: '',
+  /** Los días del mes en que se cobra (1 a 31), uno o varios. */
+  dias_corte: [] as number[],
   tipo_pago: ''
 }
 
@@ -181,6 +183,17 @@ export function AcuerdosPage() {
   const [guardandoAcuerdo, setGuardandoAcuerdo] = useState(false)
   /** Qué hacer con el contrato al guardar: subir uno nuevo, quitar el actual, o no tocar nada. */
   const [contrato, setContrato] = useState<ContratoElegido>(null)
+  /** El día que se está escribiendo para agregarlo como corte (1 a 31). */
+  const [diaCorte, setDiaCorte] = useState('')
+
+  /**
+   * Las fechas que vería el calendario con lo que hay en el formulario
+   * (incluidos los días de corte): es lo que se le muestra abajo del todo
+   * para que se vea el cronograma ANTES de guardar.
+   */
+  const fechasForm = formAcuerdo
+    ? fechasDeCobro(formAcuerdo.fecha_inicio, formAcuerdo.fecha_fin, formAcuerdo.frecuencia, formAcuerdo.dias_corte)
+    : []
 
   /** El contrato que YA tiene el acuerdo que se está editando (si hay). */
   const contratoActual = useMemo(
@@ -209,6 +222,7 @@ export function AcuerdosPage() {
   const abrirAcuerdo = (acuerdo?: AcuerdoConRelacion) => {
     setEditandoAcuerdo(acuerdo?.id ?? null)
     setContrato(null)
+    setDiaCorte('')
     setFormAcuerdo(
       acuerdo
         ? {
@@ -218,17 +232,37 @@ export function AcuerdosPage() {
             fecha_fin: acuerdo.fecha_fin,
             monto: String(acuerdo.monto_usd).replace('.', ','),
             frecuencia: acuerdo.frecuencia,
+            dias_corte: acuerdo.dias_corte ? [...acuerdo.dias_corte] : [],
             tipo_pago: acuerdo.tipo_pago
           }
         : { ...FORM_ACUERDO }
     )
   }
 
+  /** Agrega el día escrito como corte (1 a 31, sin repetir, siempre ordenado). */
+  const agregarDiaCorte = () => {
+    const d = Number(diaCorte)
+    if (!Number.isInteger(d) || d < 1 || d > 31) {
+      avisar('El día de corte va de 1 a 31.', 'error')
+      return
+    }
+    setFormAcuerdo((f) =>
+      f && !f.dias_corte.includes(d) ? { ...f, dias_corte: [...f.dias_corte, d].sort((a, b) => a - b) } : f
+    )
+    setDiaCorte('')
+  }
+
+  const quitarDiaCorte = (d: number) =>
+    setFormAcuerdo((f) => (f ? { ...f, dias_corte: f.dias_corte.filter((x) => x !== d) } : f))
+
   const guardarFormAcuerdo = async (e: FormEvent) => {
     e.preventDefault()
     if (!formAcuerdo) return
     const monto = Number(formAcuerdo.monto.replace(/\./g, '').replace(',', '.'))
     try {
+      if (!formAcuerdo.dias_corte.length) {
+        throw new Error('Marcá al menos un día de corte del cobro.')
+      }
       if (
         haySolape(
           acuerdos,
@@ -249,6 +283,7 @@ export function AcuerdosPage() {
         fecha_fin: formAcuerdo.fecha_fin,
         monto_usd: monto,
         frecuencia: formAcuerdo.frecuencia,
+        dias_corte: formAcuerdo.dias_corte,
         tipo_pago: formAcuerdo.tipo_pago
       })
       // El contrato se sube DESPUÉS, porque la carpeta necesita el id.
@@ -652,7 +687,12 @@ export function AcuerdosPage() {
                         <td className="px-4 py-3 text-right font-bold tabular-nums text-slate-900">
                           {usd(a.monto_usd)}
                         </td>
-                        <td className="px-4 py-3 text-xs text-slate-600">{a.frecuencia}</td>
+                        <td className="px-4 py-3 text-xs text-slate-600">
+                          {a.frecuencia}
+                          {a.dias_corte?.length ? (
+                            <span className="block text-slate-400">corte día {a.dias_corte.join(', ')}</span>
+                          ) : null}
+                        </td>
                         <td className="px-4 py-3 text-xs text-slate-600">{a.tipo_pago}</td>
                         <td className="px-4 py-3">
                           <Badge
@@ -894,6 +934,70 @@ export function AcuerdosPage() {
               />
             </div>
 
+            {/* LOS DÍAS DE CORTE: el día de cada mes en que se cobra. Es el
+                contexto de la modalidad —junto con la frecuencia y el monto
+                único— con el que el calendario arma el cronograma. */}
+            <Field
+              label="Días de corte del cobro"
+              hint="Se repiten en cada mes entre inicio y fin. Si un corte cae sábado o domingo, el cobro es el viernes anterior."
+            >
+              <div className="space-y-2">
+                <div className="flex gap-2">
+                  <Input
+                    type="number"
+                    min={1}
+                    max={31}
+                    inputMode="numeric"
+                    value={diaCorte}
+                    onChange={(e) => setDiaCorte(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        agregarDiaCorte()
+                      }
+                    }}
+                    placeholder="Ej: 25"
+                    aria-label="Día del mes en que se cobra"
+                    className="flex-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={agregarDiaCorte}
+                    className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-50 cursor-pointer"
+                    title="Agregar día de corte"
+                    aria-label="Agregar día de corte"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+                {formAcuerdo.dias_corte.length ? (
+                  <ul className="flex flex-wrap gap-2">
+                    {formAcuerdo.dias_corte.map((d) => (
+                      <li
+                        key={d}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-primary-50 px-2.5 py-1 text-xs font-bold text-primary-900"
+                      >
+                        Día {d}
+                        <button
+                          type="button"
+                          onClick={() => quitarDiaCorte(d)}
+                          aria-label={`Quitar el día ${d}`}
+                          title={`Quitar el día ${d}`}
+                          className="grid h-4 w-4 place-items-center rounded-full text-primary-700 hover:bg-primary-100 cursor-pointer"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="rounded-xl bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">
+                    Sin días de corte el acuerdo no se puede guardar: son los días de cada mes en que se cobra.
+                  </p>
+                )}
+              </div>
+            </Field>
+
             {/* EL CONTRATO ADJUNTO: se sube al guardar (PDF o imagen). */}
             <Field
               label="Contrato (adjunto)"
@@ -947,11 +1051,12 @@ export function AcuerdosPage() {
             </Field>
 
             <p className="rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
-              Con estas fechas y frecuencia se generan {fechasDeCobro(formAcuerdo.fecha_inicio, formAcuerdo.fecha_fin, formAcuerdo.frecuencia).length}{' '}
-              {fechasDeCobro(formAcuerdo.fecha_inicio, formAcuerdo.fecha_fin, formAcuerdo.frecuencia).length === 1
-                ? 'fecha de cobro'
-                : 'fechas de cobro'}{' '}
-              en el calendario.
+              {fechasForm.length
+                ? `Con estos días de corte se generan ${fechasForm.length} ${fechasForm.length === 1 ? 'fecha' : 'fechas'} de cobro en el calendario: ${fechasForm
+                    .slice(0, 4)
+                    .map(fechaCorta)
+                    .join(' · ')}${fechasForm.length > 4 ? ' …' : ''}`
+                : 'Sin fechas de cobro todavía: completá inicio, fin y al menos un día de corte.'}
             </p>
           </form>
         ) : null}

@@ -326,6 +326,59 @@ describe('acuerdos-comerciales.sql · la forma', () => {
   })
 })
 
+describe('acuerdos-comerciales.sql · los días de corte', () => {
+  it('la columna guarda enteros de 1 a 31 y afuera de ese rango no entra', async () => {
+    const cols = await db.query<{ column_name: string }>(
+      `select column_name from information_schema.columns
+        where table_schema = 'public' and table_name = 'acuerdo_comercial'`
+    )
+    expect(cols.rows.map((c) => c.column_name)).toContain('dias_corte')
+
+    await conRol(COOR, async () => {
+      // Un corte válido se guarda tal cual.
+      const creado = await db.query<{ id: string }>(
+        `insert into public.acuerdo_comercial (espacio_id, proveedor_id, fecha_inicio, fecha_fin, monto_usd, frecuencia, dias_corte, tipo_pago)
+         values ((select id from public.acuerdo_espacio limit 1), (select id from public.acuerdo_proveedor limit 1),
+                 '2026-06-01', '2026-08-31', 90, 'Trimestral', array[15, 25]::smallint[], 'Factura')
+         returning id`
+      )
+      const guardado = await db.query<{ dias_corte: number[] | null }>(
+        `select dias_corte from public.acuerdo_comercial where id = $1`,
+        [creado.rows[0].id]
+      )
+      expect(guardado.rows[0].dias_corte).toEqual([15, 25])
+
+      // 60 no es día de ningún mes: lo rechaza la forma (acuerdo_corte_chk).
+      await expect(
+        db.query(
+          `insert into public.acuerdo_comercial (espacio_id, proveedor_id, fecha_inicio, fecha_fin, monto_usd, frecuencia, dias_corte, tipo_pago)
+           values ((select id from public.acuerdo_espacio limit 1), (select id from public.acuerdo_proveedor limit 1),
+                   '2026-09-01', '2026-11-30', 90, 'Trimestral', array[60]::smallint[], 'Factura')`
+        )
+      ).rejects.toThrow(/acuerdo_corte_chk|check/i)
+
+      // Y sin columna (acuerdo viejo) todo sigue funcionando: es `null`.
+      const sinCorte = await db.query<{ id: string }>(
+        `insert into public.acuerdo_comercial (espacio_id, proveedor_id, fecha_inicio, fecha_fin, monto_usd, frecuencia, tipo_pago)
+         values ((select id from public.acuerdo_espacio limit 1), (select id from public.acuerdo_proveedor limit 1),
+                 '2026-12-01', '2026-12-31', 45, 'Mensual', 'Factura')
+         returning id`
+      )
+      const viejo = await db.query<{ dias_corte: number[] | null }>(
+        `select dias_corte from public.acuerdo_comercial where id = $1`,
+        [sinCorte.rows[0].id]
+      )
+      expect(viejo.rows[0].dias_corte).toBeNull()
+
+      // Limpio: los demás describes cuentan acuerdos como hasta ahora.
+      await db.query(
+        `delete from public.acuerdo_comercial where id in ($1, $2)`,
+        [creado.rows[0].id, sinCorte.rows[0].id]
+      )
+    })
+  })
+})
+
 describe('acuerdos-comerciales.sql · el contrato adjunto', () => {
   it('la tabla guarda la ruta del contrato, vacía si no hay', async () => {
     const cols = await db.query<{ column_name: string }>(

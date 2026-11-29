@@ -34,10 +34,13 @@ type Item = {
  * pintan de ROJO (mora — se calcula con `enMora`, no se guarda) y las
  * futuras quedan neutras.
  *
- * Las fechas salen de `fecha_inicio + frecuencia` (`fechasDeCobros`), así
- * que el calendario no necesita que nadie genere renglones: sólo lo cobrado
- * está en la base. El AUD_EX es el único que registra cobros y sube el
- * comprobante (PDF o imagen), y el Líder sólo mira.
+ * Las fechas salen de los DÍAS DE CORTE del acuerdo —se repiten en cada
+ * mes y si caen en fin de semana el cobro baja al viernes anterior
+ * (`fechasDeCobro`)—; los acuerdos viejos siguen derivándolas de
+ * `fecha_inicio + frecuencia`. Así el calendario no necesita que nadie
+ * genere renglones: sólo lo cobrado está en la base. El AUD_EX es el
+ * único que registra cobros y sube el comprobante (PDF o imagen), y el
+ * Líder sólo mira.
  */
 export function CalendarioAcuerdos({
   acuerdos,
@@ -80,7 +83,7 @@ export function CalendarioAcuerdos({
     const mapa = new Map<string, Item[]>()
     for (const a of acuerdos) {
       if (!vigente(a, hoy)) continue
-      for (const fecha of fechasDeCobro(a.fecha_inicio, a.fecha_fin, a.frecuencia)) {
+      for (const fecha of fechasDeCobro(a.fecha_inicio, a.fecha_fin, a.frecuencia, a.dias_corte)) {
         const cobro = cobrosPorFecha.get(`${a.id}|${fecha}`) ?? null
         const lista = mapa.get(fecha) ?? []
         lista.push({ fecha, acuerdo: a, cobro })
@@ -273,8 +276,9 @@ export function CalendarioAcuerdos({
                       </span>
                     </div>
                     <p className="mt-1 text-[11px] text-slate-500">
-                      {it.acuerdo.frecuencia} · {it.acuerdo.tipo_pago} ·{' '}
-                      {it.acuerdo.espacio?.codigo ?? '—'}
+                      {it.acuerdo.frecuencia}
+                      {it.acuerdo.dias_corte?.length ? ` · corte día ${it.acuerdo.dias_corte.join(', ')}` : ''} ·{' '}
+                      {it.acuerdo.tipo_pago} · {it.acuerdo.espacio?.codigo ?? '—'}
                     </p>
 
                     {it.cobro ? (

@@ -7590,10 +7590,13 @@ create index if not exists idx_acuerdo_espacio_sucursal on public.acuerdo_espaci
 
 -- ----------------------------------------------------------------------------
 -- EL ACUERDO COMERCIAL: entre MERCADO (el espacio) y PROVEEDOR.
--- El MONTO es en DÓLARES y la frecuencia viene del catálogo; el solape de
--- fechas en un mismo espacio lo valida la pantalla (dos acuerdos del mismo
--- espacio no pueden cruzarse en el tiempo). `contrato` es la RUTA del
--- archivo adjunto en el bucket (`contratos/…`), si se cargó uno.
+-- El MONTO es en DÓLARES —uno solo por acuerdo, el que se cobra en cada
+-- corte—, la frecuencia viene del catálogo y los DÍAS DE CORTE dicen en qué
+-- día de cada mes se cobra (con el viernes anterior si cae en fin de
+-- semana). El solape de fechas en un mismo espacio lo valida la pantalla
+-- (dos acuerdos del mismo espacio no pueden cruzarse en el tiempo).
+-- `contrato` es la RUTA del archivo adjunto en el bucket (`contratos/…`),
+-- si se cargó uno.
 -- ----------------------------------------------------------------------------
 create table if not exists public.acuerdo_comercial (
   id uuid primary key default gen_random_uuid(),
@@ -7603,6 +7606,11 @@ create table if not exists public.acuerdo_comercial (
   fecha_fin date not null,
   monto_usd numeric not null check (monto_usd > 0),
   frecuencia text not null,
+  -- Los DÍAS DE CORTE del cobro (1 a 31, uno o varios): el calendario los
+  -- repite en cada mes entre fecha_inicio y fecha_fin y, si caen sábado o
+  -- domingo, el cobro baja al viernes anterior. `null` = acuerdo viejo, que
+  -- sigue derivando sus fechas de `fecha_inicio + frecuencia`.
+  dias_corte smallint[],
   tipo_pago text not null,
   contrato text,
   activo boolean not null default true,
@@ -7615,6 +7623,27 @@ create table if not exists public.acuerdo_comercial (
 -- Compatibilidad: si la tabla se creó antes del contrato adjunto, se agrega
 -- la columna. Idempotente.
 alter table public.acuerdo_comercial add column if not exists contrato text;
+
+-- Compatibilidad: lo mismo para los días de corte del cobro. Idempotente.
+alter table public.acuerdo_comercial add column if not exists dias_corte smallint[];
+
+-- LA FORMA de los días de corte: enteros de 1 a 31 (o nada). Va con guarda
+-- porque en las bases donde la tabla ya existía el `create table` no corre
+-- y la columna llega sólo por el `alter` de arriba.
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'acuerdo_corte_chk'
+      and conrelid = 'public.acuerdo_comercial'::regclass
+  ) then
+    alter table public.acuerdo_comercial
+      add constraint acuerdo_corte_chk
+      check (dias_corte is null or dias_corte <@ array[
+        1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+      ]::smallint[]);
+  end if;
+end $$;
 
 create index if not exists idx_acuerdo_espacio_fechas
   on public.acuerdo_comercial (espacio_id, fecha_inicio, fecha_fin);

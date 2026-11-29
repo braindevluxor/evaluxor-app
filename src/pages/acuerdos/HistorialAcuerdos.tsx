@@ -56,7 +56,7 @@ export function HistorialAcuerdos({
   }, [acuerdos, sucursal, proveedor, estado])
 
   const cumplimiento = (a: AcuerdoConRelacion) => {
-    const fechas = fechasDeCobro(a.fecha_inicio, a.fecha_fin, a.frecuencia)
+    const fechas = fechasDeCobro(a.fecha_inicio, a.fecha_fin, a.frecuencia, a.dias_corte)
     const cobradas = cobrosDe.get(a.id) ?? 0
     return { cobradas, total: fechas.length, pct: porcentaje(cobradas, fechas.length) }
   }

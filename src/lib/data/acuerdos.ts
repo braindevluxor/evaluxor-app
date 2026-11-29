@@ -71,6 +71,13 @@ export interface Acuerdo {
   fecha_fin: string
   monto_usd: number
   frecuencia: string
+  /**
+   * Los DÍAS DE CORTE del cobro (1 a 31, uno o varios): el calendario los
+   * repite en cada mes de la duración y, si caen sábado o domingo, cobra el
+   * viernes anterior. `null` = acuerdo viejo, que sigue derivando sus
+   * fechas de `fecha_inicio + frecuencia`.
+   */
+  dias_corte: number[] | null
   tipo_pago: string
   /** Ruta del contrato adjunto en el bucket (`contratos/…`), si hay. */
   contrato: string | null
@@ -358,7 +365,7 @@ export async function listarAcuerdos(): Promise<AcuerdoConRelacion[]> {
   const { data, error } = await supabase
     .from('acuerdo_comercial')
     .select(
-      'id, espacio_id, proveedor_id, fecha_inicio, fecha_fin, monto_usd, frecuencia, tipo_pago, contrato, created_at, activo, espacio:acuerdo_espacio(id, codigo, detalle, sucursal_id, tipo_id), proveedor:acuerdo_proveedor(id, nombre, color)'
+      'id, espacio_id, proveedor_id, fecha_inicio, fecha_fin, monto_usd, frecuencia, dias_corte, tipo_pago, contrato, created_at, activo, espacio:acuerdo_espacio(id, codigo, detalle, sucursal_id, tipo_id), proveedor:acuerdo_proveedor(id, nombre, color)'
     )
     .order('fecha_inicio', { ascending: false })
   if (error) throw error
@@ -373,6 +380,8 @@ export async function guardarAcuerdo(entrada: {
   fecha_fin: string
   monto_usd: number
   frecuencia: string
+  /** Un día de corte como mínimo: sin ellos el cobro no tendría fechas propias. */
+  dias_corte: number[]
   tipo_pago: string
 }): Promise<string> {
   if (!entrada.espacio_id) throw new Error('Elegí el espacio del piso de venta.')
@@ -384,6 +393,13 @@ export async function guardarAcuerdo(entrada: {
   if (!(entrada.monto_usd > 0)) throw new Error('El monto de renta tiene que ser mayor que cero.')
   if (!entrada.frecuencia) throw new Error('Elegí la frecuencia de pago.')
   if (!entrada.tipo_pago) throw new Error('Elegí el tipo de pago.')
+  const dias = [...new Set(entrada.dias_corte)].sort((a, b) => a - b)
+  if (!dias.length) throw new Error('Marcá al menos un día de corte del cobro.')
+  for (const d of dias) {
+    if (!Number.isInteger(d) || d < 1 || d > 31) {
+      throw new Error('Los días de corte van de 1 a 31.')
+    }
+  }
 
   const cuerpo = {
     espacio_id: entrada.espacio_id,
@@ -392,6 +408,7 @@ export async function guardarAcuerdo(entrada: {
     fecha_fin: entrada.fecha_fin,
     monto_usd: entrada.monto_usd,
     frecuencia: entrada.frecuencia,
+    dias_corte: dias,
     tipo_pago: entrada.tipo_pago,
     updated_at: new Date().toISOString()
   }
