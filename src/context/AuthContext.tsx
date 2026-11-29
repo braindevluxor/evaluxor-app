@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { isAuthRetryableFetchError, type Session } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
+import { avisar } from '../lib/aviso'
 import { emailPorUsuario, intentoLogin } from '../lib/data/usuarios'
 import { factorsTotpActivos } from '../lib/mfa'
-import { guardarMfaCache, leerMfaCache, limpiarMfaCache } from '../lib/mfaEstado'
+import { guardarMfaCache, generacionMfa, leerMfaCache, limpiarMfaCache } from '../lib/mfaEstado'
 import type { Profile, Rol } from '../lib/types'
 
 const PROFILE_KEY = 'evaluxor.profile'
@@ -138,6 +139,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * no de la sesión, y solo se invalida al enrolar/verificar/desactivar el TOTP.
    */
   const requiereNivel2 = useCallback(async (usuario: string): Promise<boolean> => {
+    const generacion = generacionMfa()
     const cacheado = leerMfaCache(usuario)
     if (cacheado !== null) return cacheado
     try {
@@ -152,7 +154,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Vencido: no se cachea nada, así la próxima carga vuelve a preguntarlo.
       if (esVencido(authLevel)) return false
       const pendiente = authLevel.data?.currentLevel !== 'aal2' && authLevel.data?.nextLevel === 'aal2'
-      guardarMfaCache(usuario, pendiente)
+      // Si la caché se tiró mientras esperábamos (el usuario acababa de
+      // verificar o de desactivar el TOTP), este resultado quedó viejo y NO se
+      // guarda: sería escribir «falta el segundo factor» después de haberlo
+      // completado, y esa entrada envenenada volvería a pedir el código en
+      // cada carga durante el TTL.
+      if (generacion === generacionMfa()) guardarMfaCache(usuario, pendiente)
       return pendiente
     } catch {
       // No se cachea el fallo: se reintenta en la próxima carga.
@@ -170,12 +177,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data, error } = res
     if (error || !data) return null
     const p = data as Profile
+    // CONGELADO: la cuenta dejó de estar activa (Config → Usuarios, botón de
+    // la nieve). La sesión ya no sirve y se cierra ACÁ, en el próximo
+    // movimiento —recarga o refresco de token—: sin esto, el que estaba
+    // adentro seguía trabajando hasta que se fuera solo.
+    if (!p.activo) {
+      avisar('Tu cuenta fue congelada: cerramos tu sesión. Hablá con el Líder.', 'aviso')
+      // Con red se revoca el token de refresco (global); sin red, al menos
+      // se limpia la sesión de ESTE navegador.
+      await supabase.auth
+        .signOut()
+        .catch(() => supabase.auth.signOut({ scope: 'local' }).catch(() => undefined))
+      setSession(null)
+      setProfile(null)
+      guardarPerfil(null)
+      setPerfilListo(true)
+      limpiarMfaCache()
+      return null
+    }
     setProfile(p)
     guardarPerfil(p)
     return p
   }, [])
 
   const procesarSesion = useCallback(async (s: Session | null) => {
+    // La caché de MFA con la que este cálculo va a arrancar. Si mientras está
+    // en vuelo alguien tira la caché (el usuario completó el TOTP, o lo
+    // desactivó), el resultado es VIEJO: se calculó con el nivel de antes y
+    // aplicarlo pondría `totpPendiente` en true con la sesión ya verificada.
+    const generacion = generacionMfa()
     setSession(s)
     if (!s) {
       setTotpPendiente(false)
@@ -203,6 +233,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // luego `await cargarPerfil()`), así que la pantalla de arranque pagaba las
     // dos esperas sumadas en vez de la más lenta.
     const [pend] = await Promise.all([requiereNivel2(s.user.id), cargarPerfil(s.user.id)])
+    // La caché de MFA se tiró mientras este cálculo estaba en vuelo: el
+    // `pend` de acá se calculó con el nivel de ANTES de verificar (o de
+    // desactivar) el TOTP y ya no sirve. El código que la tiró dejó el estado
+    // derecho —`verificarTotp` pone `totpPendiente` en false y recarga el
+    // perfil—, así que este veredicto se descarta entero: aplicarlo con el
+    // perfil ya cargado dejaba la sesión en contradicción (sesión y perfil
+    // llenos con `totpPendiente` en true) y hacía pelear a /login con
+    // RequireAuth en bucle: pantalla parpadeando y «Maximum update depth
+    // exceeded» en la consola. El perfil de arriba sí se conserva.
+    if (generacion !== generacionMfa()) {
+      setPerfilListo(true)
+      return
+    }
     setTotpPendiente(pend)
     if (pend) {
       // Cuenta con MFA y sesión sin segundo factor: el perfil se borra para que

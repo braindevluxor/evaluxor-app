@@ -33,14 +33,8 @@ const ItemsPage = lazy(() => import('./pages/config/Items').then((m) => ({ defau
 const UsuariosPage = lazy(() => import('./pages/config/Usuarios').then((m) => ({ default: m.UsuariosPage })))
 // Bonos por desempeño: qué cargos gozan de bono y el pago de los mismos.
 const BonosPage = lazy(() => import('./pages/config/Bonos').then((m) => ({ default: m.BonosPage })))
-// Programas de bonificación: de dónde sale la nota del bono (módulos de
-// evaluación o actividades propias). Separado de la pantalla de Módulos y
-// con la MISMA cerradura que los bonos.
-const ProgramasBonosPage = lazy(() =>
-  import('./pages/config/ProgramasBonos').then((m) => ({ default: m.ProgramasPage }))
-)
-// El tabulador de paquetes: la consulta del Excel de Talento Humano —sólo
-// lectura—, con la misma cerradura que los bonos.
+// Tabulador de paquetes: las cifras de Talento Humano por cargo, en BS y
+// USD, con la MISMA cerradura que los bonos.
 const TabuladorPaquetesPage = lazy(() =>
   import('./pages/config/TabuladorPaquetes').then((m) => ({ default: m.TabuladorPaquetesPage }))
 )
@@ -54,6 +48,11 @@ const GranCosechaPage = lazy(() => import('./pages/GranCosecha').then((m) => ({ 
 // guard de ruta, así que la pantalla se abre igual para las dos vistas.
 const HelpdeskPage = lazy(() =>
   import('./pages/helpdesk/Helpdesk').then((m) => ({ default: m.HelpdeskPage }))
+)
+// Acuerdos Comerciales: alquiler de espacios del piso de venta. Sólo lo
+// entran sus TRES roles (el Líder, que sólo ve).
+const AcuerdosPage = lazy(() =>
+  import('./pages/acuerdos/AcuerdosComerciales').then((m) => ({ default: m.AcuerdosPage }))
 )
 // La página pública (/gran-cosecha.html) vista desde la consola: sólo el
 // Líder la abre —la misma cerradura que su item de menú y su RLS—.
@@ -175,18 +174,6 @@ function Rutas() {
                       }
                     />
                     <Route path="/pendiente" element={<RequireSesion><PendientePage /></RequireSesion>} />
-
-                    {/* Mesa de Ayuda: con sesión alcanza. La vista de TI
-                        (asignar, estados, prioridad) la habilita el RLS
-                        con `es_lider()`; el resto ve la de sucursal. */}
-                    <Route
-                      path="/helpdesk"
-                      element={
-                        <RequireAuth>
-                          <HelpdeskPage />
-                        </RequireAuth>
-                      }
-                    />
 
                     <Route
                       path="/evaluar"
@@ -366,21 +353,9 @@ function Rutas() {
                           </RequireRol>
                         }
                       />
-                      {/* Programas de bonificación: misma cerradura que los
-                          bonos (ruta + RLS `puede_bonos`), pero pantalla
-                          aparte: los MÓDULOS no se tocan acá. */}
-                      <Route
-                        path="/config/programas-bono"
-                        element={
-                          <RequireRol roles={['LIDER', 'GERENTE_TH']}>
-                            <ProgramasBonosPage />
-                          </RequireRol>
-                        }
-                      />
                       {/* Tabulador de paquetes: MISMA cerradura que los
                           bonos (ruta + RLS `puede_bonos`), porque también
-                          es una cifra de sueldo. Sólo consulta: los números
-                          se ajustan en el Excel y se importan con SQL. */}
+                          es una cifra de sueldo. Los DOS roles lo editan. */}
                       <Route
                         path="/config/bonos/tabulador"
                         element={
@@ -393,11 +368,42 @@ function Rutas() {
                           lleva `RequireRol`. Va adentro de la consola para que
                           se vea con su barra y su menú, igual que el resto. */}
                       <Route path="/perfil" element={<PerfilPage />} />
-                      {/* Gran Cosecha es de TODA la empresa: cualquiera con
-                          sesión presenta su proyecto y cualquiera lo mira; el
-                          seguimiento lo dan los jueces, que entra por el mismo
-                          RLS (`puede_gran_cosecha`) que pide el menú. */}
-                      <Route path="/gran-cosecha/proyectos" element={<GranCosechaPage />} />
+                      {/* Mesa de Ayuda: con sesión alcanza — la vista de TI
+                          (asignar, estados, prioridad) la habilita el RLS con
+                          `es_lider()`; el resto ve la de sucursal. Vive DENTRO
+                          de la consola para usar SU barra lateral y su barra
+                          superior (ahí cuelga el cambio de vista por
+                          PortalCabecera), como cualquier otra pantalla. */}
+                      <Route path="/helpdesk" element={<HelpdeskPage />} />
+                      {/* Acuerdos Comerciales: los TRES roles del módulo
+                          (el Líder sólo ve) y la RLS vuelve a pedir lo mismo
+                          con `puede_ver_acuerdos()`. Cada vista es su propia
+                          ruta (el menú lateral enlaza a todas) y así recargar
+                          no pierde la pantalla. */}
+                      <Route
+                        path="/acuerdos/*"
+                        element={
+                          <RequireRol roles={['LIDER', 'COOR_ACU', 'AUD_EX']}>
+                            <AcuerdosPage />
+                          </RequireRol>
+                        }
+                      />
+                      {/* Gran Cosecha es de TODA la empresa MENOS el
+                          Gerente de Sucursal: ese rol no ve los proyectos ni
+                          por el menú ni por la dirección (RequireRol lo
+                          manda a su casa). El resto presenta y mira; el
+                          seguimiento lo dan los jueces, que entran por el
+                          mismo RLS (`puede_gran_cosecha`) que pide el menú.
+                          El grupo ya trae RequireAuth, que es quien manda al
+                          SIN_ROL a /pendiente. */}
+                      <Route
+                        path="/gran-cosecha/proyectos"
+                        element={
+                          <RequireRol roles={['LIDER', 'EVALUADOR', 'GERENTE_C', 'GERENTE_TH', 'JUEZ']}>
+                            <GranCosechaPage />
+                          </RequireRol>
+                        }
+                      />
                       {/* Todo lo que publica /gran-cosecha.html —hero,
                           premios, fotos y las tarjetas de los participantes—:
                           lo edita sólo el Líder (`SoloLider` en la ruta, el
@@ -410,10 +416,11 @@ function Rutas() {
                           </SoloLider>
                         }
                       />
-                      {/* El menú de la sucursal: lo llena su encargado
-                          (Gerente de Sucursal) o el Líder de cualquier
-                          tienda; la RLS (`es_encargado_menu`) vuelve a pedir
-                          lo mismo fila por fila. */}
+                      {/* El menú de la sucursal: lo carga y lo modifica el
+                          Líder de cualquier tienda. El Gerente de Sucursal
+                          entra a verlo en SÓLO LECTURA —la RLS
+                          (`menu_productos_gestion`) escribe sólo con
+                          `es_lider()`—. */}
                       <Route
                         path="/menu-editor"
                         element={

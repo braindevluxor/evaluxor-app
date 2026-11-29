@@ -72,7 +72,7 @@ create table if not exists public.profiles (
   usuario text not null default '',
   nombre text not null default '',
   rol text not null default 'SIN_ROL'
-    check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH')),
+    check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','GERENTE_TI','TECNICO_TI','COOR_ACU','AUD_EX')),
   -- La FK a `sucursales` va DESPUES de crear las dos tablas: se referencian
   -- entre si y con la FK en linea la segunda en aparecer fallaria.
   sucursal_id uuid,
@@ -209,7 +209,7 @@ create table if not exists public.invitaciones (
   id uuid primary key default gen_random_uuid(),
   email text not null,
   usuario text not null,
-  rol text not null check (rol in ('LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH')),
+  rol text not null check (rol in ('LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','GERENTE_TI','TECNICO_TI','COOR_ACU','AUD_EX')),
   sucursal_id uuid references public.sucursales(id) on delete set null,
   token text not null unique default gen_random_uuid()::text,
   usado boolean not null default false,
@@ -4312,11 +4312,11 @@ create policy departamentos_centralizados_select on public.departamentos_central
 drop policy if exists "departamentos_centralizados_lider" on public.departamentos_centralizados;
 create policy departamentos_centralizados_lider on public.departamentos_centralizados for all using (public.es_lider()) with check (public.es_lider());
 
--- storage.objects (29 políticas: 11 distintas de fotos, cada una re-declarada
+-- storage.objects (33 políticas: 11 distintas de fotos, cada una re-declarada
 -- por el bloque que la trae y por `reactivar-politicas.sql` —7 de evidencias
--- e incidencias + 4 de la pre-entrega—, y 7 que sólo se declaran en su
--- propio bloque: 3 de la Gran Cosecha (la página y las fotos de proyecto) y
--- 2 del menú y 2 de fotos de módulos)
+-- e incidencias + 4 de la pre-entrega—, y 11 que sólo se declaran en su
+-- propio bloque: 3 de la Gran Cosecha (la página y las fotos de proyecto),
+-- 2 del menú, 2 de fotos de módulos y 4 de Acuerdos Comerciales)
 -- (storage.objects ya tiene RLS; solo se reponen sus polÃ­ticas)
 drop policy if exists "evidencias_select" on storage.objects;
 create policy "evidencias_select" on storage.objects for select to authenticated using (bucket_id = 'evidencias');
@@ -4841,7 +4841,7 @@ order by c.relrowsecurity, n.nspname || '.' || c.relname;
 -- ----------------------------------------------------------------------------
 -- 2) Las politicas del repo, una por fila
 -- ----------------------------------------------------------------------------
--- Si esta consulta NO devuelve filas, estan las 69. Cada fila que aparezca es
+-- Si esta consulta NO devuelve filas, estan las 70. Cada fila que aparezca es
 -- una politica que falta: se creo la tabla pero no su regla, y queda abierta o
 -- inaccesible segun el caso.
 with esperadas (politica, tabla) as (
@@ -4912,7 +4912,8 @@ with esperadas (politica, tabla) as (
     ('gran_cosecha_pagina_fotos_select', 'storage.objects'),
     ('gran_cosecha_pagina_fotos_lider', 'storage.objects'),
     ('gran_cosecha_fotos_proyecto', 'storage.objects'),
-    ('menu_productos_encargado', 'public.menu_productos'),
+    ('menu_productos_select', 'public.menu_productos'),
+    ('menu_productos_gestion', 'public.menu_productos'),
     ('menu_fotos_select', 'storage.objects'),
     ('menu_fotos_encargado', 'storage.objects')
 )
@@ -5673,88 +5674,6 @@ end $$;
 revoke execute on function public.puede_bonos() from public, anon;
 grant execute on function public.puede_bonos() to authenticated;
 
--- Archivo consolidado: bono-tabulador.sql
--- ###########################################################################
--- ============================================================================
--- TABULADOR DE PAQUETES: EL EXCEL DE TALENTO HUMANO, EN LA CONSOLA
---
--- `TABULADOR ESTRCII LUXOR` viene de Excel con DOS hojas —OFICINA y
--- SUCURSALES— y, por cada cargo, la plantilla propuesta, el salario y el
--- desglose de bonos que componen el PAQUETE APROBADO. La pantalla es de
--- SÓLO LECTURA: los números se ajustan en el Excel y se reemplazan pegando
--- el SQL que genera `scripts/generar_tabulador_paquetes.py`, así que acá NO
--- hay política de escritura — ni la consola ni ninguna sesión modifican
--- una cifra de sueldo desde la app.
---
--- Cifras de sueldo: la MISMA cerradura que el resto de los bonos,
--- `puede_bonos()` (LÍDER y GERENTE TH), y `anon` sin privilegio de tabla.
---
--- Cada fila guarda sus componentes en `componentes` (jsonb) porque las dos
--- hojas no traen las MISMAS columnas —OFICINA lleva observaciones,
--- SUCURSALES trae «diario»— y porque un ajuste puede sumar o quitar
--- columnas sin rehacer el esquema. Lo que se busca, filtra y ordena
--- (cargo, departamento, salario, paquete) va como columna propia.
---
--- Aplicar en el SQL Editor de Supabase. Idempotente: se puede correr de
--- nuevo. El import de datos (DELETE + INSERT) vive en el SQL generado,
--- aparte.
--- ============================================================================
-
-create table if not exists public.bono_tabulador_paquete (
-  id bigint generated always as identity primary key,
-  -- La hoja del Excel: se consulta por separado (Oficina / Sucursales).
-  hoja text not null check (hoja in ('OFICINA', 'SUCURSALES')),
-  codigo text not null default '',
-  cargo text not null default '',
-  departamento text not null default '',
-  dependencia text not null default '',
-  -- Plazas del puesto, salario y paquete aprobado: las tres cifras que la
-  -- tabla principal muestra siempre; null donde el Excel la dejó vacía.
-  plantilla numeric,
-  salario numeric,
-  paquete numeric,
-  -- El resto del renglón, con las claves y etiquetas que manda el import.
-  componentes jsonb not null default '{}'::jsonb
-    constraint bono_tabulador_componentes check (jsonb_typeof(componentes) = 'object'),
-  creado_en timestamptz not null default now()
-);
-
--- Las columnas que acompañan al tabulador: UNA fila, con las etiquetas por
--- hoja (para rotular el detalle) y los datos del encabezado del archivo.
-create table if not exists public.bono_tabulador_config (
-  id boolean primary key default true,
-  constraint bono_tabulador_config_fila_unica check (id),
-  -- [{ hoja, key, etiqueta }]: lo que la pantalla usa para nombrar cada
-  -- componente; lo manda el import, que es quien lee el Excel.
-  columnas jsonb not null default '[]'::jsonb
-    constraint bono_tabulador_columnas check (jsonb_typeof(columnas) = 'array'),
-  fecha_archivo date,
-  tasa_cambio numeric,
-  tasa_cupon numeric,
-  actualizado_en timestamptz not null default now()
-);
-
-alter table public.bono_tabulador_paquete enable row level security;
-alter table public.bono_tabulador_config enable row level security;
-
--- Sólo LECTURA y sólo para quien gestiona bonos: sin política de
--- escritura, el tabulador sólo cambia con el SQL del nuevo archivo —el
--- mismo criterio con que se publica cualquier dato de sueldo de acá.
-drop policy if exists bono_tabulador_paquete_select on public.bono_tabulador_paquete;
-create policy bono_tabulador_paquete_select on public.bono_tabulador_paquete
-  for select to authenticated using (public.puede_bonos());
-
-drop policy if exists bono_tabulador_config_select on public.bono_tabulador_config;
-create policy bono_tabulador_config_select on public.bono_tabulador_config
-  for select to authenticated using (public.puede_bonos());
-
--- Cifras de sueldo: anon no llega ni a la tabla.
-do $$
-begin
-  execute 'revoke all on public.bono_tabulador_paquete from anon';
-  execute 'revoke all on public.bono_tabulador_config from anon';
-end $$;
-
 -- Archivo consolidado: nomina-trabajadores.sql
 -- ###########################################################################
 -- ============================================================================
@@ -6005,11 +5924,11 @@ end $$;
 -- al juez, y con el check viejo la invitación no se podría emitir.
 alter table public.profiles drop constraint if exists profiles_rol_check;
 alter table public.profiles add constraint profiles_rol_check
-  check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ'));
+  check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','GERENTE_TI','TECNICO_TI'));
 
 alter table public.invitaciones drop constraint if exists invitaciones_rol_check;
 alter table public.invitaciones add constraint invitaciones_rol_check
-  check (rol in ('LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ'));
+  check (rol in ('LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','GERENTE_TI','TECNICO_TI'));
 
 create table if not exists public.gran_cosecha_proyecto (
   id uuid primary key default gen_random_uuid(),
@@ -6779,13 +6698,26 @@ grant execute on function public.es_encargado_menu(uuid) to authenticated;
 
 alter table public.menu_productos enable row level security;
 
--- Una sola política `for all`: leer, escribir y borrar responden a la misma
--- pregunta (¿es de mi sucursal?) y con el mismo `using`/`with check`.
+-- DOS políticas, con DOS dueños distintos:
+--
+--  - LEER: el encargado (Gerente de Sucursal de ESA tienda) o el Líder. El
+--    Gerente ve su carta y su reporte de visitas: eso es todo lo que pide.
+--  - ESCRIBIR: SÓLO el Líder. El Gerente de Sucursal pasa a ser de SÓLO
+--    LECTURA —ni agrega, ni edita, ni reordena, ni quita de su propia
+--    tienda—. Antes una política `for all` le dejaba editar la suya; el
+--    permiso real es RLS, así que el cambio vive acá y la pantalla lo
+--    acompaña escondiendo los controles.
 drop policy if exists menu_productos_encargado on public.menu_productos;
-create policy menu_productos_encargado on public.menu_productos
+drop policy if exists menu_productos_select on public.menu_productos;
+create policy menu_productos_select on public.menu_productos
+  for select to authenticated
+  using (public.es_encargado_menu(sucursal_id));
+
+drop policy if exists menu_productos_gestion on public.menu_productos;
+create policy menu_productos_gestion on public.menu_productos
   for all to authenticated
-  using (public.es_encargado_menu(sucursal_id))
-  with check (public.es_encargado_menu(sucursal_id));
+  using (public.es_lider())
+  with check (public.es_lider());
 
 -- La tabla nace con el `alter default privileges ... revoke from anon` de
 -- `cerrar-permisos-anon.sql`, y el revoke explícito no deja nada al azar
@@ -6844,9 +6776,10 @@ revoke execute on function public.ver_menu_publico(uuid) from public, anon;
 grant execute on function public.ver_menu_publico(uuid) to anon, authenticated;
 
 -- Las FOTOS del menú: bucket PÚBLICO (la página las ve con URL directa,
--- igual que la landing de la Gran Cosecha). Sólo sube quien puede editar
--- ese menú, y la ruta ES la sucursal (`menu/<sucursal>/<sku>.webp`): un
--- encargado no mete manos en la carpeta de otra tienda.
+-- igual que la landing de la Gran Cosecha). Sólo SUBE el Líder —el Gerente
+-- de Sucursal ve la carta pero no la altera—, y la ruta ES la sucursal
+-- (`menu/<sucursal>/<sku>.webp`): no se mete manos en la carpeta de otra
+-- tienda. Ver no necesita permiso: eso lo da `menu_fotos_select`.
 insert into storage.buckets (id, name, public)
 values ('menu-fotos', 'menu-fotos', true)
 on conflict (id) do update set public = excluded.public;
@@ -6859,28 +6792,8 @@ create policy menu_fotos_select on storage.objects
 drop policy if exists menu_fotos_encargado on storage.objects;
 create policy menu_fotos_encargado on storage.objects
   for all to authenticated
-  using (
-    bucket_id = 'menu-fotos'
-    and (
-      public.es_lider()
-      or exists (
-        select 1 from public.profiles p
-         where p.id = auth.uid() and p.activo and p.rol = 'GERENTE_S'
-           and p.sucursal_id::text = split_part(name, '/', 2)
-      )
-    )
-  )
-  with check (
-    bucket_id = 'menu-fotos'
-    and (
-      public.es_lider()
-      or exists (
-        select 1 from public.profiles p
-         where p.id = auth.uid() and p.activo and p.rol = 'GERENTE_S'
-           and p.sucursal_id::text = split_part(name, '/', 2)
-      )
-    )
-  );
+  using (bucket_id = 'menu-fotos' and public.es_lider())
+  with check (bucket_id = 'menu-fotos' and public.es_lider());
 
 -- ---------------------------------------------------------------------------
 -- VISITAS: cuántas veces se abre la página del menú, por día y por hora.
@@ -6991,18 +6904,27 @@ grant execute on function public.ver_sucursales_menu() to anon, authenticated;
 -- MESA DE AYUDA (HELPDESK TI) MULTISUCURSAL
 --
 -- Casos de soporte que cualquier colaborador CON SESIÓN puede abrir (su vista
--- es la de sucursal) y que gestiona SÓLO EL LÍDER —la vista TI: asignar,
--- estados, prioridad, analítica—, con la misma cerradura que toda la
--- consola (`es_lider()`). El catálogo de TÉCNICOS se carga desde la API de
+-- es la de sucursal) y que atiende el EQUIPO DE TI —la vista TI: asignar,
+-- estados, prioridad, analítica—. La Mesa de Ayuda tiene SUS DOS
+-- cerraduras, para que el Técnico atienda sin administrar:
+--
+--  - `es_equipo_ti()`: LÍDER, GERENTE_TI y TECNICO_TI — ver todos los
+--    casos, tomarlos, cambiar el estado, chatear como TI y notas internas.
+--  - `es_gerente_ti()`: LÍDER y GERENTE_TI — administrar el equipo de
+--    técnicos (alta y baja).
+--
+-- `es_lider()` NO se toca: ésa es la de Bonos y Configuración, que el
+-- equipo de TI no ve. El catálogo de TÉCNICOS se carga desde la API de
 -- trabajadores (`helpdesk_tecnico`): nombres reales de la nómina, elegidos
--- por el Líder; el chat registra QUIÉN escribió con el usuario real.
+-- por el Gerente de TI o el Líder; el chat registra QUIÉN escribió con el
+-- usuario real.
 --
 -- TRES tablas:
 --  - `helpdesk_ticket`: el caso. Su `codigo` (HD-1043…) sale de una
 --    SECUENCIA —numeración estable sin carreras entre clientes— y es la
 --    primary key: todo lo demás lo referencia con él.
 --  - `helpdesk_mensaje`: el chat (con `sender_type` branch/it/system y la
---    marca `es_nota_interna`, que sólo el Líder puede leer).
+--    marca `es_nota_interna`, del equipo de TI).
 --  - `helpdesk_tecnico`: el equipo TI elegido de la nómina.
 --
 -- El trigger de `updated_at` es `security definer` a propósito: al insertar
@@ -7085,42 +7007,122 @@ for each row execute function public.helpdesk_tocar_ticket();
 -- en PUBLIC (la misma regla de todo el schema, ver permisos-sql.test).
 revoke execute on function public.helpdesk_tocar_ticket() from public, anon;
 
+-- LAS DOS CERRADURAS DE LA MESA DE AYUDA (ver la cabecera del bloque).
+-- Son `security definer` como `es_lider()` y `puede_bonos()`: leen
+-- `profiles` sin que sus políticas se interpongan.
+create or replace function public.es_equipo_ti()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.profiles p
+     where p.id = auth.uid() and p.activo
+       and p.rol in ('LIDER', 'GERENTE_TI', 'TECNICO_TI')
+  );
+$$;
+
+create or replace function public.es_gerente_ti()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.profiles p
+     where p.id = auth.uid() and p.activo
+       and p.rol in ('LIDER', 'GERENTE_TI')
+  );
+$$;
+
+-- Sólo con sesión: las políticas las evalúan con el privilegio de quien
+-- consulta, y anon no llega a la mesa de ayuda de todas formas.
+revoke execute on function public.es_equipo_ti() from public, anon;
+grant execute on function public.es_equipo_ti() to authenticated;
+revoke execute on function public.es_gerente_ti() from public, anon;
+grant execute on function public.es_gerente_ti() to authenticated;
+
+-- EL ATEDEDOR PUEDE SER UN USUARIO: quien atiende puede ser un USUARIO con
+-- rol TECNICO_TI (que no tiene DNI en la nómina) o una persona de la nómina
+-- del equipo de guardia. Los DOS van guardados: el uuid del usuario o el
+-- DNI de la nómina — nunca los dos a la vez.
+alter table public.helpdesk_ticket
+  add column if not exists tecnico_usuario uuid references public.profiles(id) on delete set null;
+
+-- SÓLO EL GERENTE DE TI (o el Líder) ASIGNA CASOS: ni el Técnico se
+-- autoasigna ni reparte, ni desde la pantalla ni desde la API. RLS no
+-- puede mirar COLUMNAS, así que esto va en un disparador y se fija sólo
+-- cuando el atendedor de la fila CAMBIA — cambiar el estado sigue siendo
+-- de todo el equipo de TI.
+create or replace function public.helpdesk_solo_gerente_asigna()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    if (new.tecnico_dni is not null or new.tecnico_usuario is not null)
+       and not public.es_gerente_ti() then
+      raise exception 'Sólo el Gerente de TI (o el Líder) asigna casos.';
+    end if;
+  elsif (new.tecnico_dni is distinct from old.tecnico_dni)
+     or (new.tecnico_usuario is distinct from old.tecnico_usuario) then
+    if not public.es_gerente_ti() then
+      raise exception 'Sólo el Gerente de TI (o el Líder) asigna casos.';
+    end if;
+  end if;
+  return new;
+end; $$;
+
+drop trigger if exists helpdesk_solo_gerente_asigna on public.helpdesk_ticket;
+create trigger helpdesk_solo_gerente_asigna
+before insert or update on public.helpdesk_ticket
+for each row execute function public.helpdesk_solo_gerente_asigna();
+
+-- Como `helpdesk_tocar_ticket`: nadie la llama a mano, sólo la dispara la
+-- base, así que su permiso no queda en PUBLIC.
+revoke execute on function public.helpdesk_solo_gerente_asigna() from public, anon;
+
 -- RLS
 alter table public.helpdesk_ticket enable row level security;
 alter table public.helpdesk_mensaje enable row level security;
 alter table public.helpdesk_tecnico enable row level security;
 
--- Casos: todos con sesión los LEEN y los CREAN (multisucursal); el que
--- gestiona —asignación, estados, prioridad, borrar— es SÓLO el Líder.
+-- Casos: todos con sesión los LEEN (multisucursal); el que gestiona
+-- —tomarlo, asignarlo, estados, prioridad, borrar— es el EQUIPO DE TI.
 drop policy if exists helpdesk_ticket_select on public.helpdesk_ticket;
 create policy helpdesk_ticket_select on public.helpdesk_ticket
   for select to authenticated using (true);
+
+-- Alta: con la SUCURSAL DEL QUE REPORTA. Quien tiene sucursal en el perfil
+-- sólo puede abrirla en la SUYA —la pantalla ya la muestra bloqueada y este
+-- `with check` es lo que impide mandarla a otra desde afuera—; quien no
+-- tiene ninguna (roles corporativos, incluido el equipo de TI) elige.
 drop policy if exists helpdesk_ticket_insert on public.helpdesk_ticket;
 create policy helpdesk_ticket_insert on public.helpdesk_ticket
-  for insert to authenticated with check (true);
-drop policy if exists helpdesk_ticket_lider on public.helpdesk_ticket;
-create policy helpdesk_ticket_lider on public.helpdesk_ticket
-  for all to authenticated using (public.es_lider()) with check (public.es_lider());
+  for insert to authenticated
+  with check (
+    public.es_equipo_ti()
+    or (select p.sucursal_id from public.profiles p where p.id = auth.uid()) is null
+    or sucursal_id = (select p.sucursal_id from public.profiles p where p.id = auth.uid())
+  );
 
--- Mensajes: se leen todos salvo las NOTAS INTERNAS (sólo el Líder) y se
--- escribe como 'branch'; 'it' y 'system' los arma sólo el Líder, así que
--- nadie puede hacerse pasar por TI.
+drop policy if exists helpdesk_ticket_lider on public.helpdesk_ticket;
+drop policy if exists helpdesk_ticket_gestion on public.helpdesk_ticket;
+create policy helpdesk_ticket_gestion on public.helpdesk_ticket
+  for all to authenticated using (public.es_equipo_ti()) with check (public.es_equipo_ti());
+
+-- Mensajes: se leen todos salvo las NOTAS INTERNAS (del equipo de TI) y se
+-- escribe como 'branch'; 'it' y 'system' los arma sólo el equipo de TI, así
+-- que nadie de sucursal puede hacerse pasar por TI.
 drop policy if exists helpdesk_mensaje_select on public.helpdesk_mensaje;
 create policy helpdesk_mensaje_select on public.helpdesk_mensaje
   for select to authenticated
-  using (es_nota_interna = false or public.es_lider());
+  using (es_nota_interna = false or public.es_equipo_ti());
 drop policy if exists helpdesk_mensaje_insert on public.helpdesk_mensaje;
 create policy helpdesk_mensaje_insert on public.helpdesk_mensaje
   for insert to authenticated
-  with check (sender_type = 'branch' or public.es_lider());
+  with check (sender_type = 'branch' or public.es_equipo_ti());
 
--- Técnicos: se leen para armar los selectores; los carga/quitó el Líder.
+-- Técnicos: se leen para armar los selectores; los carga y quita SÓLO
+-- LÍDER o GERENTE_TI — el Técnico de TI atiende, no arma el equipo.
 drop policy if exists helpdesk_tecnico_select on public.helpdesk_tecnico;
 create policy helpdesk_tecnico_select on public.helpdesk_tecnico
   for select to authenticated using (true);
 drop policy if exists helpdesk_tecnico_lider on public.helpdesk_tecnico;
-create policy helpdesk_tecnico_lider on public.helpdesk_tecnico
-  for all to authenticated using (public.es_lider()) with check (public.es_lider());
+drop policy if exists helpdesk_tecnico_gestion on public.helpdesk_tecnico;
+create policy helpdesk_tecnico_gestion on public.helpdesk_tecnico
+  for all to authenticated using (public.es_gerente_ti()) with check (public.es_gerente_ti());
 
 -- Sin datos de nadie para anon (los defaults de Supabase le dan todo).
 do $$
@@ -7306,143 +7308,456 @@ $$;
 revoke execute on function public.ver_inspeccion_compartida(text) from public, anon;
 grant  execute on function public.ver_inspeccion_compartida(text) to anon, authenticated;
 
--- Archivo consolidado: bonos-programas.sql
+-- Archivo consolidado: tabulador-paquetes.sql
 -- ###########################################################################
 -- ============================================================================
--- PROGRAMAS DE BONIFICACIÓN: LA NOTA DEL BONO, SEPARADA DE LOS MÓDULOS
+-- TABULADOR DE PAQUETES: LAS CIFRAS DE TALENTO HUMANO, EN LA CONSOLA
 --
--- POR QUÉ EXISTE ESTE ARCHIVO
--- ---------------------------
--- `modulos`/`items` miden EVALUACIONES; `bonos_cargo` pagaba con una nota que
--- se cargaba a mano. En el medio aparecían actividades concretas de un bono
--- metidas en la pantalla de Módulos, y los dos conceptos se pisaban. Este
--- bloque crea la entidad que faltaba:
+-- Por cargo: código, departamento, dependencia, plantilla (plazas) y el
+-- desglose del PAQUETE, cada cifra en SU moneda de declaración:
 --
---  * `bonos_programa` es el PROGRAMA: nombre, descripción, si está activo.
---  * `bonos_programa_fuente` dice DE DÓNDE SALE SU NOTA, con DOS tipos, que
---    es justamente lo que separa esto de los módulos:
---      - MODULO → apunta a un `modulos` existente: la nota la dan las
---        evaluaciones de ese módulo. NO se copia el nombre (renombrar el
---        módulo no rompe el programa) y si el módulo se borra, la fuente
---        queda sin módulo (`on delete set null`) y hay que volver a elegirlo.
---      - ACTIVIDAD → una actividad propia del programa, con su nombre
---        («Auditoría de precios») y su nota cargada a mano por PERSONA y
---        PERÍODO en `bonos_programa_nota`.
---    Cada fuente tiene PESO: la nota del programa es el promedio ponderado
---    de las fuentes que tengan nota (el cálculo vive en la app).
+--   SALARIO (BS), BONO TRASLADO (BS)                    -> bolívares
+--   BONO ASISTENCIA (USD), CESTATICKETS (USD),
+--   PAQUETE APROBADO (USD)                              -> dólares
 --
---  * `bonos_cargo.bono_programa_id` ata un cargo a su programa. Sin programa
---    el cargo sigue como hoy: la nota se carga a mano en `bonos_pago`.
+--   BONO COMPENSATORIO (USD) NO se guarda: es el resultado de
+--   PAQUETE APROBADO − (SALARIO + TRASLADO + ASISTENCIA + CESTATICKETS),
+--   con SALARIO y TRASLADO pasados a USD por la tasa del BCV. Se calcula
+--   en la pantalla (`bonoCompensatorio`) y se pinta como cualquier otra
+--   cifra USD — si falta el paquete o falta la tasa, la celda es «—», no
+--   un número de mentira.
 --
--- QUIÉN ENTRA
--- -----------
--- La MISMA cerradura que el resto de los bonos (`puede_bonos`): LÍDER y
--- GERENTE DE TALENTO HUMANO. Las tres tablas con select + gestión idénticos
--- y el revoke a `anon` de segunda capa, igual que en `bonos.sql`.
+-- La fila guarda cada cifra EN SU MONEDA —nadie convierte al guardar—:
+-- la conversión es de la PANTALLA y sólo cuando se pide la vista «solo
+-- BS» o «solo USD», aplicando la tasa del BCV (`src/lib/tasaBcv.ts`: la
+-- manual si existe, si no la oficial). La vista «según declaración» pinta
+-- cada columna en la moneda con la que fue cargada, sin tocar nada.
 --
--- Aplicar en el SQL Editor de Supabase. Es idempotente.
+-- A diferencia del tabulador anterior (una foto del Excel, de sólo
+-- lectura), ESTE se edita desde la consola: alta, edición y borrado. La
+-- cerradura es la MISMA de los bonos —LÍDER y GERENTE DE TALENTO HUMANO—
+-- en el menú, en la ruta y acá (`puede_bonos`), con el RLS como segunda
+-- puerta y `anon` sin privilegio de tabla.
+--
+-- Aplicar en el SQL Editor de Supabase. Es idempotente: se puede correr
+-- de nuevo.
 -- ============================================================================
-
--- EL PROGRAMA
-create table if not exists public.bonos_programa (
+create table if not exists public.tabulador_paquete (
   id uuid primary key default gen_random_uuid(),
-  nombre text not null check (length(trim(nombre)) > 0),
-  descripcion text not null default '',
-  activo boolean not null default true,
-  -- Cada cuánto se paga y, por lo tanto, con qué formato de período se cargan
-  -- las notas de sus actividades: la misma pareja que los cargos.
-  periodicidad text not null default 'MENSUAL' check (periodicidad in ('MENSUAL', 'TRIMESTRAL')),
+  -- Código del puesto en el organigrama de Talento Humano. Texto, porque
+  -- conserva los ceros a la izquierda ('0037000').
+  codigo text not null default '',
+  cargo text not null,
+  -- El cargo normalizado (sin acentos ni mayúsculas), la MISMA que calcula
+  -- el cliente con `claveNormalizada`: es con lo que se busca en pantalla.
+  clave text not null default '',
+  departamento text not null default '',
+  dependencia text not null default '',
+  -- Plazas del puesto. NULL = no declarado (se pinta «—», no un cero).
+  plantilla integer check (plantilla is null or plantilla >= 0),
+  -- LAS CUATRO CIFRAS QUE SE GUARDAN: cada una en su moneda de declaración
+  -- y NULL cuando no está declarada. Los `check` no dejan números
+  -- negativos, y el cero sigue siendo un valor válido («declarado en cero»).
+  -- El PAQUETE APROBADO es la cifra que aprueba Talento Humano, en USD.
+  -- De ahí sale el BONO COMPENSATORIO, que NO se guarda: se resta en la
+  -- pantalla y por eso no puede quedar desfasado del salario o de la tasa.
+  salario_bs numeric check (salario_bs is null or salario_bs >= 0),
+  bono_traslado_bs numeric check (bono_traslado_bs is null or bono_traslado_bs >= 0),
+  bono_asistencia_usd numeric check (bono_asistencia_usd is null or bono_asistencia_usd >= 0),
+  cestatickets_usd numeric check (cestatickets_usd is null or cestatickets_usd >= 0),
+  paquete_aprobado_usd numeric check (paquete_aprobado_usd is null or paquete_aprobado_usd >= 0),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
--- DE DÓNDE SALE LA NOTA: un módulo de evaluación O una actividad propia.
-create table if not exists public.bonos_programa_fuente (
-  id uuid primary key default gen_random_uuid(),
-  bono_programa_id uuid not null references public.bonos_programa(id) on delete cascade,
-  tipo text not null check (tipo in ('MODULO', 'ACTIVIDAD')),
-  -- MODULO: se apunta al módulo Y se le copia su NOMBRE, que es el que se
-  -- muestra. La copia no es redundante: es el respaldo que permite que el
-  -- módulo se borre SIN llevarse la fuente (`on delete set null`) — borrar un
-  -- módulo no puede borrar el programa—, y en ese caso la fuente queda
-  -- «sin módulo» y hay que volver a elegirlo desde la pantalla.
-  modulo_id uuid references public.modulos(id) on delete set null,
-  -- El nombre que se MUESTRA: el de la actividad, o el del módulo copiado al
-  -- agregar la fuente. Siempre con contenido: sin él la fila no se lee.
-  nombre text not null check (length(trim(nombre)) > 0),
-  peso numeric not null default 1 check (peso > 0),
-  orden integer not null default 0,
-  created_at timestamptz not null default now(),
-  -- Un ACTIVIDAD nunca apunta a un módulo: son las DOS formas de la nota,
-  -- no dos a la vez. (Lo contrario sí puede pasar y es el estado normal de
-  -- una fuente cuyo módulo se borró: queda sin módulo, con su nombre.)
-  constraint bonos_fuente_actividad_chk check (tipo <> 'ACTIVIDAD' or modulo_id is null)
-);
+-- MIGRACIÓN: las columnas nuevas nacen en el `create table` de arriba, pero
+-- una tabla ya creada por una versión anterior no las trae —y la anterior
+-- guardaba el `bono_compensatorio_usd`, que hoy se CALCULA—. El `if not
+-- exists` / `if exists` hace que el bloque actualice sin romper nada y
+-- siga siendo idempotente.
+alter table public.tabulador_paquete
+  add column if not exists paquete_aprobado_usd numeric
+  check (paquete_aprobado_usd is null or paquete_aprobado_usd >= 0);
+alter table public.tabulador_paquete drop column if exists bono_compensatorio_usd;
 
-create index if not exists idx_bonos_fuente_programa
-  on public.bonos_programa_fuente (bono_programa_id, orden);
+create index if not exists idx_tabulador_paquete_clave on public.tabulador_paquete (clave);
+create index if not exists idx_tabulador_paquete_departamento on public.tabulador_paquete (departamento);
 
--- LA NOTA DE UNA ACTIVIDAD, por persona y período. La de los módulos NO vive
--- acá: esa la calculan las evaluaciones. Mismo formato de período que los
--- pagos (`2026-11` o `2026-T1`…`2026-T4`) y misma identidad de persona que
--- la nómina (nacionalidad + DNI). El `nombre` va CONGELADO al cargarlo —
--- igual que en `bonos_pago`—: la fila se lee aunque la persona salga de la
--- nómina mañana.
-create table if not exists public.bonos_programa_nota (
-  bono_programa_fuente_id uuid not null references public.bonos_programa_fuente(id) on delete cascade,
-  periodo text not null check (periodo ~ '^\d{4}-(T[1-4]|(0[1-9]|1[0-2]))$'),
-  nacionalidad text not null default 'V',
-  dni bigint not null,
-  nombre text not null default '',
-  nota numeric not null check (nota >= 0 and nota <= 100),
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  constraint bonos_programa_nota_pkey
-    primary key (bono_programa_fuente_id, periodo, nacionalidad, dni)
-);
+-- ROW LEVEL SECURITY: la misma cerradura que los bonos. El select TAMBIÉN
+-- va filtrado —una cifra de sueldo no la lee cualquier sesión autenticada—
+-- y la escritura es de los DOS roles que gestionan compensación.
+alter table public.tabulador_paquete enable row level security;
 
--- EL ENLACE con el cargo: opcional. Si el cargo no tiene programa, su nota
--- sigue cargándose a mano como hasta ahora (`bonos_pago.nota`).
-alter table public.bonos_cargo
-  add column if not exists bono_programa_id uuid
-    references public.bonos_programa(id) on delete set null;
-
--- RLS: la misma cerradura que todo lo de bonos. El `select` TAMBIÉN va
--- filtrado —un programa de bono es cifra de sueldo, no configuración abierta—.
-alter table public.bonos_programa enable row level security;
-
-drop policy if exists bonos_programa_select on public.bonos_programa;
-create policy bonos_programa_select on public.bonos_programa
+drop policy if exists tabulador_paquete_select on public.tabulador_paquete;
+create policy tabulador_paquete_select on public.tabulador_paquete
   for select to authenticated using (public.puede_bonos());
-drop policy if exists bonos_programa_gestion on public.bonos_programa;
-create policy bonos_programa_gestion on public.bonos_programa
+drop policy if exists tabulador_paquete_gestion on public.tabulador_paquete;
+create policy tabulador_paquete_gestion on public.tabulador_paquete
   for all to authenticated using (public.puede_bonos()) with check (public.puede_bonos());
 
-alter table public.bonos_programa_fuente enable row level security;
-
-drop policy if exists bonos_programa_fuente_select on public.bonos_programa_fuente;
-create policy bonos_programa_fuente_select on public.bonos_programa_fuente
-  for select to authenticated using (public.puede_bonos());
-drop policy if exists bonos_programa_fuente_gestion on public.bonos_programa_fuente;
-create policy bonos_programa_fuente_gestion on public.bonos_programa_fuente
-  for all to authenticated using (public.puede_bonos()) with check (public.puede_bonos());
-
-alter table public.bonos_programa_nota enable row level security;
-
-drop policy if exists bonos_programa_nota_select on public.bonos_programa_nota;
-create policy bonos_programa_nota_select on public.bonos_programa_nota
-  for select to authenticated using (public.puede_bonos());
-drop policy if exists bonos_programa_nota_gestion on public.bonos_programa_nota;
-create policy bonos_programa_nota_gestion on public.bonos_programa_nota
-  for all to authenticated using (public.puede_bonos()) with check (public.puede_bonos());
-
--- Segunda capa, igual que en `bonos.sql`: si algún día RLS queda apagado en
--- estas tablas, el grant por defecto de Supabase sería la única puerta.
+-- Segunda mitad de la cerradura: si algún día RLS queda apagado, el grant
+-- por defecto de Supabase sería la única puerta. Con el revoke sigue cerrada.
 do $$
 begin
-  execute 'revoke all on public.bonos_programa from anon';
-  execute 'revoke all on public.bonos_programa_fuente from anon';
-  execute 'revoke all on public.bonos_programa_nota from anon';
+  execute 'revoke all on public.tabulador_paquete from anon';
 end $$;
 
+-- Archivo consolidado: acuerdos-comerciales.sql
+-- ###########################################################################
+-- ============================================================================
+-- ACUERDOS COMERCIALES: ESPACIOS DEL PISO DE VENTA ALQUILADOS A PROVEEDORES
+--
+-- Cada sucursal tiene un PLANO con sus espacios (cabezal, góndola, checkout,
+-- verificador de precios, pantalla, publiposte, valla, exhibidor,
+-- microperforado, otro). Un PROVEEDOR ocupa espacios a través de un ACUERDO
+-- comercial con fechas, monto en DÓLARES, frecuencia de pago y tipo de pago.
+--
+-- QUIÉN ES QUIÉN (tres roles, tres permisos):
+--
+--  - COOR_ACU: CREA y gestiona —tipos de espacio, catálogo del formulario,
+--    proveedores, espacios del plano, planos e acuerdos—.
+--  - AUD_EX: MARCA como cobrado y sube el comprobante (PDF o imagen).
+--  - LÍDER: SÓLO VE (como pidió el usuario): no escribe en este módulo.
+--
+-- POR QUÉ LOS COBROS SON FILAS Y NO SE GENERAN: el calendario se deriva de
+-- `fecha_inicio + frecuencia` hasta `fecha_fin` en el cliente, y en la base
+-- sólo queda REGISTRADO lo que se cobró (`acuerdo_cobro`). Así no hay un
+-- trabajo que genere renglones, una fecha vencida sin cobrar no necesita
+-- ningún cron para pintarse de rojo (se calcula) y marcar como pagado es
+-- insertar un renglón.
+--
+-- Aplicar en el SQL Editor de Supabase. Es idempotente.
+-- ============================================================================
 
+-- ----------------------------------------------------------------------------
+-- ROLES NUEVOS: se rehacen los checks (mismo patrón que JUEZ y los de TI).
+-- `create table if not exists` no toca un check de una tabla ya creada.
+-- ----------------------------------------------------------------------------
+alter table public.profiles drop constraint if exists profiles_rol_check;
+alter table public.profiles add constraint profiles_rol_check
+  check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','GERENTE_TI','TECNICO_TI','COOR_ACU','AUD_EX'));
+
+alter table public.invitaciones drop constraint if exists invitaciones_rol_check;
+alter table public.invitaciones add constraint invitaciones_rol_check
+  check (rol in ('LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','GERENTE_TI','TECNICO_TI','COOR_ACU','AUD_EX'));
+
+-- ----------------------------------------------------------------------------
+-- QUIÉN ES QUIÉN EN ESTE MÓDULO. `security definer` como `es_lider()`:
+-- leen `profiles` sin que sus políticas se interpongan.
+-- ----------------------------------------------------------------------------
+create or replace function public.es_coordinador_acu()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.profiles p
+     where p.id = auth.uid() and p.activo and p.rol = 'COOR_ACU'
+  );
+$$;
+
+create or replace function public.es_aud_ex()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.profiles p
+     where p.id = auth.uid() and p.activo and p.rol = 'AUD_EX'
+  );
+$$;
+
+-- El que ve el módulo: los TRES roles (el Líder entra a mirar).
+create or replace function public.puede_ver_acuerdos()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.profiles p
+     where p.id = auth.uid() and p.activo
+       and p.rol in ('LIDER', 'COOR_ACU', 'AUD_EX')
+  );
+$$;
+
+revoke execute on function public.es_coordinador_acu() from public, anon;
+grant execute on function public.es_coordinador_acu() to authenticated;
+revoke execute on function public.es_aud_ex() from public, anon;
+grant execute on function public.es_aud_ex() to authenticated;
+revoke execute on function public.puede_ver_acuerdos() from public, anon;
+grant execute on function public.puede_ver_acuerdos() to authenticated;
+
+-- ----------------------------------------------------------------------------
+-- CATÁLOGOS: los tipos de espacio y las opciones del formulario (frecuencia
+-- y tipo de pago). Se llenan con la semilla y el Coordinador agrega más
+-- desde la pantalla.
+-- ----------------------------------------------------------------------------
+create table if not exists public.acuerdo_tipo_espacio (
+  id uuid primary key default gen_random_uuid(),
+  nombre text not null unique check (length(trim(nombre)) > 0),
+  activo boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+insert into public.acuerdo_tipo_espacio (nombre) values
+  ('Cabezal'), ('Góndola'), ('Checkout'), ('Verificador de precios'),
+  ('Pantalla'), ('Publiposte'), ('Valla publicitaria'), ('Exhibidor'),
+  ('Microperforado'), ('Otro')
+on conflict (nombre) do nothing;
+
+create table if not exists public.acuerdo_catalogo (
+  id uuid primary key default gen_random_uuid(),
+  clase text not null check (clase in ('FRECUENCIA', 'TIPO_PAGO')),
+  valor text not null check (length(trim(valor)) > 0),
+  activo boolean not null default true,
+  created_at timestamptz not null default now(),
+  constraint acuerdo_catalogo_unico unique (clase, valor)
+);
+
+insert into public.acuerdo_catalogo (clase, valor) values
+  ('FRECUENCIA', 'Quincenal'), ('FRECUENCIA', 'Mensual'),
+  ('FRECUENCIA', 'Trimestral'), ('FRECUENCIA', 'Semestre'),
+  ('TIPO_PAGO', 'Nota de crédito'), ('TIPO_PAGO', 'Factura')
+on conflict (clase, valor) do nothing;
+
+-- ----------------------------------------------------------------------------
+-- PROVEEDORES: quién alquila. El COLOR se asigna solo al crear (la pantalla
+-- elige el primero libre de la paleta) y es el que marca al proveedor en la
+-- lista y a su espacio en el plano. El RIF, el teléfono y el correo van en
+-- columnas propias; `contacto` es la persona de contacto.
+-- ----------------------------------------------------------------------------
+create table if not exists public.acuerdo_proveedor (
+  id uuid primary key default gen_random_uuid(),
+  nombre text not null unique check (length(trim(nombre)) > 0),
+  rif text not null default '',
+  contacto text not null default '',
+  telefono text not null default '',
+  correo text not null default '',
+  color text not null default '#2e6ab0',
+  activo boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- Compatibilidad: si la tabla se creó antes de estas columnas (sólo tenía
+-- nombre y contacto), se agregan. Idempotente.
+alter table public.acuerdo_proveedor add column if not exists rif text not null default '';
+alter table public.acuerdo_proveedor add column if not exists telefono text not null default '';
+alter table public.acuerdo_proveedor add column if not exists correo text not null default '';
+
+-- ----------------------------------------------------------------------------
+-- EL PLANO DE LA SUCURSAL: una imagen por tienda (bucket `acuerdos`).
+-- ----------------------------------------------------------------------------
+create table if not exists public.acuerdo_plano (
+  sucursal_id uuid primary key references public.sucursales(id) on delete cascade,
+  imagen text not null,
+  updated_at timestamptz not null default now()
+);
+
+-- ----------------------------------------------------------------------------
+-- ESPACIOS DEL PISO DE VENTA: el ítem que identifica la ubicación exacta
+-- (código + detalle) y su POSICIÓN sobre el plano, en porcentaje del ancho
+-- y del alto de la imagen — así la imagen se cambia de tamaño sin reubicar
+-- nada. La FORMA dice cómo se pinta: un punto (marcador), un CUADRO o un
+-- CÍRCULO dibujado arrastrando sobre el plano; para las dos últimas,
+-- `ancho` y `alto` son el tamaño en % (0 en un punto).
+-- ----------------------------------------------------------------------------
+create table if not exists public.acuerdo_espacio (
+  id uuid primary key default gen_random_uuid(),
+  sucursal_id uuid not null references public.sucursales(id) on delete cascade,
+  tipo_id uuid not null references public.acuerdo_tipo_espacio(id),
+  codigo text not null check (length(trim(codigo)) > 0),
+  detalle text not null default '',
+  x numeric not null check (x >= 0 and x <= 100),
+  y numeric not null check (y >= 0 and y <= 100),
+  forma text not null default 'punto',
+  ancho numeric not null default 0,
+  alto numeric not null default 0,
+  activo boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint acuerdo_espacio_unico unique (sucursal_id, codigo)
+);
+
+-- Compatibilidad: si la tabla se creó antes de las formas (sólo tenía el
+-- punto), se agregan las tres columnas y sus chequeos. Idempotente.
+alter table public.acuerdo_espacio add column if not exists forma text not null default 'punto';
+alter table public.acuerdo_espacio add column if not exists ancho numeric not null default 0;
+alter table public.acuerdo_espacio add column if not exists alto numeric not null default 0;
+
+alter table public.acuerdo_espacio drop constraint if exists acuerdo_espacio_forma_chk;
+alter table public.acuerdo_espacio add constraint acuerdo_espacio_forma_chk
+  check (forma in ('punto', 'rectangulo', 'circulo'));
+alter table public.acuerdo_espacio drop constraint if exists acuerdo_espacio_ancho_chk;
+alter table public.acuerdo_espacio add constraint acuerdo_espacio_ancho_chk
+  check (ancho >= 0 and ancho <= 100);
+alter table public.acuerdo_espacio drop constraint if exists acuerdo_espacio_alto_chk;
+alter table public.acuerdo_espacio add constraint acuerdo_espacio_alto_chk
+  check (alto >= 0 and alto <= 100);
+
+create index if not exists idx_acuerdo_espacio_sucursal on public.acuerdo_espacio (sucursal_id);
+
+-- ----------------------------------------------------------------------------
+-- EL ACUERDO COMERCIAL: entre MERCADO (el espacio) y PROVEEDOR.
+-- El MONTO es en DÓLARES y la frecuencia viene del catálogo; el solape de
+-- fechas en un mismo espacio lo valida la pantalla (dos acuerdos del mismo
+-- espacio no pueden cruzarse en el tiempo). `contrato` es la RUTA del
+-- archivo adjunto en el bucket (`contratos/…`), si se cargó uno.
+-- ----------------------------------------------------------------------------
+create table if not exists public.acuerdo_comercial (
+  id uuid primary key default gen_random_uuid(),
+  espacio_id uuid not null references public.acuerdo_espacio(id) on delete cascade,
+  proveedor_id uuid not null references public.acuerdo_proveedor(id),
+  fecha_inicio date not null,
+  fecha_fin date not null,
+  monto_usd numeric not null check (monto_usd > 0),
+  frecuencia text not null,
+  tipo_pago text not null,
+  contrato text,
+  activo boolean not null default true,
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint acuerdo_fechas_chk check (fecha_fin >= fecha_inicio)
+);
+
+-- Compatibilidad: si la tabla se creó antes del contrato adjunto, se agrega
+-- la columna. Idempotente.
+alter table public.acuerdo_comercial add column if not exists contrato text;
+
+create index if not exists idx_acuerdo_espacio_fechas
+  on public.acuerdo_comercial (espacio_id, fecha_inicio, fecha_fin);
+create index if not exists idx_acuerdo_proveedor on public.acuerdo_comercial (proveedor_id);
+
+-- ----------------------------------------------------------------------------
+-- LO QUE SE COBRÓ: una fila por fecha de cobro REGISTRADA como pagada. Las
+-- fechas pendientes NO están acá —salen de `fecha_inicio + frecuencia` en la
+-- pantalla—, así que una vencida sin fila se pinta de rojo sin ningún cron.
+-- ----------------------------------------------------------------------------
+create table if not exists public.acuerdo_cobro (
+  id uuid primary key default gen_random_uuid(),
+  acuerdo_id uuid not null references public.acuerdo_comercial(id) on delete cascade,
+  fecha date not null,
+  monto numeric not null check (monto >= 0),
+  pagado_en date not null default current_date,
+  -- Ruta en el bucket `acuerdos`: `comprobantes/<id>/<millis>.pdf|png…`.
+  comprobante text,
+  comprobante_tipo text check (comprobante_tipo is null or comprobante_tipo in ('pdf', 'imagen')),
+  registrado_por uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  constraint acuerdo_cobro_unico unique (acuerdo_id, fecha)
+);
+
+-- ----------------------------------------------------------------------------
+-- RLS
+-- ----------------------------------------------------------------------------
+alter table public.acuerdo_tipo_espacio enable row level security;
+alter table public.acuerdo_catalogo enable row level security;
+alter table public.acuerdo_proveedor enable row level security;
+alter table public.acuerdo_plano enable row level security;
+alter table public.acuerdo_espacio enable row level security;
+alter table public.acuerdo_comercial enable row level security;
+alter table public.acuerdo_cobro enable row level security;
+
+-- Ver: los TRES roles. Escribir lo que es DEL ACUERDO: sólo el Coordinador.
+-- Los cobros los escribe el Auditor (ver más abajo).
+drop policy if exists acuerdo_tipo_espacio_ver on public.acuerdo_tipo_espacio;
+create policy acuerdo_tipo_espacio_ver on public.acuerdo_tipo_espacio
+  for select to authenticated using (public.puede_ver_acuerdos());
+drop policy if exists acuerdo_tipo_espacio_gestion on public.acuerdo_tipo_espacio;
+create policy acuerdo_tipo_espacio_gestion on public.acuerdo_tipo_espacio
+  for all to authenticated using (public.es_coordinador_acu()) with check (public.es_coordinador_acu());
+
+drop policy if exists acuerdo_catalogo_ver on public.acuerdo_catalogo;
+create policy acuerdo_catalogo_ver on public.acuerdo_catalogo
+  for select to authenticated using (public.puede_ver_acuerdos());
+drop policy if exists acuerdo_catalogo_gestion on public.acuerdo_catalogo;
+create policy acuerdo_catalogo_gestion on public.acuerdo_catalogo
+  for all to authenticated using (public.es_coordinador_acu()) with check (public.es_coordinador_acu());
+
+drop policy if exists acuerdo_proveedor_ver on public.acuerdo_proveedor;
+create policy acuerdo_proveedor_ver on public.acuerdo_proveedor
+  for select to authenticated using (public.puede_ver_acuerdos());
+drop policy if exists acuerdo_proveedor_gestion on public.acuerdo_proveedor;
+create policy acuerdo_proveedor_gestion on public.acuerdo_proveedor
+  for all to authenticated using (public.es_coordinador_acu()) with check (public.es_coordinador_acu());
+
+drop policy if exists acuerdo_plano_ver on public.acuerdo_plano;
+create policy acuerdo_plano_ver on public.acuerdo_plano
+  for select to authenticated using (public.puede_ver_acuerdos());
+drop policy if exists acuerdo_plano_gestion on public.acuerdo_plano;
+create policy acuerdo_plano_gestion on public.acuerdo_plano
+  for all to authenticated using (public.es_coordinador_acu()) with check (public.es_coordinador_acu());
+
+drop policy if exists acuerdo_espacio_ver on public.acuerdo_espacio;
+create policy acuerdo_espacio_ver on public.acuerdo_espacio
+  for select to authenticated using (public.puede_ver_acuerdos());
+drop policy if exists acuerdo_espacio_gestion on public.acuerdo_espacio;
+create policy acuerdo_espacio_gestion on public.acuerdo_espacio
+  for all to authenticated using (public.es_coordinador_acu()) with check (public.es_coordinador_acu());
+
+drop policy if exists acuerdo_comercial_ver on public.acuerdo_comercial;
+create policy acuerdo_comercial_ver on public.acuerdo_comercial
+  for select to authenticated using (public.puede_ver_acuerdos());
+drop policy if exists acuerdo_comercial_gestion on public.acuerdo_comercial;
+create policy acuerdo_comercial_gestion on public.acuerdo_comercial
+  for all to authenticated using (public.es_coordinador_acu()) with check (public.es_coordinador_acu());
+
+-- Cobros: los ve el módulo entero; los REGISTRA (y sube comprobantes) el
+-- Auditor de Acuerdos.
+drop policy if exists acuerdo_cobro_ver on public.acuerdo_cobro;
+create policy acuerdo_cobro_ver on public.acuerdo_cobro
+  for select to authenticated using (public.puede_ver_acuerdos());
+drop policy if exists acuerdo_cobro_gestion on public.acuerdo_cobro;
+create policy acuerdo_cobro_gestion on public.acuerdo_cobro
+  for all to authenticated using (public.es_aud_ex()) with check (public.es_aud_ex());
+
+-- Cinturón y corbata: anon no llega a ninguna de estas tablas.
+do $$
+begin
+  execute 'revoke all on public.acuerdo_tipo_espacio from anon';
+  execute 'revoke all on public.acuerdo_catalogo from anon';
+  execute 'revoke all on public.acuerdo_proveedor from anon';
+  execute 'revoke all on public.acuerdo_plano from anon';
+  execute 'revoke all on public.acuerdo_espacio from anon';
+  execute 'revoke all on public.acuerdo_comercial from anon';
+  execute 'revoke all on public.acuerdo_cobro from anon';
+end $$;
+
+-- ----------------------------------------------------------------------------
+-- BUCKET: planos, contratos y comprobantes, PRIVADO (son documentos
+-- internos). Se leen con URL firmada y se suben por carpeta: `planos/` y
+-- `contratos/` son del Coordinador, `comprobantes/` del Auditor.
+-- ----------------------------------------------------------------------------
+insert into storage.buckets (id, name, public)
+values ('acuerdos', 'acuerdos', false)
+on conflict (id) do update set public = excluded.public;
+
+drop policy if exists acuerdos_ver on storage.objects;
+create policy acuerdos_ver on storage.objects
+  for select to authenticated
+  using (bucket_id = 'acuerdos' and public.puede_ver_acuerdos());
+
+drop policy if exists acuerdos_subida on storage.objects;
+create policy acuerdos_subida on storage.objects
+  for insert to authenticated
+  with check (
+    bucket_id = 'acuerdos'
+    and (
+      (split_part(name, '/', 1) in ('planos', 'contratos') and public.es_coordinador_acu())
+      or (split_part(name, '/', 1) = 'comprobantes' and public.es_aud_ex())
+    )
+  );
+
+drop policy if exists acuerdos_gestion on storage.objects;
+create policy acuerdos_gestion on storage.objects
+  for update to authenticated
+  using (
+    bucket_id = 'acuerdos'
+    and (
+      (split_part(name, '/', 1) in ('planos', 'contratos') and public.es_coordinador_acu())
+      or (split_part(name, '/', 1) = 'comprobantes' and public.es_aud_ex())
+    )
+  );
+
+drop policy if exists acuerdos_borrado on storage.objects;
+create policy acuerdos_borrado on storage.objects
+  for delete to authenticated
+  using (
+    bucket_id = 'acuerdos'
+    and (
+      (split_part(name, '/', 1) in ('planos', 'contratos') and public.es_coordinador_acu())
+      or (split_part(name, '/', 1) = 'comprobantes' and public.es_aud_ex())
+    )
+  );

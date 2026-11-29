@@ -1,4 +1,4 @@
-import { Star, Sprout, Gauge, Globe, FolderOpen, ClipboardList, History, Headset, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2 } from 'lucide-react'
+import { Star, Sprout, Gauge, Globe, FolderOpen, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
@@ -34,7 +34,16 @@ const enlaces: { seccion: string; items: EnlaceMenu[] }[] = [
   // al que entra toda la empresa (presentan los trabajadores, dan seguimiento
   // los jueces), no una pantalla de indicadores.
   { seccion: 'Gran Cosecha', items: [
-    { to: '/gran-cosecha/proyectos', label: 'Proyectos', icon: <Sprout className="h-5 w-5" /> },
+    // El concurso es de toda la empresa MENOS el Gerente de Sucursal: ni
+    // lo ofrece el menú ni lo deja la ruta (RequireRol con estos mismos
+    // roles). La lista es la de «quién entra»: Líder, evaluadores, los dos
+    // gerentes corporativos y el juez que lo juzga.
+    {
+      to: '/gran-cosecha/proyectos',
+      label: 'Proyectos',
+      icon: <Sprout className="h-5 w-5" />,
+      roles: ['LIDER', 'EVALUADOR', 'GERENTE_C', 'GERENTE_TH', 'JUEZ']
+    },
     // La landing /gran-cosecha.html: su contenido lo escribe sólo el Líder,
     // así que el item tampoco se muestra a nadie más (no es un guard, es
     // sólo el menú: la ruta y la RLS siguen pidiendo lo mismo).
@@ -45,6 +54,19 @@ const enlaces: { seccion: string; items: EnlaceMenu[] }[] = [
   // la vista de TI que gestiona la habilita el RLS, no el menú.
   { seccion: 'Soporte', items: [
     { to: '/helpdesk', label: 'Mesa de Ayuda', icon: <Headset className="h-5 w-5" /> }
+  ]},
+  // ACUERDOS COMERCIALES: el alquiler de espacios del piso de venta. Van
+  // los TRES roles del módulo —el Líder sólo ve— y para los otros dos es
+  // TODO lo que ven (el filtro de `seccionesDe` más abajo). Cada vista del
+  // módulo es un submenú con SU ruta: así se comparte el enlace y recargar
+  // no devuelve a la primera pantalla.
+  { seccion: 'Comercial', items: [
+    { to: '/acuerdos', label: 'Dashboard', end: true, icon: <Gauge className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
+    { to: '/acuerdos/planos', label: 'Planos', icon: <Table2 className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
+    { to: '/acuerdos/proveedores', label: 'Proveedores', icon: <Users className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
+    { to: '/acuerdos/acuerdos', label: 'Acuerdos', icon: <Handshake className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
+    { to: '/acuerdos/calendario', label: 'Calendario', icon: <History className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
+    { to: '/acuerdos/historial', label: 'Historial', icon: <FolderOpen className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] }
   ]}
 ]
 
@@ -72,6 +94,13 @@ function seccionesDe(rol: string | undefined): { seccion: string; items: EnlaceM
   // El JUEZ no ve Resultados: sólo la sección del concurso — y la Mesa de
   // Ayuda, que es de todos los que tienen sesión (su ruta no pide rol).
   if (rol === 'JUEZ') return visibles.filter((s) => s.seccion === 'Gran Cosecha' || s.seccion === 'Soporte')
+  // El equipo de TI entra SÓLO a la Mesa de Ayuda: su consola es ese módulo
+  // (mismo criterio que el JUEZ con Gran Cosecha), y así ningún enlace los
+  // rebotaría — Resultados, Bonos y Gran Cosecha piden roles que no tienen.
+  if (rol === 'GERENTE_TI' || rol === 'TECNICO_TI') return visibles.filter((s) => s.seccion === 'Soporte')
+  // El equipo de Acuerdos Comerciales sólo ve SU sección: el Coordinador
+  // gestiona y el Auditor cobra, y ninguna otra pantalla les sirve.
+  if (rol === 'COOR_ACU' || rol === 'AUD_EX') return visibles.filter((s) => s.seccion === 'Comercial')
   return visibles
 }
 
@@ -84,15 +113,10 @@ const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
   '/config/unidades': { titulo: 'Unidades', subtitulo: 'Registro de sucursales y departamentos' },
   '/config/modulos': { titulo: 'Módulos', subtitulo: 'Configuración y explicación de cada módulo' },
   '/config/bonos': { titulo: 'Bonos por desempeño', subtitulo: 'Cargos que gozan de bono y pago de los mismos' },
-  // De dónde sale la nota del bono: pantalla aparte de Bonos y de Módulos.
-  '/config/programas-bono': {
-    titulo: 'Programas de bonificación',
-    subtitulo: 'De dónde sale la nota del bono: módulos de evaluación o actividades propias'
-  },
-  // La consulta del Excel de Talento Humano: por cargo, salario y paquete.
+  // Las cifras de Talento Humano por cargo: salario y bonos en BS y USD.
   '/config/bonos/tabulador': {
     titulo: 'Tabulador de paquetes',
-    subtitulo: 'Salario y desglose de bonos por cargo — OFICINA y SUCURSALES'
+    subtitulo: 'Salario y bonos por cargo, en BS y USD — según declaración o convertidos'
   },
   // La cuenta se configura DESDE la consola, con su barra y su menú: salirse
   // de la barra para cambiar la contraseña se sentía como otra app.
@@ -100,6 +124,31 @@ const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
   '/helpdesk': {
     titulo: 'Mesa de Ayuda',
     subtitulo: 'Casos de soporte TI: reportar un incidente y darle seguimiento'
+  },
+  '/acuerdos': {
+    titulo: 'Acuerdos comerciales',
+    subtitulo: 'Espacios del piso de venta alquilados a proveedores'
+  },
+  // Las vistas del módulo, cada una en SU ruta (submenú «Comercial»).
+  '/acuerdos/planos': {
+    titulo: 'Planos de piso',
+    subtitulo: 'Espacios de cada sucursal: disponible, ocupado o con cobros pendientes'
+  },
+  '/acuerdos/proveedores': {
+    titulo: 'Proveedores',
+    subtitulo: 'Registro de quienes alquilan espacios: RIF, contacto, teléfono y correo'
+  },
+  '/acuerdos/acuerdos': {
+    titulo: 'Acuerdos comerciales',
+    subtitulo: 'Contratos de alquiler: espacio, proveedor, fechas, monto y forma de pago'
+  },
+  '/acuerdos/calendario': {
+    titulo: 'Calendario de cobros',
+    subtitulo: 'Fechas de cobro, mora y comprobantes de cada acuerdo'
+  },
+  '/acuerdos/historial': {
+    titulo: 'Historial de rentas',
+    subtitulo: 'Todas las rentas que existieron, con su cumplimiento'
   },
   // OJO con la barra: `/gran-cosecha` (sin más) YA NO es la consola — es la
   // redirección a la landing pública. El concurso vive en `/gran-cosecha/proyectos`.
@@ -157,7 +206,8 @@ function ConsoleLayoutInterna() {
         { to: '/config/modulos', label: 'Módulos', icon: <FolderOpen className="h-5 w-5" /> },
         { to: '/config/usuarios', label: 'Usuarios', icon: <Users className="h-5 w-5" /> },
         // El menú público de las sucursales: el Líder lo edita desde
-        // cualquier tienda (la misma cerradura de RLS, `es_encargado_menu`).
+        // cualquier tienda y es el ÚNICO que escribe (RLS
+        // `menu_productos_gestion`); el Gerente de Sucursal lo mira.
         { to: '/menu-editor', label: 'Menús', icon: <BookOpen className="h-5 w-5" /> }
       ]
     },
@@ -170,11 +220,8 @@ function ConsoleLayoutInterna() {
         // Bonos por desempeño: acá entra también el Gerente de Talento Humano
         // (la ruta lo permite y `puede_bonos` es la misma cerradura en RLS).
         { to: '/config/bonos', label: 'Bonos', icon: <Star className="h-5 w-5" /> },
-        // De dónde sale la nota del bono: pantalla aparte, porque los
-        // MÓDULOS siguen siendo otra cosa (medir evaluaciones).
-        { to: '/config/programas-bono', label: 'Programas de bono', icon: <ClipboardList className="h-5 w-5" /> },
-        // La consulta del Excel de Talento Humano: misma cerradura que los
-        // bonos (cifra de sueldo), sólo lectura.
+        // Las cifras de Talento Humano: misma cerradura que los bonos
+        // (cifra de sueldo) y los DOS roles los editan.
         { to: '/config/bonos/tabulador', label: 'Tabulador de paquetes', icon: <Table2 className="h-5 w-5" /> }
       ]
     }
@@ -187,10 +234,7 @@ function ConsoleLayoutInterna() {
       items: [
         { to: '/config/bonos', label: 'Bonos', icon: <Star className="h-5 w-5" /> },
         // Mismo dueño que los bonos: el área de Talento Humano también
-        // configura de dónde sale la nota.
-        { to: '/config/programas-bono', label: 'Programas de bono', icon: <ClipboardList className="h-5 w-5" /> },
-        // Mismo dueño que los bonos: el área de Talento Humano también
-        // consulta el tabulador de paquetes (la misma cerradura).
+        // carga y consulta el tabulador de paquetes.
         { to: '/config/bonos/tabulador', label: 'Tabulador de paquetes', icon: <Table2 className="h-5 w-5" /> }
       ]
     }
@@ -207,7 +251,8 @@ function ConsoleLayoutInterna() {
   ] : profile && profile.rol === 'GERENTE_S' ? [
     // El Gerente de Sucursal no configura evaluaciones: su consola es el
     // menú de SU tienda —la misma sucursal que le asigna la invitación y
-    // la misma que RLS le defiende fila por fila.
+    // la misma que RLS le deja LEER (`es_encargado_menu`). Lo abre en SÓLO
+    // LECTURA: alterar la carta es del Líder (`menu_productos_gestion`).
     {
       seccion: 'Mi sucursal',
       items: [
@@ -524,7 +569,10 @@ function ConsoleLayoutInterna() {
                 Filtros
               </button>
             ) : null}
-            <div id="acciones-vista" className="flex items-center gap-2" />
+            {/* `flex-wrap`: en pantallas angostas las acciones de la vista
+                (como el selector de sucursal + los botones del plano) se
+                van a una segunda línea en vez de desbordar el header. */}
+            <div id="acciones-vista" className="flex min-w-0 flex-wrap items-center gap-2" />
           </div>
         </header>
         {esDashboard ? (
