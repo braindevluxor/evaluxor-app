@@ -118,6 +118,25 @@ describe('acuerdos comerciales · los días de corte', () => {
   })
 })
 
+describe('acuerdos comerciales · el cobro del Auditor', () => {
+  const pagina = fuente('../pages/acuerdos/AcuerdosComerciales.tsx')
+  const calendario = fuente('../pages/acuerdos/CalendarioAcuerdos.tsx')
+  const datos = fuente('./data/acuerdos.ts')
+
+  it('un cobro ya registrado se corrige sin perder su fecha de pago', () => {
+    // La pantalla ofrece la edición y la cablea a la capa de datos.
+    expect(calendario).toContain('Editar cobro')
+    expect(calendario).toContain('onActualizar')
+    expect(pagina).toContain('onActualizar={async (entrada)')
+    // La corrección sólo toca monto y comprobante: `pagado_en` no entra en
+    // el update, así la fecha en que se cobró de verdad queda intacta.
+    expect(datos).toContain('export async function actualizarCobro')
+    expect(datos).toMatch(/update\(\{\s*monto: entrada\.monto,\s*comprobante/)
+    // El archivo sigue subiendo al mismo prefijo `comprobantes/` del acuerdo.
+    expect(datos).toContain('comprobantes/${acuerdoId}/')
+  })
+})
+
 describe('acuerdos comerciales · el bloque en el esquema', () => {
   it('existe, con sus tablas, sus tres funciones de permiso y el bucket', () => {
     const sql = bloqueSql('acuerdos-comerciales.sql')

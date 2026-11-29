@@ -8,6 +8,7 @@ import { cobraAcuerdos, gestionaAcuerdos } from '../../lib/roles'
 import { colorDe, fechasDeCobro, haySolape, hoyISO, usd, vigente } from '../../lib/acuerdos'
 import {
   crearOpcionCatalogo,
+  actualizarCobro,
   darDeBajaAcuerdo,
   deshacerCobro,
   eliminarAcuerdo,
@@ -770,6 +771,15 @@ export function AcuerdosPage() {
               setCobros(await listarCobros())
             } catch (e) {
               avisar(e instanceof Error ? e.message : 'No se pudo registrar el cobro.', 'error')
+            }
+          }}
+          onActualizar={async (entrada) => {
+            try {
+              await actualizarCobro(entrada)
+              avisar('Cobro actualizado.')
+              setCobros(await listarCobros())
+            } catch (e) {
+              avisar(e instanceof Error ? e.message : 'No se pudo actualizar el cobro.', 'error')
             }
           }}
           onDeshacer={async (id) => {

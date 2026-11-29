@@ -495,6 +495,19 @@ export async function listarCobros(): Promise<CobroConAcuerdo[]> {
   return (data ?? []) as unknown as CobroConAcuerdo[]
 }
 
+/** Sube el comprobante de un cobro al prefijo `comprobantes/<acuerdo>/…`. */
+async function subirComprobante(
+  acuerdoId: string,
+  archivo: File
+): Promise<{ ruta: string; tipo: 'pdf' | 'imagen' }> {
+  const tipo = archivo.type === 'application/pdf' ? 'pdf' : 'imagen'
+  const ext = tipo === 'pdf' ? 'pdf' : archivo.type.split('/')[1] || 'png'
+  const ruta = `comprobantes/${acuerdoId}/${Date.now()}.${ext}`
+  const { error } = await supabase.storage.from('acuerdos').upload(ruta, archivo, { upsert: true })
+  if (error) throw error
+  return { ruta, tipo }
+}
+
 /**
  * Registra un cobro: la fecha queda COMO PAGADA, con el archivo si trae uno
  * (PDF o imagen). Si ya existía la misma fecha, se reemplaza —así se puede
@@ -512,14 +525,9 @@ export async function registrarCobro(entrada: {
   let comprobante: string | null = null
   let comprobanteTipo: 'pdf' | 'imagen' | null = null
   if (entrada.archivo) {
-    const tipo = entrada.archivo.type === 'application/pdf' ? 'pdf' : 'imagen'
-    const ext = tipo === 'pdf' ? 'pdf' : entrada.archivo.type.split('/')[1] || 'png'
-    comprobante = `comprobantes/${entrada.acuerdo_id}/${Date.now()}.${ext}`
-    const { error: errSubida } = await supabase.storage
-      .from('acuerdos')
-      .upload(comprobante, entrada.archivo, { upsert: true })
-    if (errSubida) throw errSubida
-    comprobanteTipo = tipo
+    const subido = await subirComprobante(entrada.acuerdo_id, entrada.archivo)
+    comprobante = subido.ruta
+    comprobanteTipo = subido.tipo
   }
 
   const { error } = await supabase.from('acuerdo_cobro').upsert(
@@ -534,6 +542,41 @@ export async function registrarCobro(entrada: {
     },
     { onConflict: 'acuerdo_id,fecha' }
   )
+  if (error) throw error
+}
+
+/**
+ * Corrige un cobro YA REGISTRADO: el monto y/o un comprobante nuevo (el
+ * Auditor lo hizo sin archivo o cargó el monto mal). NO toca `pagado_en`
+ * —la fecha en que de verdad se cobró— ni la fecha de la cuota, y si no se
+ * sube archivo nuevo se conserva el actual. El archivo viejo queda huérfano
+ * en el bucket, igual que al deshacer: inofensivo.
+ */
+export async function actualizarCobro(entrada: {
+  id: string
+  monto: number
+  archivo?: File
+}): Promise<void> {
+  if (!(entrada.monto >= 0)) throw new Error('El monto no puede ser negativo.')
+  const { data: actual, error: alLeer } = await supabase
+    .from('acuerdo_cobro')
+    .select('acuerdo_id, comprobante, comprobante_tipo')
+    .eq('id', entrada.id)
+    .single()
+  if (alLeer) throw alLeer
+
+  let comprobante = actual.comprobante
+  let comprobanteTipo = actual.comprobante_tipo
+  if (entrada.archivo) {
+    const subido = await subirComprobante(actual.acuerdo_id, entrada.archivo)
+    comprobante = subido.ruta
+    comprobanteTipo = subido.tipo
+  }
+
+  const { error } = await supabase
+    .from('acuerdo_cobro')
+    .update({ monto: entrada.monto, comprobante, comprobante_tipo: comprobanteTipo })
+    .eq('id', entrada.id)
   if (error) throw error
 }
 

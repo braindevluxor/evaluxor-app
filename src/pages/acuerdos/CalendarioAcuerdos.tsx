@@ -47,6 +47,7 @@ export function CalendarioAcuerdos({
   cobros,
   puedeCobrar,
   onRegistrar,
+  onActualizar,
   onDeshacer
 }: {
   acuerdos: AcuerdoConRelacion[]
@@ -58,6 +59,8 @@ export function CalendarioAcuerdos({
     monto: number
     archivo?: File
   }) => Promise<void>
+  /** Corrige un cobro ya registrado (monto y/o comprobante), sin tocar su fecha de pago. */
+  onActualizar: (entrada: { id: string; monto: number; archivo?: File }) => Promise<void>
   onDeshacer: (id: string) => Promise<void>
 }) {
   const hoy = hoyISO()
@@ -126,12 +129,21 @@ export function CalendarioAcuerdos({
     if (!registrando) return
     setGuardando(true)
     try {
-      await onRegistrar({
-        acuerdo_id: registrando.acuerdo.id,
-        fecha: registrando.fecha,
-        monto: Number(monto.replace(/\./g, '').replace(',', '.')) || registrando.acuerdo.monto_usd,
-        archivo: archivo ?? undefined
-      })
+      const montoNum =
+        Number(monto.replace(/\./g, '').replace(',', '.')) ||
+        (registrando.cobro ? Number(registrando.cobro.monto) : registrando.acuerdo.monto_usd)
+      if (registrando.cobro) {
+        // Ya estaba cobrado: es una corrección (monto y/o comprobante), y
+        // la fecha de pago original se conserva.
+        await onActualizar({ id: registrando.cobro.id, monto: montoNum, archivo: archivo ?? undefined })
+      } else {
+        await onRegistrar({
+          acuerdo_id: registrando.acuerdo.id,
+          fecha: registrando.fecha,
+          monto: montoNum,
+          archivo: archivo ?? undefined
+        })
+      }
       setRegistrando(null)
       setArchivo(null)
       setMonto('')
@@ -307,6 +319,22 @@ export function CalendarioAcuerdos({
                         {puedeCobrar ? (
                           <button
                             type="button"
+                            onClick={() => {
+                              // Corregir monto o subir el comprobante: mismo
+                              // modal, en modo edición, sin tocar la fecha
+                              // de pago original.
+                              setRegistrando(it)
+                              setMonto(String(it.cobro!.monto).replace('.', ','))
+                              setArchivo(null)
+                            }}
+                            className="text-[11px] font-bold text-primary hover:underline cursor-pointer"
+                          >
+                            Editar
+                          </button>
+                        ) : null}
+                        {puedeCobrar ? (
+                          <button
+                            type="button"
                             onClick={() => void onDeshacer(it.cobro!.id)}
                             className="text-[11px] font-bold text-red-600 hover:underline cursor-pointer"
                           >
@@ -355,7 +383,7 @@ export function CalendarioAcuerdos({
           setRegistrando(null)
           setArchivo(null)
         }}
-        title="Registrar cobro"
+        title={registrando?.cobro ? 'Editar cobro' : 'Registrar cobro'}
         footer={
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setRegistrando(null)} disabled={guardando}>
@@ -363,7 +391,7 @@ export function CalendarioAcuerdos({
             </Button>
             <Button onClick={() => void registrar()} disabled={guardando}>
               {guardando ? <Spinner size={16} /> : null}
-              Registrar cobro
+              {registrando?.cobro ? 'Guardar cambios' : 'Registrar cobro'}
             </Button>
           </div>
         }
@@ -382,7 +410,14 @@ export function CalendarioAcuerdos({
                 required
               />
             </Field>
-            <Field label="Comprobante (PDF o imagen)" hint="Opcional: se puede subir después desde el día en el calendario.">
+            <Field
+              label="Comprobante (PDF o imagen)"
+              hint={
+                registrando.cobro
+                  ? 'Opcional: sin archivo nuevo se conserva el comprobante actual.'
+                  : 'Opcional: se puede subir después con «Editar» en el día del calendario.'
+              }
+            >
               <input
                 type="file"
                 accept="application/pdf,image/png,image/jpeg,image/webp,image/gif"
