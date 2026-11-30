@@ -12,7 +12,7 @@ Principal: **Líder / administrador** de la cadena de supermercados. Configura s
 
 Audiencias secundarias confirmadas (mismas credenciales, otra pantalla):
 
-- **EVALUADOR**: completa evaluaciones in-situ en el pasillo, con el celular, contra el tiempo y con conectividad intermitente.
+- **EVALUADOR**: completa evaluaciones in-situ en el pasillo, con el celular, contra el tiempo y con conectividad intermitente. Puede **aperturar evaluaciones** desde el Historial (cualquier unidad; programada o de hoy) — abrir, reabrir, cerrar o borrar la fila sigue siendo del Líder.
 - **GERENTE_S**: ve sólo los resultados de su sucursal.
 - **GERENTE_C** y **GERENTE_TH**: ven todas las sucursales.
 - **Invitado con enlace público**: sólo lectura de la conciliación, sin cuenta y sin permiso de tabla.

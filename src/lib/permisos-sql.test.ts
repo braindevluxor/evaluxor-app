@@ -452,6 +452,37 @@ describe('schema.sql · marcar fotos que ya estan en el bucket', () => {
   })
 })
 
+describe('schema.sql · aperturar evaluaciones, hoy también el EVALUADOR', () => {
+  /**
+   * El permiso real es RLS: el botón de la pantalla (`puedeAperturar` en
+   * `Historial.tsx`) sólo decide si se pinta. Acá queda el corte de la base,
+   * que es lo que hay que aplicar en el SQL Editor.
+   */
+  it('el INSERT de `evaluaciones` lo hacen el Líder y el Evaluador', () => {
+    // Las DOS secciones del archivo entero (definición y reponer políticas):
+    // `schema` sólo trae la raíz, así que el cruce es contra el archivo completo.
+    const insert =
+      schemaCompleto.match(/create policy evaluaciones_insert on public\.evaluaciones for insert with check \([\s\S]*?\);/g) ?? []
+    expect(insert.length).toBe(2)
+    for (const p of insert) expect(p).toContain('public.es_lider() or public.es_evaluador()')
+    // Nada más se abre: abrir, reabrir, cerrar y borrar siguen siendo del Líder.
+    expect(schema).toContain('create policy evaluaciones_update on public.evaluaciones for update using (public.es_lider())')
+    expect(schema).toContain('create policy evaluaciones_delete on public.evaluaciones for delete using (public.es_lider())')
+  })
+
+  it('`es_evaluador()` existe y se cierra de `anon` como los demás ayudantes', () => {
+    expect(schema).toMatch(/create or replace function public\.es_evaluador\(\)\s*\nreturns boolean/)
+    // Revocarle EXECUTE a un ayudante de política rompería la app entera, así
+    // que va con su grant a `authenticated` en el mismo bloque (los dos pares
+    // viven en `cerrar-permisos-anon.sql` y `reactivar-politicas.sql`).
+    expect(schemaCompleto).toMatch(/revoke execute on function public\.es_evaluador\(\) from public, anon/)
+    expect(schemaCompleto).toMatch(/grant\s+execute on function public\.es_evaluador\(\) to authenticated/)
+    // Y entra en la lista del diagnóstico: sin esto el reporte lo marcaría
+    // como «trigger -> sin uso por RPC».
+    expect(schemaCompleto).toContain("'es_lider','es_evaluador'")
+  })
+})
+
 describe('schema.sql · borrar respuestas propias, sólo en evaluación abierta', () => {
   /**
    * Es la política que hace posible «deshacer precarga» desde la pantalla de

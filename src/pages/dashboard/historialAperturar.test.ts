@@ -39,8 +39,13 @@ describe('historial · aperturar en modal, gatillo en la cabecera', () => {
     expect(pagina).toContain("from '../../components/PortalCabecera'")
     expect(pagina).toContain('<PortalCabecera>')
     expect(pagina).toContain('aria-haspopup="dialog"')
-    // Sólo Líder, como siempre lo fue la tarjeta.
-    expect(pagina).toMatch(/\{esLider \? \(\s*<PortalCabecera>/)
+    // Líder y Evaluador: el gatillo y el modal se pintan con
+    // `puedeAperturar`; la gestión de la fila sigue en `esLider`.
+    expect(pagina).toMatch(/\{puedeAperturar \? \(\s*<PortalCabecera>/)
+    expect(pagina).toMatch(/\{puedeAperturar \? \(\s*<Modal/)
+    expect(pagina).toContain("const puedeAperturar = esLider || profile?.rol === 'EVALUADOR'")
+    // Abrir, reabrir, cerrar y eliminar la fila: sólo Líder, como antes.
+    expect(pagina).toContain("esLider && ev.estado === 'CERRADA'")
     // El hueco en el que se cuelga, al lado del botón de filtros.
     expect(consola).toContain('id="acciones-vista"')
     expect(consola).toContain('aria-controls="dashboard-filters-panel"')

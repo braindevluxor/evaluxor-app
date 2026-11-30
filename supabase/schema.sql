@@ -716,6 +716,16 @@ returns boolean language sql stable security definer set search_path = public as
   select exists (select 1 from public.profiles p where p.id = auth.uid() and p.rol = 'LIDER' and p.activo);
 $$;
 
+-- ¿Es EVALUADOR activo? Es la otra mitad de `evaluaciones_insert`: aperturar
+-- (INSERT) lo hacen el LÍDER, en cualquier unidad, y el EVALUADOR, en
+-- cualquier unidad también. SÓLO el insert: abrir, reabrir, cerrar y borrar
+-- la fila siguen siendo del Líder (las políticas de update y delete de
+-- `evaluaciones` no se tocan).
+create or replace function public.es_evaluador()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.profiles p where p.id = auth.uid() and p.rol = 'EVALUADOR' and p.activo);
+$$;
+
 -- ¿Aplica este mÃ³dulo a esta evaluaciÃ³n? La unidad de una evaluaciÃ³n puede ser
 -- una sucursal o un departamento centralizado, y cada una tiene su propia
 -- configuraciÃ³n (`sucursal_modulos` / `departamento_modulos`). Misma regla en
@@ -875,11 +885,15 @@ drop policy if exists departamento_opciones_lider on public.departamento_opcione
 create policy departamento_opciones_lider on public.departamento_opciones for all using (public.es_lider()) with check (public.es_lider());
 
 -- EVALUACIONES -----------------------------------------------------------------
--- Select: segÃºn rol + mÃ³dulos asignados. Insert/Update/Delete: solo LIDER.
+-- Select: segÃºn rol + mÃ³dulos asignados. Insert: LIDER o EVALUADOR (aperturar);
+-- Update/Delete: solo LIDER.
 drop policy if exists evaluaciones_select on public.evaluaciones;
 create policy evaluaciones_select on public.evaluaciones for select using (public.puede_ver_evaluacion(evaluaciones));
 drop policy if exists evaluaciones_insert on public.evaluaciones;
-create policy evaluaciones_insert on public.evaluaciones for insert with check (public.es_lider());
+-- APERTURAR: el Líder (cualquier unidad) o el Evaluador. Es el único INSERT
+-- que se abre de este RLS: abrir, reabrir, cerrar y borrar la fila siguen
+-- siendo del Líder (update y delete abajo no se tocan).
+create policy evaluaciones_insert on public.evaluaciones for insert with check (public.es_lider() or public.es_evaluador());
 drop policy if exists evaluaciones_update on public.evaluaciones;
 create policy evaluaciones_update on public.evaluaciones for update using (public.es_lider()) with check (public.es_lider());
 drop policy if exists evaluaciones_delete on public.evaluaciones;
@@ -1091,9 +1105,10 @@ grant execute on function public.validar_suma_puntaje_items() to authenticated;
 revoke execute on function public.desbloquear_usuario(uuid, text) from public;
 revoke execute on function public.registrar_sync() from public;
 
--- A propÃ³sito NO se revoca de es_lider, puede_ver_evaluacion, puede_responder,
--- puede_manejar_instancia, puede_reportar_incidencia, puede_ver_incidencia: las
--- invocan las polÃ­ticas RLS y sin EXECUTE se rompe la app entera.
+-- A propÃ³sito NO se revoca de es_lider, es_evaluador, puede_ver_evaluacion,
+-- puede_responder, puede_manejar_instancia, puede_reportar_incidencia,
+-- puede_ver_incidencia: las invocan las polÃ­ticas RLS y sin EXECUTE se rompe
+-- la app entera.
 
 -- Las dos de la pantalla de login: necesitan `anon` (se llaman antes de
 -- signInWithPassword) y no necesitan `authenticated`. El revoke de PUBLIC es lo
@@ -3611,7 +3626,7 @@ order by p.proname;
 -- ---------------------------------------------
 -- 1) Le saca a `anon` el permiso sobre TODAS las tablas de `public`.
 --
--- 2) Le saca a `anon` el EXECUTE de los 6 ayudantes de polÃ­tica RLS.
+-- 2) Le saca a `anon` el EXECUTE de los 7 ayudantes de polÃ­tica RLS.
 --
 -- La 2 depende de la 1, y por eso van en el mismo archivo. No son dos
 -- ajustes de seguridad sueltos: la 2 es IMPOSIBLE de hacer bien sin la 1.
@@ -3663,9 +3678,9 @@ order by p.proname;
 --
 -- LAS ALERTAS QUE QUEDAN
 -- -----------------------
--- Se van 6 de las 21 (las de `anon` sobre los ayudantes). Quedan 15, y 15 es
+-- Se van 7 de las 22 (las de `anon` sobre los ayudantes). Quedan 15, y 15 es
 -- el piso correcto:
---   Â· 6 ayudantes para `authenticated`: necesarias. Las politicas se evaluan
+--   Â· 7 ayudantes para `authenticated`: necesarias. Las politicas se evaluan
 --     con los privilegios del rol que consulta, y TODAS las consultas de la
 --     app son con sesion.
 --   Â· `intento_login` y `email_por_usuario` para `anon`: es la pantalla de login.
@@ -3679,8 +3694,8 @@ order by p.proname;
 --     `permisos-funcion.sql`).
 --   Â· 1 de leaked password protection: es un toggle del dashboard.
 --
--- Las 6 de los ayudantes para `authenticated` se pueden sacar un dia moviendo
--- los 6 a un esquema que no este expuesto. Es un cambio mas grande, con su
+-- Las 7 de los ayudantes para `authenticated` se pueden sacar un dia moviendo
+-- los 7 a un esquema que no este expuesto. Es un cambio mas grande, con su
 -- propio archivo.
 -- ============================================================================
 
@@ -3697,7 +3712,7 @@ revoke all on all tables in schema public from anon;
 alter default privileges in schema public revoke all on tables from anon;
 
 -- ----------------------------------------------------------------------------
--- 2) Los 6 ayudantes de politica: fuera `anon`, dentro `authenticated`
+-- 2) Los 7 ayudantes de politica: fuera `anon`, dentro `authenticated`
 -- ----------------------------------------------------------------------------
 -- Se revoca de PUBLIC y de `anon` por el motivo aditivo de siempre (ver
 -- `permisos-funcion.sql`), y despues se devuelve solo lo que corresponde.
@@ -3705,6 +3720,11 @@ alter default privileges in schema public revoke all on tables from anon;
 -- ahi, y las politicas los invocan.
 revoke execute on function public.es_lider() from public, anon;
 grant  execute on function public.es_lider() to authenticated;
+
+-- `es_evaluador` es la de `evaluaciones_insert` (aperturar evaluaciones): misma
+-- cerradura que las demas, y se revoca aca por el mismo motivo.
+revoke execute on function public.es_evaluador() from public, anon;
+grant  execute on function public.es_evaluador() to authenticated;
 
 revoke execute on function public.puede_ver_evaluacion(public.evaluaciones) from public, anon;
 grant  execute on function public.puede_ver_evaluacion(public.evaluaciones) to authenticated;
@@ -3756,8 +3776,8 @@ where n.nspname = 'public'
   and c.relkind in ('r', 'p')
 order by c.relname;
 
--- 2) Las funciones. Esta tabla es la que hay que leer contra las 21 alertas:
---    Â· los 6 ayudantes tienen que dar anon_puede = false, sesion_puede = true
+-- 2) Las funciones. Esta tabla es la que hay que leer contra las 22 alertas:
+--    Â· los 7 ayudantes tienen que dar anon_puede = false, sesion_puede = true
 --    Â· intento_login, email_por_usuario y ver_conciliacion_compartida al reves: anon_puede = true
 --    Â· cualquier otro anon_puede = true que aparezca aca es una alerta que
 --      falta cerrar
@@ -3824,8 +3844,8 @@ commit;
 --
 -- LO QUE NO SE TOCA Y POR QUE
 -- ----------------------------
--- es_lider, puede_ver_evaluacion, puede_responder, puede_manejar_instancia,
--- puede_reportar_incidencia, puede_ver_incidencia:
+-- es_lider, es_evaluador, puede_ver_evaluacion, puede_responder,
+-- puede_manejar_instancia, puede_reportar_incidencia, puede_ver_incidencia:
 --   Los invocan las politicas RLS (`using (public.es_lider())`), y las politicas
 --   se evaluan con los privilegios de quien consulta, asi que necesitan que
 --   `authenticated` tenga EXECUTE: TODAS las consultas de la app van con sesion.
@@ -4063,7 +4083,7 @@ end $$;
 -- otro lado (mirar p.proacl en ese archivo).
 --
 -- Lo que queda marcado a proposito, y no se va a corregir:
---   Â· los 6 ayudantes de politica para `authenticated`: las politicas RLS los
+--   Â· los 7 ayudantes de politica para `authenticated`: las politicas RLS los
 --     necesitan. Para `anon` ya no, y eso lo cierra `cerrar-permisos-anon.sql`.
 --   Â· `intento_login`/`email_por_usuario` con `anon`: es la pantalla de login.
 --     Son las dos unicas funciones que deben quedar ejecutables por anon.
@@ -4159,7 +4179,8 @@ alter table public.evaluaciones enable row level security;
 drop policy if exists "evaluaciones_select" on public.evaluaciones;
 create policy evaluaciones_select on public.evaluaciones for select using (public.puede_ver_evaluacion(evaluaciones));
 drop policy if exists "evaluaciones_insert" on public.evaluaciones;
-create policy evaluaciones_insert on public.evaluaciones for insert with check (public.es_lider());
+-- Misma apertura que la definición de arriba: Líder o Evaluador, sólo el INSERT.
+create policy evaluaciones_insert on public.evaluaciones for insert with check (public.es_lider() or public.es_evaluador());
 drop policy if exists "evaluaciones_update" on public.evaluaciones;
 create policy evaluaciones_update on public.evaluaciones for update using (public.es_lider()) with check (public.es_lider());
 drop policy if exists "evaluaciones_delete" on public.evaluaciones;
@@ -4504,6 +4525,9 @@ alter default privileges in schema public revoke all on tables from anon;
 revoke execute on function public.es_lider() from public, anon;
 grant  execute on function public.es_lider() to authenticated;
 
+revoke execute on function public.es_evaluador() from public, anon;
+grant  execute on function public.es_evaluador() to authenticated;
+
 revoke execute on function public.puede_ver_evaluacion(public.evaluaciones) from public, anon;
 grant  execute on function public.puede_ver_evaluacion(public.evaluaciones) to authenticated;
 
@@ -4724,7 +4748,7 @@ select
   case
     -- Se invocan desde las politicas RLS (`using (public.es_lider())`). Revocar
     -- EXECUTE no es endurecimiento: rompe toda la base con "permission denied".
-    when p.proname in ('es_lider','puede_ver_evaluacion','puede_responder',
+    when p.proname in ('es_lider','es_evaluador','puede_ver_evaluacion','puede_responder',
              'puede_manejar_instancia','puede_reportar_incidencia',
              'puede_ver_incidencia')
       then 'ayudante de politica RLS -> NO revocar'
@@ -4759,11 +4783,11 @@ where n.nspname = 'public'
   and p.proname in (
     'validar_suma_puntaje_items','validar_registro','handle_new_user',
     'validar_modulo_compartido','validar_unico_evaluador_modulo',
-    'desbloquear_usuario','registrar_sync','es_lider','puede_ver_evaluacion',
+    'desbloquear_usuario','registrar_sync','es_lider','es_evaluador','puede_ver_evaluacion',
     'puede_responder','puede_manejar_instancia','puede_reportar_incidencia',
     'puede_ver_incidencia','intento_login','email_por_usuario'
   )
-order by (p.proname in ('es_lider','puede_ver_evaluacion','puede_responder',
+order by (p.proname in ('es_lider','es_evaluador','puede_ver_evaluacion','puede_responder',
                         'puede_manejar_instancia','puede_reportar_incidencia',
                         'puede_ver_incidencia')), p.proname;
 
@@ -4952,7 +4976,7 @@ from pg_proc p
 join pg_namespace n on n.oid = p.pronamespace
 where n.nspname = 'public'
   and p.proname in (
-    'es_lider', 'puede_ver_evaluacion', 'puede_responder',
+    'es_lider', 'es_evaluador', 'puede_ver_evaluacion', 'puede_responder',
     'puede_manejar_instancia', 'puede_reportar_incidencia', 'puede_ver_incidencia'
   )
 order by p.proname;

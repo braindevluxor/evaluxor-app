@@ -96,6 +96,16 @@ export function Historial() {
 
   const esLider = profile?.rol === 'LIDER'
 
+  /**
+   * Quién puede APERTURAR una evaluación: el Líder —como siempre— y ahora
+   * también el EVALUADOR, en cualquier unidad. Es lo que dice la RLS
+   * `evaluaciones_insert` (`public.es_lider() or public.es_evaluador()`):
+   * acá sólo se decide si el gatillo y el modal se pintan. El resto de la
+   * gestión de la fila (abrir, reabrir, cerrar, eliminar) sigue usando
+   * `esLider` más abajo, en la tabla.
+   */
+  const puedeAperturar = esLider || profile?.rol === 'EVALUADOR'
+
   const [desde, setDesde] = useState(haceMeses(6))
   const [hasta, setHasta] = useState('')
   const [sucursalSel, setSucursalSel] = useState('')
@@ -555,8 +565,8 @@ export function Historial() {
 
       {/* El gatillo vive en la cabecera, junto a «Filtros»; el formulario,
           antes una tarjeta siempre visible que empujaba la tabla hacia abajo,
-          ahora se abre en modal. Sólo Líder, como siempre. */}
-      {esLider ? (
+          ahora se abre en modal. Líder y Evaluador. */}
+      {puedeAperturar ? (
         <PortalCabecera>
           <button
             type="button"
@@ -574,7 +584,9 @@ export function Historial() {
         </PortalCabecera>
       ) : null}
 
-      {esLider ? (
+      {/* Mismo gatillo que arriba: el EVALUADOR apertura, pero no gestiona
+          la fila —eso (abrir, cerrar, eliminar) sigue siendo del Líder. */}
+      {puedeAperturar ? (
         <Modal
           open={aperturando}
           onClose={() => setAperturando(false)}
