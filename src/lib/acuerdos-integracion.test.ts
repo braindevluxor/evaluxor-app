@@ -158,6 +158,19 @@ describe('acuerdos comerciales · el cobro del Auditor', () => {
   })
 })
 
+describe('acuerdos comerciales · el dashboard', () => {
+  const dashboard = fuente('../pages/acuerdos/DashboardAcuerdos.tsx')
+
+  it('una tarjeta de la fila cuenta los acuerdos sin contrato adjunto', () => {
+    expect(dashboard).toContain('Acuerdos sin contrato adjunto')
+    // Cuenta TODOS los acuerdos sin `contrato` (también los de baja), no
+    // sólo los vigentes: si el papel nunca se subió, sigue sin estar.
+    expect(dashboard).toContain('acuerdos.filter((a) => !a.contrato)')
+    // Y la fila pasó de cuatro a cinco columnas para que no quede suelta.
+    expect(dashboard).toContain('lg:grid-cols-5')
+  })
+})
+
 describe('acuerdos comerciales · el bloque en el esquema', () => {
   it('existe, con sus tablas, sus tres funciones de permiso y el bucket', () => {
     const sql = bloqueSql('acuerdos-comerciales.sql')

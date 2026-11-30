@@ -26,10 +26,10 @@ import { MedidorMes, type AnilloMedidor } from './MedidorMes'
 /**
  * EL DASHBOARD DE ACUERDOS
  * ------------------------
- * Cuatro lecturas:
+ * Cinco lecturas:
  *
  *  1. FILA DE INDICADORES: cifras de hoy (piso rentado, rentas vigentes,
- *     por cobrar y ya recaudado).
+ *     por cobrar, ya recaudado y acuerdos sin contrato adjunto).
  *  2. POR SUCURSAL (barras verticales) y POR TIPO DE ESPACIO (torta):
  *     estado ACTUAL del piso.
  *  3. NEGOCIADO vs RECAUDADO DEL MES: lo que se firmó y lo que entró en el
@@ -188,6 +188,14 @@ export function DashboardAcuerdos({
   const rentadosTotal = porSucursal.reduce((s, f) => s + f.rentados, 0)
   const espaciosTotal = porSucursal.reduce((s, f) => s + f.total, 0)
 
+  /**
+   * ACUERDOS SIN CONTRATO ADJUNTO: el documento que respalda el alquiler y
+   * no está cargado. Cuenta TODOS los acuerdos —también los dados de baja:
+   * si el papel nunca se subió, sigue sin estar— y es cifra de HOY, como el
+   * resto de la fila.
+   */
+  const sinContrato = useMemo(() => acuerdos.filter((a) => !a.contrato).length, [acuerdos])
+
   if (!espaciosTotal) {
     return (
       <EmptyState
@@ -208,7 +216,7 @@ export function DashboardAcuerdos({
           El filtro de mes afecta sólo a los dos gráficos de abajo.
         </span>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <span className="block text-xs font-semibold text-slate-500">Piso rentado</span>
           <p className="mt-1 text-2xl font-extrabold text-primary-700">
@@ -232,6 +240,16 @@ export function DashboardAcuerdos({
           <span className="block text-xs font-semibold text-slate-500">Ya recaudado</span>
           <p className="mt-1 text-2xl font-extrabold text-emerald-600">{usd(recaudado)}</p>
           <p className="text-[11px] text-slate-500">USD con cobro registrado</p>
+        </div>
+        {/* SIN CONTRATO: el papel que respalda el alquiler y no está
+            cargado. En ámbar cuando hay deudas de documentación, para que
+            se lea como pendiente y no como un dato más. */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <span className="block text-xs font-semibold text-slate-500">Acuerdos sin contrato adjunto</span>
+          <p className={`mt-1 text-2xl font-extrabold ${sinContrato ? 'text-amber-600' : 'text-slate-900'}`}>
+            {sinContrato}
+          </p>
+          <p className="text-[11px] text-slate-500">de {acuerdos.length} acuerdos en total</p>
         </div>
       </div>
 
