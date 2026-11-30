@@ -161,6 +161,7 @@ describe('acuerdos comerciales · el cobro del Auditor', () => {
 describe('acuerdos comerciales · el dashboard', () => {
   const dashboard = fuente('../pages/acuerdos/DashboardAcuerdos.tsx')
   const pagina = fuente('../pages/acuerdos/AcuerdosComerciales.tsx')
+  const selector = fuente('../pages/acuerdos/SelectorRango.tsx')
 
   it('una tarjeta de la fila cuenta los acuerdos sin contrato adjunto', () => {
     expect(dashboard).toContain('Acuerdos sin contrato adjunto')
@@ -172,11 +173,12 @@ describe('acuerdos comerciales · el dashboard', () => {
   })
 
   it('el filtro de la barra es un rango Desde – Hasta, no un mes', () => {
-    // Los dos campos de fecha y nada de `type="month"`.
-    expect(pagina).toContain('type="date"')
-    expect(pagina).toContain('setDesde')
-    expect(pagina).toContain('setHasta')
-    expect(pagina).not.toContain('type="month"')
+    // La píldora con su panel: tramos rápidos + los dos campos de fecha.
+    expect(pagina).toContain('SelectorRango')
+    expect(selector).toContain('type="date"')
+    expect(selector).toContain('Mes pasado')
+    expect(selector).toContain('Últimos 30 días')
+    expect(selector).not.toContain('type="month"')
     // Y el dashboard recibe los dos extremos.
     expect(dashboard).toContain('desde: string')
     expect(dashboard).toContain('hasta: string')
