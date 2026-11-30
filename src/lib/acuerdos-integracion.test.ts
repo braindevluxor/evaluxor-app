@@ -135,6 +135,15 @@ describe('acuerdos comerciales · el cobro del Auditor', () => {
     // El archivo sigue subiendo al mismo prefijo `comprobantes/` del acuerdo.
     expect(datos).toContain('comprobantes/${acuerdoId}/')
   })
+
+  it('el calendario no esconde las cuotas de un acuerdo vencido', () => {
+    // Una cuota sin cobrar de un contrato YA TERMINADO sigue siendo deuda:
+    // el filtro de vigencia la escondía y el Auditor nunca podía cobrarla
+    // (ni la tarjeta «cuentas pendientes» la contaba). Sólo la baja lógica
+    // queda afuera.
+    expect(calendario).not.toMatch(/if \(!vigente\(/)
+    expect(calendario).toContain('if (a.activo === false) continue')
+  })
 })
 
 describe('acuerdos comerciales · el bloque en el esquema', () => {
