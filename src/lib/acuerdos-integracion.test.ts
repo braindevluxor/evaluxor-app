@@ -160,6 +160,7 @@ describe('acuerdos comerciales · el cobro del Auditor', () => {
 
 describe('acuerdos comerciales · el dashboard', () => {
   const dashboard = fuente('../pages/acuerdos/DashboardAcuerdos.tsx')
+  const pagina = fuente('../pages/acuerdos/AcuerdosComerciales.tsx')
 
   it('una tarjeta de la fila cuenta los acuerdos sin contrato adjunto', () => {
     expect(dashboard).toContain('Acuerdos sin contrato adjunto')
@@ -168,6 +169,29 @@ describe('acuerdos comerciales · el dashboard', () => {
     expect(dashboard).toContain('acuerdos.filter((a) => !a.contrato)')
     // Y la fila pasó de cuatro a cinco columnas para que no quede suelta.
     expect(dashboard).toContain('lg:grid-cols-5')
+  })
+
+  it('el filtro de la barra es un rango Desde – Hasta, no un mes', () => {
+    // Los dos campos de fecha y nada de `type="month"`.
+    expect(pagina).toContain('type="date"')
+    expect(pagina).toContain('setDesde')
+    expect(pagina).toContain('setHasta')
+    expect(pagina).not.toContain('type="month"')
+    // Y el dashboard recibe los dos extremos.
+    expect(dashboard).toContain('desde: string')
+    expect(dashboard).toContain('hasta: string')
+  })
+
+  it('«Por cobrar» suma las cuotas SIN cobrar del rango, vencidos incluidos', () => {
+    expect(dashboard).toContain('Por cobrar (periodo)')
+    // Sólo las fechas de cobro dentro del rango…
+    expect(dashboard).toContain('fecha < desde || fecha > hasta')
+    // …que todavía no tengan cobro registrado, con el MISMO cronograma
+    // que el calendario (días de corte incluidos).
+    expect(dashboard).toContain('cobradas.has')
+    expect(dashboard).toContain('fechasDeCobro(')
+    // No es «lo vigente»: la baja lógica es lo único que queda afuera.
+    expect(dashboard).toContain('if (a.activo === false) continue')
   })
 })
 

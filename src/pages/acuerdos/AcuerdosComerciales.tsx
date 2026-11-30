@@ -78,6 +78,17 @@ const FORM_ACUERDO = {
   tipo_pago: ''
 }
 
+/** `YYYY-MM-01`: el primer día del mes en curso. */
+function inicioDeMesActual(): string {
+  return `${hoyISO().slice(0, 8)}01`
+}
+
+/** El último día del mes en curso, como `YYYY-MM-DD`. */
+function finDeMesActual(): string {
+  const [a, m] = hoyISO().split('-').map(Number)
+  return `${a}-${String(m).padStart(2, '0')}-${String(new Date(a, m, 0).getDate()).padStart(2, '0')}`
+}
+
 /** El contrato adjunto elegido en el formulario (se sube al guardar). */
 type ContratoElegido = { archivo: File } | { quitar: true } | null
 
@@ -111,8 +122,14 @@ export function AcuerdosPage() {
   // enlace se queda en la misma pantalla.
   const { pathname } = useLocation()
   const vista = vistaDeRuta(pathname)
-  /** El mes que mira el dashboard (`YYYY-MM`): hoy, hasta que se cambie. */
-  const [mes, setMes] = useState(() => hoyISO().slice(0, 7))
+  /**
+   * El RANGO que mira el dashboard (`YYYY-MM-DD`): nace como el mes en
+   * curso y se cambia con los dos campos «Desde – Hasta» de la barra, para
+   * poder mirar un tramo cualquiera. Si un extremo se pasa del otro, el
+   * setter lo empuja para que `desde <= hasta` siempre.
+   */
+  const [desde, setDesde] = useState(inicioDeMesActual)
+  const [hasta, setHasta] = useState(finDeMesActual)
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [sucursales, setSucursales] = useState<SucursalAcuerdo[]>([])
@@ -490,24 +507,43 @@ export function AcuerdosPage() {
     <div className="space-y-4">
       {/* La navegación entre vistas vive en la BARRA LATERAL (submenús de
           «Comercial»); en la cabecera queda la acción principal y el FILTRO
-          DE MES del dashboard. */}
+          DE RANGO del dashboard. */}
       <PortalCabecera>
         <div className="flex flex-wrap items-center gap-2">
           {vista === 'dashboard' ? (
-            <label
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700"
-              title="Filtra «Negociado vs recaudado» y «Factura vs nota de crédito»"
+            <div
+              className="inline-flex h-10 flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700"
+              title="Filtra «Por cobrar» y «Negociado, recaudado y cómo se paga»"
             >
               <CalendarDays className="h-4 w-4 text-slate-400" aria-hidden />
-              <span className="hidden text-slate-400 sm:inline">Mes</span>
+              <span className="hidden text-slate-400 sm:inline">Desde</span>
               <input
-                type="month"
-                value={mes}
-                onChange={(e) => setMes(e.target.value || hoyISO().slice(0, 7))}
-                aria-label="Mes del dashboard"
+                type="date"
+                value={desde}
+                onChange={(e) => {
+                  const v = e.target.value || inicioDeMesActual()
+                  setDesde(v)
+                  if (v > hasta) setHasta(v)
+                }}
+                aria-label="Fecha inicial del rango del dashboard"
                 className="w-[7.5rem] border-0 bg-transparent p-0 text-xs font-bold text-slate-800 focus:outline-none"
               />
-            </label>
+              <span className="text-slate-400" aria-hidden>
+                →
+              </span>
+              <span className="hidden text-slate-400 sm:inline">Hasta</span>
+              <input
+                type="date"
+                value={hasta}
+                onChange={(e) => {
+                  const v = e.target.value || finDeMesActual()
+                  setHasta(v)
+                  if (v < desde) setDesde(v)
+                }}
+                aria-label="Fecha final del rango del dashboard"
+                className="w-[7.5rem] border-0 bg-transparent p-0 text-xs font-bold text-slate-800 focus:outline-none"
+              />
+            </div>
           ) : null}
 
           {puedeGestionar && vista !== 'planos' ? (
@@ -531,7 +567,8 @@ export function AcuerdosPage() {
           acuerdos={acuerdos}
           cobros={cobros}
           tipos={tipos}
-          mes={mes}
+          desde={desde}
+          hasta={hasta}
         />
       ) : null}
 
