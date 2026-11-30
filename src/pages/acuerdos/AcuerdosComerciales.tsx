@@ -275,11 +275,14 @@ export function AcuerdosPage() {
     [cobradasPorAcuerdo]
   )
 
-  const abrirCobro = (a: AcuerdoConRelacion) => {
+  const abrirCobro = (a: AcuerdoConRelacion, fecha?: string) => {
     const pendientes = pendientesDe(a)
     if (!pendientes.length) return
     setCobrando({ acuerdo: a, pendientes })
-    setCobroFecha(pendientes[0])
+    // La fecha que manda el detalle del proveedor (una cuota concreta del
+    // modal) sólo se usa si sigue pendiente; si no, la más vieja, como
+    // siempre.
+    setCobroFecha(fecha && pendientes.includes(fecha) ? fecha : pendientes[0])
     setCobroMonto(String(a.monto_usd).replace('.', ','))
     setCobroArchivo(null)
   }
@@ -741,6 +744,8 @@ export function AcuerdosPage() {
             cobros={cobros}
             sucursales={sucursales}
             tipoDe={tipoDe}
+            puedeCobrar={puedeCobrar}
+            onCobrar={(a, fecha) => abrirCobro(a, fecha)}
             onVerArchivo={(ruta) => void verArchivo(ruta)}
           />
         ) : (

@@ -1,7 +1,7 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge, ButtonIcon, EmptyState } from '../../components/ui'
-import { colorDe, enMora, fechasDeCobro, hoyISO, porcentaje, usd, vigente } from '../../lib/acuerdos'
+import { colorDe, fechasDeCobro, hoyISO, porcentaje, usd, vigente } from '../../lib/acuerdos'
 import type {
   AcuerdoConRelacion,
   CobroConAcuerdo,
@@ -10,6 +10,7 @@ import type {
 } from '../../lib/data/acuerdos'
 import { ArrowLeft, Paperclip } from 'lucide-react'
 import { MedidorMes, type AnilloMedidor } from './MedidorMes'
+import { PendientesProveedor } from './PendientesProveedor'
 
 /** Una fecha del cronograma de un acuerdo, con su cobro si ya se registró. */
 type Cuota = { acuerdo: AcuerdoConRelacion; fecha: string; cobro: CobroConAcuerdo | null }
@@ -56,6 +57,8 @@ export function DetalleProveedor({
   cobros,
   sucursales,
   tipoDe,
+  puedeCobrar,
+  onCobrar,
   onVerArchivo
 }: {
   proveedor: Proveedor
@@ -64,10 +67,20 @@ export function DetalleProveedor({
   cobros: CobroConAcuerdo[]
   sucursales: SucursalAcuerdo[]
   tipoDe: (id: string) => string
+  /** Registra cobros y comprobantes (Auditor): es el que ve el botón «Cobrar». */
+  puedeCobrar: boolean
+  /** Cobra ESA cuota concreta del modal de pendientes. */
+  onCobrar: (acuerdo: AcuerdoConRelacion, fecha: string) => void
   /** Abre un archivo del bucket (contrato o comprobante) en otra pestaña: URL firmada. */
   onVerArchivo: (ruta: string) => void
 }) {
   const hoy = hoyISO()
+  /**
+   * El modal de pendientes, abierto desde una de las dos tarjetas:
+   * `'todos'` desde «Por cobrar» (toda lo exigible) y `'atrasados'`
+   * desde «En mora» (sólo lo vencido). Cerrado = `null`.
+   */
+  const [pendientes, setPendientes] = useState<'todos' | 'atrasados' | null>(null)
 
   /** Los acuerdos de ESTE proveedor (los de baja incluidos: existieron). */
   const suyos = useMemo(
@@ -117,23 +130,34 @@ export function DetalleProveedor({
   )
   const recaudado = useMemo(() => susCobros.reduce((s, c) => s + (Number(c.monto) || 0), 0), [susCobros])
 
-  /** Lo que queda por cobrar (sin las bajas) y, adentro, lo que ya está en mora. */
-  const { porCobrar, cuotasPendientes, mora, cuotasMora } = useMemo(() => {
-    let pend = 0
-    let m = 0
-    const listaMora: Cuota[] = []
-    for (const cuota of cuotas) {
-      if (cuota.cobro) continue
-      const monto = Number(cuota.acuerdo.monto_usd) || 0
-      pend += monto
-      if (enMora(cuota.fecha, false, hoy)) {
-        m += monto
-        listaMora.push(cuota)
-      }
+  /** Lo que queda por cobrar YA EXIGIBLE (sin las bajas) y, adentro, lo que ya está en mora. */
+  const exigibles = useMemo(() => cuotas.filter((c) => !c.cobro && c.fecha <= hoy), [cuotas, hoy])
+  /**
+   * Lo que NO entra en el modal porque todavía no toca cobrar: las cuotas
+   * futuras. Se cuentan para el pie del modal — así el número de la
+   * tarjeta no se siente a medias—, pero no se listan.
+   */
+  const futuras = useMemo(() => {
+    const lista = cuotas.filter((c) => !c.cobro && c.fecha > hoy)
+    return {
+      cantidad: lista.length,
+      monto: lista.reduce((s, c) => s + (Number(c.acuerdo.monto_usd) || 0), 0)
     }
-    listaMora.sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0))
-    return { porCobrar: pend, cuotasPendientes: cuotas.filter((c) => !c.cobro).length, mora: m, cuotasMora: listaMora }
   }, [cuotas, hoy])
+
+  const { porCobrar, cuotasPendientes, cuotasHoy, mora, cuotasMora } = useMemo(() => {
+    const listaMora = exigibles
+      .filter((c) => c.fecha < hoy)
+      .slice()
+      .sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0))
+    return {
+      porCobrar: exigibles.reduce((s, c) => s + (Number(c.acuerdo.monto_usd) || 0), 0),
+      cuotasPendientes: exigibles.length,
+      cuotasHoy: exigibles.filter((c) => c.fecha === hoy).length,
+      mora: listaMora.reduce((s, c) => s + (Number(c.acuerdo.monto_usd) || 0), 0),
+      cuotasMora: listaMora
+    }
+  }, [exigibles, hoy])
 
   /** Cumplimiento: cuotas cobradas sobre las que YA VENCIERON o están en curso. */
   const cumplimiento = useMemo(() => {
@@ -277,16 +301,31 @@ export function DetalleProveedor({
             {negociado ? ` · ${porcentaje(recaudado, negociado)}% del negociado` : ''}
           </p>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        {/* POR COBRAR (clickeable): sólo lo EXIGIBLE —lo atrasado y lo que
+            vence hoy—, nunca lo futuro. Abre la lista. */}
+        <button
+          type="button"
+          onClick={() => setPendientes('todos')}
+          title="Ver el detalle de lo exigible: atrasado y lo que vence hoy"
+          className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition-colors hover:border-amber-300 hover:bg-amber-50/40 cursor-pointer"
+        >
           <span className="block text-xs font-semibold text-slate-500">Por cobrar</span>
           <p className="mt-1 text-2xl font-extrabold text-amber-600">{usd(porCobrar)}</p>
           <p className="text-[11px] text-slate-500">
-            {cuotasPendientes} {cuotasPendientes === 1 ? 'cuota sin cobrar' : 'cuotas sin cobrar'}
+            {cuotasPendientes} {cuotasPendientes === 1 ? 'cuota exigible' : 'cuotas exigibles'} · {cuotasHoy}{' '}
+            {cuotasHoy === 1 ? 'vence' : 'vencen'} hoy
           </p>
-        </div>
-        {/* MORA: la cifra que hoy importa. En rojo cuando hay deuda
-            vencida, en verde cuando no queda nada atrasado. */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <span className="mt-1 block text-[11px] font-bold text-amber-700">Ver el detalle →</span>
+        </button>
+        {/* MORA (clickeable): la cifra que hoy importa. En rojo cuando hay
+            deuda vencida, en verde cuando no queda nada atrasado; los dos
+            casos abren la misma lista, filtrada en lo atrasado. */}
+        <button
+          type="button"
+          onClick={() => setPendientes('atrasados')}
+          title="Ver las cuotas atrasadas, con sus días de atraso"
+          className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition-colors hover:border-red-300 hover:bg-red-50/40 cursor-pointer"
+        >
           <span className="block text-xs font-semibold text-slate-500">En mora</span>
           <p className={`mt-1 text-2xl font-extrabold ${mora ? 'text-red-600' : 'text-emerald-600'}`}>
             {usd(mora)}
@@ -296,7 +335,10 @@ export function DetalleProveedor({
               ? `${cuotasMora.length} ${cuotasMora.length === 1 ? 'cuota vencida' : 'cuotas vencidas'} · la más vieja, ${atrasoMasViejo} ${atrasoMasViejo === 1 ? 'día' : 'días'}`
               : 'nada vencido sin cobrar'}
           </p>
-        </div>
+          <span className={`mt-1 block text-[11px] font-bold ${mora ? 'text-red-700' : 'text-emerald-700'}`}>
+            Ver el detalle →
+          </span>
+        </button>
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <span className="block text-xs font-semibold text-slate-500">Cumplimiento</span>
           <p
@@ -544,6 +586,27 @@ export function DetalleProveedor({
           )}
         </div>
       </div>
+
+      {/* EL MODAL DE PENDIENTES: se abre tocando las tarjetas «Por cobrar»
+          y «En mora». Va con `key` para que el filtro nazca de la tarjeta
+          que lo abrió y se resetee en cada apertura. */}
+      {pendientes ? (
+        <PendientesProveedor
+          key={pendientes}
+          cuotas={exigibles}
+          futuras={futuras}
+          nombreProveedor={proveedor.nombre}
+          puedeCobrar={puedeCobrar}
+          iniciales={pendientes}
+          onCerrar={() => setPendientes(null)}
+          onCobrar={(a, fecha) => {
+            // Se cierra éste para abrir el de cobrar: dos modales uno
+            // encima del otro sólo estorban.
+            setPendientes(null)
+            onCobrar(a, fecha)
+          }}
+        />
+      ) : null}
     </section>
   )
 }

@@ -265,7 +265,6 @@ describe('acuerdos comerciales · el detalle del proveedor', () => {
     expect(detalle).toContain('MedidorMes')
     // La morosidad con su propio bloque: cuotas, atraso y el total.
     expect(detalle).toContain('Morosidad')
-    expect(detalle).toContain('enMora(')
     expect(detalle).toContain('diasDeAtraso(')
     // Mismo cronograma y mismas reglas que el resto del módulo.
     expect(detalle).toContain('fechasDeCobro(')
@@ -274,6 +273,28 @@ describe('acuerdos comerciales · el detalle del proveedor', () => {
     expect(detalle).not.toContain('guardarAcuerdo')
     expect(detalle).not.toContain('registrarCobro(')
     expect(detalle).toContain('Volver a proveedores')
+  })
+
+  it('las tarjetas de «Por cobrar» y «En mora» abren la lista de pendientes', () => {
+    expect(detalle).toContain('<PendientesProveedor')
+    expect(detalle).toContain("onClick={() => setPendientes('todos')}")
+    expect(detalle).toContain("onClick={() => setPendientes('atrasados')}")
+    // El cobro de una cuota concreta baja al modal del padre con ESA fecha.
+    expect(pagina).toContain('onCobrar={(a, fecha) => abrirCobro(a, fecha)}')
+
+    const pendientes = fuente('../pages/acuerdos/PendientesProveedor.tsx')
+    // LA REGLA vive en el detalle, que es quien arma la lista: entra sólo lo
+    // exigible (fecha <= hoy, sin cobro y sin baja lógica)…
+    expect(detalle).toContain('c.fecha <= hoy')
+    // …y lo FUTURO queda afuera, pero contado para el pie del modal.
+    expect(detalle).toContain('c.fecha > hoy')
+    expect(pendientes).toContain('cuota futura')
+    // El modal sólo lo pinta, con la misma regla de mora del Calendario.
+    expect(pendientes).toContain('enMora(c.fecha, false, hoy)')
+    expect(pendientes).toContain('Vence hoy')
+    // Sólo el Auditor ve el botón de cobrar.
+    expect(pendientes).toContain('puedeCobrar ?')
+    expect(pendientes).toContain('onCobrar(c.acuerdo, c.fecha)')
   })
 })
 
