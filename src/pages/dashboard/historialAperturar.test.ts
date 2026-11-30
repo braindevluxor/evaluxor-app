@@ -44,10 +44,12 @@ describe('historial · aperturar en modal, gatillo en la cabecera', () => {
     // El hueco en el que se cuelga, al lado del botón de filtros.
     expect(consola).toContain('id="acciones-vista"')
     expect(consola).toContain('aria-controls="dashboard-filters-panel"')
-    // La pieza que hace el portal: lee ese hueco y monta ahí a sus hijos.
+    // La pieza que hace el portal: lee ese hueco (por defecto el de
+    // acciones; la cabecera tiene también el central) y monta ahí a sus hijos.
     const portal = fuente('../../components/PortalCabecera.tsx')
-    expect(portal).toContain("document.getElementById('acciones-vista')")
-    expect(portal).toContain('createPortal(children, destino)')
+    expect(portal).toContain('document.getElementById(destino)')
+    expect(portal).toContain("destino = 'acciones-vista'")
+    expect(portal).toContain('createPortal(children, hueco)')
   })
 })
 

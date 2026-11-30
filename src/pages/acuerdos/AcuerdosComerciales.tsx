@@ -5,9 +5,10 @@ import { Badge, Button, ButtonIcon, Confirmar, EmptyState, Field, Input, Modal, 
 import { useAuth } from '../../context/AuthContext'
 import { avisar } from '../../lib/aviso'
 import { cobraAcuerdos, gestionaAcuerdos } from '../../lib/roles'
-import { colorDe, fechasDeCobro, haySolape, hoyISO, usd, vigente } from '../../lib/acuerdos'
+import { colorDe, fechasDeCobro, haySolape, hoyISO, usd, vigente, vencido } from '../../lib/acuerdos'
 import {
   crearOpcionCatalogo,
+  actualizarCobro,
   darDeBajaAcuerdo,
   deshacerCobro,
   eliminarAcuerdo,
@@ -42,7 +43,8 @@ import { PlanoAcuerdos } from './PlanoAcuerdos'
 import { CalendarioAcuerdos } from './CalendarioAcuerdos'
 import { DashboardAcuerdos } from './DashboardAcuerdos'
 import { HistorialAcuerdos } from './HistorialAcuerdos'
-import { CalendarDays, Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { SelectorRango } from './SelectorRango'
+import { Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
 
 type Vista = 'dashboard' | 'planos' | 'proveedores' | 'acuerdos' | 'calendario' | 'historial'
 
@@ -72,7 +74,20 @@ const FORM_ACUERDO = {
   fecha_fin: '',
   monto: '',
   frecuencia: '',
+  /** Los días del mes en que se cobra (1 a 31), uno o varios. */
+  dias_corte: [] as number[],
   tipo_pago: ''
+}
+
+/** `YYYY-MM-01`: el primer día del mes en curso. */
+function inicioDeMesActual(): string {
+  return `${hoyISO().slice(0, 8)}01`
+}
+
+/** El último día del mes en curso, como `YYYY-MM-DD`. */
+function finDeMesActual(): string {
+  const [a, m] = hoyISO().split('-').map(Number)
+  return `${a}-${String(m).padStart(2, '0')}-${String(new Date(a, m, 0).getDate()).padStart(2, '0')}`
 }
 
 /** El contrato adjunto elegido en el formulario (se sube al guardar). */
@@ -108,8 +123,14 @@ export function AcuerdosPage() {
   // enlace se queda en la misma pantalla.
   const { pathname } = useLocation()
   const vista = vistaDeRuta(pathname)
-  /** El mes que mira el dashboard (`YYYY-MM`): hoy, hasta que se cambie. */
-  const [mes, setMes] = useState(() => hoyISO().slice(0, 7))
+  /**
+   * El RANGO que mira el dashboard (`YYYY-MM-DD`): nace como el mes en
+   * curso y se cambia con los dos campos «Desde – Hasta» de la barra, para
+   * poder mirar un tramo cualquiera. Si un extremo se pasa del otro, el
+   * setter lo empuja para que `desde <= hasta` siempre.
+   */
+  const [desde, setDesde] = useState(inicioDeMesActual)
+  const [hasta, setHasta] = useState(finDeMesActual)
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [sucursales, setSucursales] = useState<SucursalAcuerdo[]>([])
@@ -181,6 +202,84 @@ export function AcuerdosPage() {
   const [guardandoAcuerdo, setGuardandoAcuerdo] = useState(false)
   /** Qué hacer con el contrato al guardar: subir uno nuevo, quitar el actual, o no tocar nada. */
   const [contrato, setContrato] = useState<ContratoElegido>(null)
+  /** El día que se está escribiendo para agregarlo como corte (1 a 31). */
+  const [diaCorte, setDiaCorte] = useState('')
+
+  /**
+   * Las fechas que vería el calendario con lo que hay en el formulario
+   * (incluidos los días de corte): es lo que se le muestra abajo del todo
+   * para que se vea el cronograma ANTES de guardar.
+   */
+  const fechasForm = formAcuerdo
+    ? fechasDeCobro(formAcuerdo.fecha_inicio, formAcuerdo.fecha_fin, formAcuerdo.frecuencia, formAcuerdo.dias_corte)
+    : []
+
+  /* ---------------------------------------------------------------------- */
+  /* COBRO DESDE LA TABLA: la otra puerta del Auditor, además del calendario */
+  /* ---------------------------------------------------------------------- */
+
+  /** El acuerdo que se está cobrando y sus cuotas todavía sin pagar. */
+  const [cobrando, setCobrando] = useState<{ acuerdo: AcuerdoConRelacion; pendientes: string[] } | null>(null)
+  const [cobroFecha, setCobroFecha] = useState('')
+  const [cobroMonto, setCobroMonto] = useState('')
+  const [cobroArchivo, setCobroArchivo] = useState<File | null>(null)
+  const [guardandoCobro, setGuardandoCobro] = useState(false)
+
+  /** Las fechas cobradas de cada acuerdo, para saber qué cuota falta. */
+  const cobradasPorAcuerdo = useMemo(() => {
+    const mapa = new Map<string, Set<string>>()
+    for (const c of cobros) {
+      const set = mapa.get(c.acuerdo_id) ?? new Set<string>()
+      set.add(c.fecha)
+      mapa.set(c.acuerdo_id, set)
+    }
+    return mapa
+  }, [cobros])
+
+  /**
+   * Las cuotas de un acuerdo que todavía NO se cobraron, en orden: la
+   * primera es la más vieja (la que suele estar en mora). Salen del MISMO
+   * cronograma que el calendario, así que las dos vistas nunca discrepan.
+   */
+  const pendientesDe = useCallback(
+    (a: AcuerdoConRelacion): string[] => {
+      const cobradas = cobradasPorAcuerdo.get(a.id) ?? new Set<string>()
+      return fechasDeCobro(a.fecha_inicio, a.fecha_fin, a.frecuencia, a.dias_corte).filter(
+        (f) => !cobradas.has(f)
+      )
+    },
+    [cobradasPorAcuerdo]
+  )
+
+  const abrirCobro = (a: AcuerdoConRelacion) => {
+    const pendientes = pendientesDe(a)
+    if (!pendientes.length) return
+    setCobrando({ acuerdo: a, pendientes })
+    setCobroFecha(pendientes[0])
+    setCobroMonto(String(a.monto_usd).replace('.', ','))
+    setCobroArchivo(null)
+  }
+
+  const guardarCobro = async () => {
+    if (!cobrando || !cobroFecha) return
+    setGuardandoCobro(true)
+    try {
+      await registrarCobro({
+        acuerdo_id: cobrando.acuerdo.id,
+        fecha: cobroFecha,
+        monto: Number(cobroMonto.replace(/\./g, '').replace(',', '.')) || cobrando.acuerdo.monto_usd,
+        archivo: cobroArchivo ?? undefined
+      })
+      avisar('Cobro registrado.')
+      setCobros(await listarCobros())
+      setCobrando(null)
+      setCobroArchivo(null)
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo registrar el cobro.', 'error')
+    } finally {
+      setGuardandoCobro(false)
+    }
+  }
 
   /** El contrato que YA tiene el acuerdo que se está editando (si hay). */
   const contratoActual = useMemo(
@@ -209,6 +308,7 @@ export function AcuerdosPage() {
   const abrirAcuerdo = (acuerdo?: AcuerdoConRelacion) => {
     setEditandoAcuerdo(acuerdo?.id ?? null)
     setContrato(null)
+    setDiaCorte('')
     setFormAcuerdo(
       acuerdo
         ? {
@@ -218,17 +318,37 @@ export function AcuerdosPage() {
             fecha_fin: acuerdo.fecha_fin,
             monto: String(acuerdo.monto_usd).replace('.', ','),
             frecuencia: acuerdo.frecuencia,
+            dias_corte: acuerdo.dias_corte ? [...acuerdo.dias_corte] : [],
             tipo_pago: acuerdo.tipo_pago
           }
         : { ...FORM_ACUERDO }
     )
   }
 
+  /** Agrega el día escrito como corte (1 a 31, sin repetir, siempre ordenado). */
+  const agregarDiaCorte = () => {
+    const d = Number(diaCorte)
+    if (!Number.isInteger(d) || d < 1 || d > 31) {
+      avisar('El día de corte va de 1 a 31.', 'error')
+      return
+    }
+    setFormAcuerdo((f) =>
+      f && !f.dias_corte.includes(d) ? { ...f, dias_corte: [...f.dias_corte, d].sort((a, b) => a - b) } : f
+    )
+    setDiaCorte('')
+  }
+
+  const quitarDiaCorte = (d: number) =>
+    setFormAcuerdo((f) => (f ? { ...f, dias_corte: f.dias_corte.filter((x) => x !== d) } : f))
+
   const guardarFormAcuerdo = async (e: FormEvent) => {
     e.preventDefault()
     if (!formAcuerdo) return
     const monto = Number(formAcuerdo.monto.replace(/\./g, '').replace(',', '.'))
     try {
+      if (!formAcuerdo.dias_corte.length) {
+        throw new Error('Marcá al menos un día de corte del cobro.')
+      }
       if (
         haySolape(
           acuerdos,
@@ -249,6 +369,7 @@ export function AcuerdosPage() {
         fecha_fin: formAcuerdo.fecha_fin,
         monto_usd: monto,
         frecuencia: formAcuerdo.frecuencia,
+        dias_corte: formAcuerdo.dias_corte,
         tipo_pago: formAcuerdo.tipo_pago
       })
       // El contrato se sube DESPUÉS, porque la carpeta necesita el id.
@@ -387,24 +508,19 @@ export function AcuerdosPage() {
     <div className="space-y-4">
       {/* La navegación entre vistas vive en la BARRA LATERAL (submenús de
           «Comercial»); en la cabecera queda la acción principal y el FILTRO
-          DE MES del dashboard. */}
-      <PortalCabecera>
+          DE RANGO —que va en la ZONA CENTRAL de la barra (ver
+          SelectorRango), para no desbordarla en pantallas angostas. */}
+      <PortalCabecera destino="centro-cabecera">
         <div className="flex flex-wrap items-center gap-2">
           {vista === 'dashboard' ? (
-            <label
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700"
-              title="Filtra «Negociado vs recaudado» y «Factura vs nota de crédito»"
-            >
-              <CalendarDays className="h-4 w-4 text-slate-400" aria-hidden />
-              <span className="hidden text-slate-400 sm:inline">Mes</span>
-              <input
-                type="month"
-                value={mes}
-                onChange={(e) => setMes(e.target.value || hoyISO().slice(0, 7))}
-                aria-label="Mes del dashboard"
-                className="w-[7.5rem] border-0 bg-transparent p-0 text-xs font-bold text-slate-800 focus:outline-none"
-              />
-            </label>
+            <SelectorRango
+              desde={desde}
+              hasta={hasta}
+              onCambio={(d, h) => {
+                setDesde(d)
+                setHasta(h)
+              }}
+            />
           ) : null}
 
           {puedeGestionar && vista !== 'planos' ? (
@@ -428,7 +544,8 @@ export function AcuerdosPage() {
           acuerdos={acuerdos}
           cobros={cobros}
           tipos={tipos}
-          mes={mes}
+          desde={desde}
+          hasta={hasta}
         />
       ) : null}
 
@@ -627,6 +744,10 @@ export function AcuerdosPage() {
                         : a.fecha_fin < hoy()
                           ? 'Vencido'
                           : 'Próximo'
+                    // Sólo el Auditor cobra, y sólo si le queda algo sin
+                    // pagar (sin cuotas pendientes no hay botón que mostrar).
+                    const pendientes = puedeCobrar ? pendientesDe(a) : []
+                    const conCobro = pendientes.length > 0
                     return (
                       <tr key={a.id} className="border-t border-slate-100">
                         <td className="px-4 py-3">
@@ -652,7 +773,12 @@ export function AcuerdosPage() {
                         <td className="px-4 py-3 text-right font-bold tabular-nums text-slate-900">
                           {usd(a.monto_usd)}
                         </td>
-                        <td className="px-4 py-3 text-xs text-slate-600">{a.frecuencia}</td>
+                        <td className="px-4 py-3 text-xs text-slate-600">
+                          {a.frecuencia}
+                          {a.dias_corte?.length ? (
+                            <span className="block text-slate-400">corte día {a.dias_corte.join(', ')}</span>
+                          ) : null}
+                        </td>
                         <td className="px-4 py-3 text-xs text-slate-600">{a.tipo_pago}</td>
                         <td className="px-4 py-3">
                           <Badge
@@ -679,33 +805,50 @@ export function AcuerdosPage() {
                           )}
                         </td>
                         <td className="px-4 py-3 text-right">
-                          {puedeGestionar ? (
-                            <span className="inline-flex gap-1">
-                              <ButtonIcon onClick={() => abrirAcuerdo(a)} title="Editar acuerdo" aria-label={`Editar acuerdo de ${a.proveedor?.nombre ?? ''}`}>
-                                <Pencil className="h-4 w-4" />
-                              </ButtonIcon>
-                              {a.activo ? (
+                          <span className="inline-flex gap-1">
+                            {/* COBRAR: la cuota pendiente pasa por el mismo
+                                registro que el calendario (mismo `registrarCobro`,
+                                misma RLS del Auditor). */}
+                            {conCobro ? (
+                              <button
+                                type="button"
+                                onClick={() => abrirCobro(a)}
+                                title={`Cobrar (${pendientes.length} ${pendientes.length === 1 ? 'cuota' : 'cuotas'} sin pagar)`}
+                                aria-label={`Cobrar cuotas de ${a.proveedor?.nombre ?? ''}`}
+                                className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white hover:bg-primary-700 cursor-pointer"
+                              >
+                                Cobrar
+                              </button>
+                            ) : null}
+                            {puedeGestionar ? (
+                              <>
+                                <ButtonIcon onClick={() => abrirAcuerdo(a)} title="Editar acuerdo" aria-label={`Editar acuerdo de ${a.proveedor?.nombre ?? ''}`}>
+                                  <Pencil className="h-4 w-4" />
+                                </ButtonIcon>
+                                {a.activo ? (
+                                  <ButtonIcon
+                                    variant="dangerGhost"
+                                    onClick={() => setABorrarAcuerdo(a)}
+                                    title="Dar de baja (queda en el historial)"
+                                    aria-label={`Dar de baja el acuerdo de ${a.proveedor?.nombre ?? ''}`}
+                                  >
+                                    <X className="h-4 w-4" />
+                                  </ButtonIcon>
+                                ) : null}
                                 <ButtonIcon
                                   variant="dangerGhost"
-                                  onClick={() => setABorrarAcuerdo(a)}
-                                  title="Dar de baja (queda en el historial)"
-                                  aria-label={`Dar de baja el acuerdo de ${a.proveedor?.nombre ?? ''}`}
+                                  onClick={() => setAEliminar(a)}
+                                  title="Eliminar definitivamente (con sus cobros)"
+                                  aria-label={`Eliminar el acuerdo de ${a.proveedor?.nombre ?? ''}`}
                                 >
-                                  <X className="h-4 w-4" />
+                                  <Trash2 className="h-4 w-4" />
                                 </ButtonIcon>
-                              ) : null}
-                              <ButtonIcon
-                                variant="dangerGhost"
-                                onClick={() => setAEliminar(a)}
-                                title="Eliminar definitivamente (con sus cobros)"
-                                aria-label={`Eliminar el acuerdo de ${a.proveedor?.nombre ?? ''}`}
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </ButtonIcon>
-                            </span>
-                          ) : (
-                            <span className="text-xs text-slate-400">—</span>
-                          )}
+                              </>
+                            ) : null}
+                            {!conCobro && !puedeGestionar ? (
+                              <span className="text-xs text-slate-400">—</span>
+                            ) : null}
+                          </span>
                         </td>
                       </tr>
                     )
@@ -730,6 +873,15 @@ export function AcuerdosPage() {
               setCobros(await listarCobros())
             } catch (e) {
               avisar(e instanceof Error ? e.message : 'No se pudo registrar el cobro.', 'error')
+            }
+          }}
+          onActualizar={async (entrada) => {
+            try {
+              await actualizarCobro(entrada)
+              avisar('Cobro actualizado.')
+              setCobros(await listarCobros())
+            } catch (e) {
+              avisar(e instanceof Error ? e.message : 'No se pudo actualizar el cobro.', 'error')
             }
           }}
           onDeshacer={async (id) => {
@@ -894,6 +1046,70 @@ export function AcuerdosPage() {
               />
             </div>
 
+            {/* LOS DÍAS DE CORTE: el día de cada mes en que se cobra. Es el
+                contexto de la modalidad —junto con la frecuencia y el monto
+                único— con el que el calendario arma el cronograma. */}
+            <Field
+              label="Días de corte del cobro"
+              hint="Se repiten en cada mes entre inicio y fin. Si un corte cae sábado o domingo, el cobro es el viernes anterior."
+            >
+              <div className="space-y-2">
+                <div className="flex gap-2">
+                  <Input
+                    type="number"
+                    min={1}
+                    max={31}
+                    inputMode="numeric"
+                    value={diaCorte}
+                    onChange={(e) => setDiaCorte(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        agregarDiaCorte()
+                      }
+                    }}
+                    placeholder="Ej: 25"
+                    aria-label="Día del mes en que se cobra"
+                    className="flex-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={agregarDiaCorte}
+                    className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-50 cursor-pointer"
+                    title="Agregar día de corte"
+                    aria-label="Agregar día de corte"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+                {formAcuerdo.dias_corte.length ? (
+                  <ul className="flex flex-wrap gap-2">
+                    {formAcuerdo.dias_corte.map((d) => (
+                      <li
+                        key={d}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-primary-50 px-2.5 py-1 text-xs font-bold text-primary-900"
+                      >
+                        Día {d}
+                        <button
+                          type="button"
+                          onClick={() => quitarDiaCorte(d)}
+                          aria-label={`Quitar el día ${d}`}
+                          title={`Quitar el día ${d}`}
+                          className="grid h-4 w-4 place-items-center rounded-full text-primary-700 hover:bg-primary-100 cursor-pointer"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="rounded-xl bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">
+                    Sin días de corte el acuerdo no se puede guardar: son los días de cada mes en que se cobra.
+                  </p>
+                )}
+              </div>
+            </Field>
+
             {/* EL CONTRATO ADJUNTO: se sube al guardar (PDF o imagen). */}
             <Field
               label="Contrato (adjunto)"
@@ -947,13 +1163,91 @@ export function AcuerdosPage() {
             </Field>
 
             <p className="rounded-xl bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
-              Con estas fechas y frecuencia se generan {fechasDeCobro(formAcuerdo.fecha_inicio, formAcuerdo.fecha_fin, formAcuerdo.frecuencia).length}{' '}
-              {fechasDeCobro(formAcuerdo.fecha_inicio, formAcuerdo.fecha_fin, formAcuerdo.frecuencia).length === 1
-                ? 'fecha de cobro'
-                : 'fechas de cobro'}{' '}
-              en el calendario.
+              {fechasForm.length
+                ? `Con estos días de corte se generan ${fechasForm.length} ${fechasForm.length === 1 ? 'fecha' : 'fechas'} de cobro en el calendario: ${fechasForm
+                    .slice(0, 4)
+                    .map(fechaCorta)
+                    .join(' · ')}${fechasForm.length > 4 ? ' …' : ''}`
+                : 'Sin fechas de cobro todavía: completá inicio, fin y al menos un día de corte.'}
             </p>
           </form>
+        ) : null}
+      </Modal>
+
+      {/* ===================== MODAL: COBRO DESDE LA TABLA ===================== */}
+      {/* Misma puerta y mismo registro que el calendario: sólo el Auditor, y la
+          fecha sale del cronograma del acuerdo —no se inventa una—, empezando
+          por la cuota más vieja sin pagar. */}
+      <Modal
+        open={!!cobrando}
+        onClose={() => setCobrando(null)}
+        title="Cobrar cuota"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setCobrando(null)} disabled={guardandoCobro}>
+              Cancelar
+            </Button>
+            <Button onClick={() => void guardarCobro()} disabled={guardandoCobro || !cobroFecha}>
+              {guardandoCobro ? <Spinner size={16} /> : null}
+              Registrar cobro
+            </Button>
+          </div>
+        }
+      >
+        {cobrando ? (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600">
+              <span className="font-bold text-slate-800">{cobrando.acuerdo.proveedor?.nombre ?? '—'}</span>{' '}
+              · {cobrando.acuerdo.espacio?.codigo ?? '—'} · {fechaCorta(cobrando.acuerdo.fecha_inicio)} →{' '}
+              {fechaCorta(cobrando.acuerdo.fecha_fin)}
+            </p>
+            <Field
+              label="Cuota a cobrar"
+              hint="Salen del cronograma del acuerdo; las ya cobradas no aparecen."
+            >
+              <Select
+                value={cobroFecha}
+                onChange={(e) => setCobroFecha(e.target.value)}
+                aria-label="Cuota a cobrar"
+                required
+              >
+                {cobrando.pendientes.map((f) => (
+                  <option key={f} value={f}>
+                    {fechaCorta(f)} · {vencido(f) ? 'en mora' : 'por venir'}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Monto cobrado (USD)">
+              <Input
+                inputMode="decimal"
+                value={cobroMonto}
+                onChange={(e) => setCobroMonto(e.target.value)}
+                required
+              />
+            </Field>
+            <Field
+              label="Comprobante (PDF o imagen)"
+              hint="Opcional: se puede subir después con «Editar» en el calendario."
+            >
+              <div className="space-y-2">
+                <input
+                  type="file"
+                  accept="application/pdf,image/png,image/jpeg,image/webp,image/gif"
+                  onChange={(e) => {
+                    setCobroArchivo(e.target.files?.[0] ?? null)
+                    e.target.value = ''
+                  }}
+                  className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-xl file:border file:border-slate-200 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-slate-700 hover:file:bg-slate-50"
+                />
+                {cobroArchivo ? (
+                  <p className="rounded-xl bg-primary-50 px-3 py-2 text-xs font-semibold text-primary-900">
+                    Se adjuntará: {cobroArchivo.name}
+                  </p>
+                ) : null}
+              </div>
+            </Field>
+          </div>
         ) : null}
       </Modal>
 

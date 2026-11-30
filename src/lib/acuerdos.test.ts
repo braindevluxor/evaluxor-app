@@ -66,6 +66,61 @@ describe('fechasDeCobro', () => {
   })
 })
 
+/**
+ * Los DÍAS DE CORTE: el día de cada mes en que se cobra, con el viernes
+ * anterior si cae en fin de semana (la modalidad que define el usuario al
+ * crear el acuerdo). Las fechas de 2026 usadas acá: 25/01 domingo,
+ * 25/04 sábado, 01/03 domingo, 24/04 viernes.
+ */
+describe('los días de corte', () => {
+  it('el día se repite en cada mes y el fin de semana baja al viernes anterior', () => {
+    expect(fechasDeCobro('2026-01-01', '2026-04-30', 'Mensual', [25])).toEqual([
+      '2026-01-23', // 25 cae domingo → viernes 23
+      '2026-02-25', // miércoles, no se toca
+      '2026-03-25',
+      '2026-04-24' // 25 cae sábado → viernes 24
+    ])
+  })
+
+  it('un día que el mes no tiene se acorta al último (31 en febrero)', () => {
+    // Febrero 2026 tiene 28 días: el 31 es el 28 (sábado) → viernes 27.
+    expect(fechasDeCobro('2026-02-01', '2026-02-28', 'Mensual', [31])).toEqual(['2026-02-27'])
+  })
+
+  it('dos cortes que terminan en el mismo viernes son UNA sola fecha', () => {
+    // 24 es viernes y 25 sábado: los dos del mes cobran el 24, sin duplicar.
+    expect(fechasDeCobro('2026-04-01', '2026-04-30', 'Mensual', [24, 25])).toEqual(['2026-04-24'])
+  })
+
+  it('no genera cobros antes del inicio ni pasados del fin', () => {
+    // 01/03/2026 es domingo: su corte bajaría al 27/02, antes del contrato.
+    expect(fechasDeCobro('2026-03-01', '2026-04-30', 'Mensual', [1])).toEqual(['2026-04-01'])
+    // El corte del mes final que baja al viernes sigue dentro: sí se genera.
+    expect(fechasDeCobro('2026-04-01', '2026-04-24', 'Mensual', [25])).toEqual(['2026-04-24'])
+  })
+
+  it('sin días de corte (acuerdos viejos) todo sigue saliendo de la frecuencia', () => {
+    const esperado = ['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01']
+    expect(fechasDeCobro('2026-01-01', '2026-04-01', 'Mensual', null)).toEqual(esperado)
+    expect(fechasDeCobro('2026-01-01', '2026-04-01', 'Mensual', [])).toEqual(esperado)
+    expect(fechasDeCobro('2026-01-01', '2026-04-01', 'Mensual')).toEqual(esperado)
+  })
+
+  it('el semáforo del plano juzga por los cortes, no por la frecuencia', () => {
+    const corte = {
+      fecha_inicio: '2026-11-01',
+      fecha_fin: '2026-12-31',
+      frecuencia: 'Trimestral',
+      dias_corte: [25]
+    }
+    // Cobró lo que la frecuencia habría generado (01/11) pero NO el corte
+    // del 25, que ya venció → sigue habiendo deuda.
+    expect(estadoEspacio(corte, ['2026-11-01'], '2026-11-27')).toBe('pendiente')
+    // Con el corte cobrado, al día.
+    expect(estadoEspacio(corte, ['2026-11-25'], '2026-11-27')).toBe('ocupado')
+  })
+})
+
 describe('la mora', () => {
   it('es una fecha pasada SIN cobrar: ni la futura ni la cobrada', () => {
     expect(enMora('2026-11-01', false, '2026-11-27')).toBe(true)

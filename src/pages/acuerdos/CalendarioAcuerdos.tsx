@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Button, Field, Input, Modal, Spinner } from '../../components/ui'
-import { colorDe, diasDelMes, enMora, fechasDeCobro, hoyISO, usd, vigente } from '../../lib/acuerdos'
+import { colorDe, diasDelMes, enMora, fechasDeCobro, hoyISO, usd } from '../../lib/acuerdos'
 import { urlFirmada, type AcuerdoConRelacion, type CobroConAcuerdo } from '../../lib/data/acuerdos'
 import { avisar } from '../../lib/aviso'
 import { ChevronLeft, ChevronRight, CheckCircle2, FileText, Plus } from 'lucide-react'
@@ -34,16 +34,20 @@ type Item = {
  * pintan de ROJO (mora — se calcula con `enMora`, no se guarda) y las
  * futuras quedan neutras.
  *
- * Las fechas salen de `fecha_inicio + frecuencia` (`fechasDeCobros`), así
- * que el calendario no necesita que nadie genere renglones: sólo lo cobrado
- * está en la base. El AUD_EX es el único que registra cobros y sube el
- * comprobante (PDF o imagen), y el Líder sólo mira.
+ * Las fechas salen de los DÍAS DE CORTE del acuerdo —se repiten en cada
+ * mes y si caen en fin de semana el cobro baja al viernes anterior
+ * (`fechasDeCobro`)—; los acuerdos viejos siguen derivándolas de
+ * `fecha_inicio + frecuencia`. Así el calendario no necesita que nadie
+ * genere renglones: sólo lo cobrado está en la base. El AUD_EX es el
+ * único que registra cobros y sube el comprobante (PDF o imagen), y el
+ * Líder sólo mira.
  */
 export function CalendarioAcuerdos({
   acuerdos,
   cobros,
   puedeCobrar,
   onRegistrar,
+  onActualizar,
   onDeshacer
 }: {
   acuerdos: AcuerdoConRelacion[]
@@ -55,6 +59,8 @@ export function CalendarioAcuerdos({
     monto: number
     archivo?: File
   }) => Promise<void>
+  /** Corrige un cobro ya registrado (monto y/o comprobante), sin tocar su fecha de pago. */
+  onActualizar: (entrada: { id: string; monto: number; archivo?: File }) => Promise<void>
   onDeshacer: (id: string) => Promise<void>
 }) {
   const hoy = hoyISO()
@@ -75,12 +81,21 @@ export function CalendarioAcuerdos({
     return mapa
   }, [cobros])
 
-  /** Cada día del mes con sus cobros: los VIGENTES generan sus fechas. */
+  /**
+   * Cada día del mes con sus cobros.
+   *
+   * NO se filtra por vigencia: una cuota sin cobrar de un acuerdo YA
+   * VENCIDO sigue siendo deuda (mora) y el Auditor tiene que poder
+   * registrarla —antes el calendario la escondía y «cuentas pendientes»
+   * no la contaba—. Las fechas ya están acotadas a [inicio, fin] por
+   * `fechasDeCobro`, así que un acuerdo por empezar sólo aporta sus
+   * fechas futuras. Sólo la BAJA lógica queda afuera.
+   */
   const porDia = useMemo(() => {
     const mapa = new Map<string, Item[]>()
     for (const a of acuerdos) {
-      if (!vigente(a, hoy)) continue
-      for (const fecha of fechasDeCobro(a.fecha_inicio, a.fecha_fin, a.frecuencia)) {
+      if (a.activo === false) continue
+      for (const fecha of fechasDeCobro(a.fecha_inicio, a.fecha_fin, a.frecuencia, a.dias_corte)) {
         const cobro = cobrosPorFecha.get(`${a.id}|${fecha}`) ?? null
         const lista = mapa.get(fecha) ?? []
         lista.push({ fecha, acuerdo: a, cobro })
@@ -88,7 +103,7 @@ export function CalendarioAcuerdos({
       }
     }
     return mapa
-  }, [acuerdos, cobrosPorFecha, hoy])
+  }, [acuerdos, cobrosPorFecha])
 
   const dias = useMemo(() => diasDelMes(mes.anio, mes.mes), [mes])
 
@@ -123,12 +138,21 @@ export function CalendarioAcuerdos({
     if (!registrando) return
     setGuardando(true)
     try {
-      await onRegistrar({
-        acuerdo_id: registrando.acuerdo.id,
-        fecha: registrando.fecha,
-        monto: Number(monto.replace(/\./g, '').replace(',', '.')) || registrando.acuerdo.monto_usd,
-        archivo: archivo ?? undefined
-      })
+      const montoNum =
+        Number(monto.replace(/\./g, '').replace(',', '.')) ||
+        (registrando.cobro ? Number(registrando.cobro.monto) : registrando.acuerdo.monto_usd)
+      if (registrando.cobro) {
+        // Ya estaba cobrado: es una corrección (monto y/o comprobante), y
+        // la fecha de pago original se conserva.
+        await onActualizar({ id: registrando.cobro.id, monto: montoNum, archivo: archivo ?? undefined })
+      } else {
+        await onRegistrar({
+          acuerdo_id: registrando.acuerdo.id,
+          fecha: registrando.fecha,
+          monto: montoNum,
+          archivo: archivo ?? undefined
+        })
+      }
       setRegistrando(null)
       setArchivo(null)
       setMonto('')
@@ -273,8 +297,9 @@ export function CalendarioAcuerdos({
                       </span>
                     </div>
                     <p className="mt-1 text-[11px] text-slate-500">
-                      {it.acuerdo.frecuencia} · {it.acuerdo.tipo_pago} ·{' '}
-                      {it.acuerdo.espacio?.codigo ?? '—'}
+                      {it.acuerdo.frecuencia}
+                      {it.acuerdo.dias_corte?.length ? ` · corte día ${it.acuerdo.dias_corte.join(', ')}` : ''} ·{' '}
+                      {it.acuerdo.tipo_pago} · {it.acuerdo.espacio?.codigo ?? '—'}
                     </p>
 
                     {it.cobro ? (
@@ -300,6 +325,22 @@ export function CalendarioAcuerdos({
                         ) : (
                           <span className="text-[11px] text-slate-400">Sin comprobante</span>
                         )}
+                        {puedeCobrar ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              // Corregir monto o subir el comprobante: mismo
+                              // modal, en modo edición, sin tocar la fecha
+                              // de pago original.
+                              setRegistrando(it)
+                              setMonto(String(it.cobro!.monto).replace('.', ','))
+                              setArchivo(null)
+                            }}
+                            className="text-[11px] font-bold text-primary hover:underline cursor-pointer"
+                          >
+                            Editar
+                          </button>
+                        ) : null}
                         {puedeCobrar ? (
                           <button
                             type="button"
@@ -351,7 +392,7 @@ export function CalendarioAcuerdos({
           setRegistrando(null)
           setArchivo(null)
         }}
-        title="Registrar cobro"
+        title={registrando?.cobro ? 'Editar cobro' : 'Registrar cobro'}
         footer={
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setRegistrando(null)} disabled={guardando}>
@@ -359,7 +400,7 @@ export function CalendarioAcuerdos({
             </Button>
             <Button onClick={() => void registrar()} disabled={guardando}>
               {guardando ? <Spinner size={16} /> : null}
-              Registrar cobro
+              {registrando?.cobro ? 'Guardar cambios' : 'Registrar cobro'}
             </Button>
           </div>
         }
@@ -378,7 +419,14 @@ export function CalendarioAcuerdos({
                 required
               />
             </Field>
-            <Field label="Comprobante (PDF o imagen)" hint="Opcional: se puede subir después desde el día en el calendario.">
+            <Field
+              label="Comprobante (PDF o imagen)"
+              hint={
+                registrando.cobro
+                  ? 'Opcional: sin archivo nuevo se conserva el comprobante actual.'
+                  : 'Opcional: se puede subir después con «Editar» en el día del calendario.'
+              }
+            >
               <input
                 type="file"
                 accept="application/pdf,image/png,image/jpeg,image/webp,image/gif"

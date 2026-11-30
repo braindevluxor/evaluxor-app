@@ -1,4 +1,4 @@
-import { Star, Sprout, Gauge, Globe, FolderOpen, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2 } from 'lucide-react'
+import { Star, Sprout, Gauge, Globe, FolderOpen, FileSignature, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2, ChevronDown, BarChart3, Trophy, Wallet } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
@@ -24,12 +24,28 @@ interface EnlaceMenu {
   roles?: string[]
 }
 
-const enlaces: { seccion: string; items: EnlaceMenu[] }[] = [
+interface SeccionMenu {
+  seccion: string
+  items: EnlaceMenu[]
+  /**
+   * Si la sección es un SUBMENÚ desplegable: rótulo e icono de la fila padre
+   * que abre y cierra sus `items`. Sin esto, la sección se pinta como siempre:
+   * título chico y sus enlaces debajo.
+   *
+   * Existe para no gastar varios renglones del menú lateral en un solo
+   * módulo. En el objeto literal va DESPUÉS de `items`: varios tests leen
+   * estos bloques con `/seccion: '…',\s*items: \[/` y un campo en medio los
+   * rompe (ver el comentario en «Gestión»).
+   */
+  submenu?: { label: string; icon: ReactNode }
+}
+
+const enlaces: SeccionMenu[] = [
   { seccion: 'Resultados', items: [
     { to: '/dashboard', label: 'Indicadores', end: true, icon: <Gauge className="h-5 w-5" /> },
     { to: '/dashboard/responsables', label: 'Seguimiento por cargo', icon: <Users className="h-5 w-5" /> },
     { to: '/dashboard/historial', label: 'Historial', icon: <History className="h-5 w-5" /> }
-  ]},
+  ], submenu: { label: 'Resultados', icon: <BarChart3 className="h-5 w-5" /> } },
   // Gran Cosecha va en SU sección y no dentro de «Resultados»: es un concurso
   // al que entra toda la empresa (presentan los trabajadores, dan seguimiento
   // los jueces), no una pantalla de indicadores.
@@ -48,7 +64,7 @@ const enlaces: { seccion: string; items: EnlaceMenu[] }[] = [
     // así que el item tampoco se muestra a nadie más (no es un guard, es
     // sólo el menú: la ruta y la RLS siguen pidiendo lo mismo).
     { to: '/gran-cosecha/pagina', label: 'Página', icon: <Globe className="h-5 w-5" />, soloLider: true }
-  ]},
+  ], submenu: { label: 'Gran Cosecha', icon: <Trophy className="h-5 w-5" /> } },
   // La Mesa de Ayuda va en SU sección, sin `roles`: la abre cualquier
   // colaborador con sesión (reporta un caso desde su vista de sucursal) y
   // la vista de TI que gestiona la habilita el RLS, no el menú.
@@ -58,16 +74,23 @@ const enlaces: { seccion: string; items: EnlaceMenu[] }[] = [
   // ACUERDOS COMERCIALES: el alquiler de espacios del piso de venta. Van
   // los TRES roles del módulo —el Líder sólo ve— y para los otros dos es
   // TODO lo que ven (el filtro de `seccionesDe` más abajo). Cada vista del
-  // módulo es un submenú con SU ruta: así se comparte el enlace y recargar
+  // módulo es un enlace con SU ruta: así se comparte el enlace y recargar
   // no devuelve a la primera pantalla.
+  //
+  // Las SEIS vistas colgan de un SUBMENÚ desplegable («Acuerdos comerciales»):
+  // para el Coordinador y el Auditor este módulo es el menú entero, y seis
+  // renglones fijos dejaban el resto de la barra sin aire. El submenú nace
+  // abierto cuando el menú está parado en una de sus rutas.
   { seccion: 'Comercial', items: [
     { to: '/acuerdos', label: 'Dashboard', end: true, icon: <Gauge className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
     { to: '/acuerdos/planos', label: 'Planos', icon: <Table2 className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
     { to: '/acuerdos/proveedores', label: 'Proveedores', icon: <Users className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
-    { to: '/acuerdos/acuerdos', label: 'Acuerdos', icon: <Handshake className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
+    // El hijo usa la firma y no el apretón de manos: el apretón es el del
+    // padre, y con el mismo icono uno encima del otro parecían el mismo botón.
+    { to: '/acuerdos/acuerdos', label: 'Acuerdos', icon: <FileSignature className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
     { to: '/acuerdos/calendario', label: 'Calendario', icon: <History className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
     { to: '/acuerdos/historial', label: 'Historial', icon: <FolderOpen className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] }
-  ]}
+  ], submenu: { label: 'Acuerdos comerciales', icon: <Handshake className="h-5 w-5" /> } }
 ]
 
 /**
@@ -81,7 +104,7 @@ const enlaces: { seccion: string; items: EnlaceMenu[] }[] = [
  * nadie que no sea JUEZ o LÍDER, y un enlace que la ruta rechaza sólo ensucia
  * el menú.
  */
-function seccionesDe(rol: string | undefined): { seccion: string; items: EnlaceMenu[] }[] {
+function seccionesDe(rol: string | undefined): SeccionMenu[] {
   // Los dos filtros conviven: primero `roles` (el de Contenido sólo es de
   // JUEZ/LÍDER) y después `soloLider` (la página de la landing la edita sólo
   // el Líder). Una sección que queda sin items no se pinta.
@@ -102,6 +125,17 @@ function seccionesDe(rol: string | undefined): { seccion: string; items: EnlaceM
   // gestiona y el Auditor cobra, y ninguna otra pantalla les sirve.
   if (rol === 'COOR_ACU' || rol === 'AUD_EX') return visibles.filter((s) => s.seccion === 'Comercial')
   return visibles
+}
+
+/**
+ * ¿La ruta actual corresponde a este enlace? Misma regla que `NavLink`
+ * (con `end` sólo la ruta exacta; sin él, la ruta o cualquiera de sus
+ * hijas). Sirve para saber si una sección con submenú nace abierta: si el
+ * menú está parado en una de sus vistas, el submenú no puede estar cerrado.
+ */
+function rutaActiva(to: string, end: boolean | undefined, ruta: string): boolean {
+  if (end) return ruta === to
+  return ruta === to || ruta.startsWith(to.endsWith('/') ? to : `${to}/`)
 }
 
 const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
@@ -198,7 +232,7 @@ function ConsoleLayoutInterna() {
   const [colapsado, setColapsado] = useState<boolean>(() => localStorage.getItem('evaluxor:menu_lateral_cerrado') !== '0')
   const [tip, setTip] = useState<{ label: string; top: number } | null>(null)
 
-  const config: { seccion: string; items: EnlaceMenu[] }[] = puedeConfigurar(profile?.rol ?? 'SIN_ROL') && profile ? [
+  const config: SeccionMenu[] = puedeConfigurar(profile?.rol ?? 'SIN_ROL') && profile ? [
     {
       seccion: 'Gestión',
       items: [
@@ -209,7 +243,11 @@ function ConsoleLayoutInterna() {
         // cualquier tienda y es el ÚNICO que escribe (RLS
         // `menu_productos_gestion`); el Gerente de Sucursal lo mira.
         { to: '/menu-editor', label: 'Menús', icon: <BookOpen className="h-5 w-5" /> }
-      ]
+      ],
+      // OJO: el campo va DESPUÉS de `items` — `bonos-integracion.test.ts` y
+      // `tabuladorPaquetes-integracion.test.ts` leen el bloque con
+      // `/seccion: 'Gestión',\s*items: \[/` y un `submenu` en medio lo rompe.
+      submenu: { label: 'Gestión', icon: <Settings className="h-5 w-5" /> }
     },
     // COMPENSACIÓN: lo que es plata de RRHH, en SU bloque —mismo criterio
     // que «Gran Cosecha»—. Los DOS roles que lo gestionan entran por acá
@@ -223,7 +261,10 @@ function ConsoleLayoutInterna() {
         // Las cifras de Talento Humano: misma cerradura que los bonos
         // (cifra de sueldo) y los DOS roles los editan.
         { to: '/config/bonos/tabulador', label: 'Tabulador de paquetes', icon: <Table2 className="h-5 w-5" /> }
-      ]
+      ],
+      // Después de `items`: ver el comentario de «Gestión» (mismos tests
+      // leyendo el bloque de Compensación).
+      submenu: { label: 'Compensación', icon: <Wallet className="h-5 w-5" /> }
     }
   ] : profile && profile.rol === 'GERENTE_TH' ? [
     // El Gerente de Talento Humano no configura evaluaciones —por eso no ve
@@ -236,7 +277,8 @@ function ConsoleLayoutInterna() {
         // Mismo dueño que los bonos: el área de Talento Humano también
         // carga y consulta el tabulador de paquetes.
         { to: '/config/bonos/tabulador', label: 'Tabulador de paquetes', icon: <Table2 className="h-5 w-5" /> }
-      ]
+      ],
+      submenu: { label: 'Compensación', icon: <Wallet className="h-5 w-5" /> }
     }
   ] : profile && profile.rol === 'EVALUADOR' ? [
     // El evaluador no configura nada, pero sí necesita entrar a Módulos para
@@ -263,7 +305,12 @@ function ConsoleLayoutInterna() {
 
   // La inspección de vehículo no vive en la consola: se llena desde el
   // teléfono, en /evaluar, con su propia tarjeta en EvaluarHome.
-  const secciones = [...seccionesDe(profile?.rol), ...config]
+  const secciones: SeccionMenu[] = [...seccionesDe(profile?.rol), ...config]
+
+  // Submenú desplegable de cada sección que lo pide (`submenu`), por nombre
+  // de sección. Vacío = decidir con la ruta: si el menú está parado en una
+  // vista del submenú, nace abierto; el toque del usuario después manda.
+  const [submenus, setSubmenus] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
     // Cerrar el panel lateral móvil con Escape.
@@ -375,10 +422,56 @@ function ConsoleLayoutInterna() {
                 <span className={cn(colapsado && 'lg:hidden')}>Ir a evaluaciones</span>
               </Link>
             ) : null}
-            {secciones.length ? secciones.map((s) => (
+            {secciones.length ? secciones.map((s) => {
+              // `submenu` en la sección = fila padre que abre y cierra sus
+              // items. Sin él no cambia nada: título chico y enlaces, como
+              // siempre. El estado guardado del usuario manda sobre el que
+              // se deduce de la ruta.
+              const submenu = s.submenu
+              const activa = s.items.some((i) => rutaActiva(i.to, i.end, pathname))
+              const abierto = submenu ? (submenus[s.seccion] ?? activa) : true
+              return (
             <div key={s.seccion}>
-              <p className={cn('px-3 pb-2 text-[11px] font-bold uppercase tracking-wide text-slate-400', colapsado && 'lg:hidden')}>{s.seccion}</p>
-              <ul className="space-y-1">
+              {submenu ? (
+                <button
+                  type="button"
+                  aria-expanded={abierto}
+                  aria-controls={`submenu-${s.seccion}`}
+                  onClick={() => setSubmenus((m) => ({ ...m, [s.seccion]: !abierto }))}
+                  onMouseEnter={(e) => mostrarTip(submenu.label, e.currentTarget)}
+                  onMouseLeave={() => setTip(null)}
+                  onFocus={(e) => mostrarTip(submenu.label, e.currentTarget)}
+                  onBlur={() => setTip(null)}
+                  className={cn(
+                    'mb-1 flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-semibold transition-colors',
+                    colapsado && 'lg:justify-center lg:px-0',
+                    // La sección activa se marca igual que la página activa:
+                    // el anillo amarillo dice «hay pantallas de acá abajo».
+                    activa ? 'bg-yellow-50 text-primary-900 shadow-[0_0_0_2px_#facc15]' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-800'
+                  )}
+                >
+                  <span className="shrink-0">{submenu.icon}</span>
+                  <span className={cn('truncate', colapsado && 'lg:hidden')}>{submenu.label}</span>
+                  <ChevronDown
+                    className={cn('ml-auto h-4 w-4 shrink-0 transition-transform duration-200', abierto && 'rotate-180', colapsado && 'lg:hidden')}
+                  />
+                </button>
+              ) : (
+                <p className={cn('px-3 pb-2 text-[11px] font-bold uppercase tracking-wide text-slate-400', colapsado && 'lg:hidden')}>{s.seccion}</p>
+              )}
+              {/* `hidden` y no render condicional: el `aria-controls` de la
+                  fila padre apunta a esta lista aunque esté cerrada. En la
+                  barra de sólo iconos se cae la guía y la sangría para que los
+                  iconos sigan centrados en los 64px. */}
+              <ul
+                id={submenu ? `submenu-${s.seccion}` : undefined}
+                hidden={submenu ? !abierto : undefined}
+                className={cn(
+                  'space-y-1',
+                  submenu && 'ml-2 border-l border-slate-200 py-1 pl-3',
+                  submenu && colapsado && 'lg:ml-0 lg:border-l-0 lg:pl-0'
+                )}
+              >
                 {s.items.map((i) => (
                   <li key={i.to}>
                     <NavLink
@@ -409,7 +502,8 @@ function ConsoleLayoutInterna() {
                 ))}
               </ul>
             </div>
-          )) : null}
+              )
+            }) : null}
           </div>
         </nav>
 
@@ -529,7 +623,7 @@ function ConsoleLayoutInterna() {
           no hay margen: el cajón se superpone. */}
       <div className={cn(colapsado ? 'lg:pl-20' : 'lg:pl-72')}>
         <div className="sticky top-0 z-20 bg-white">
-          <header className="flex min-h-16 items-center gap-1 border-b border-slate-200 bg-white px-4 py-2.5">
+          <header className="flex min-h-16 flex-wrap items-center gap-1 border-b border-slate-200 bg-white px-4 py-2.5">
           <button
             onClick={() => {
               setColapsado((c) => {
@@ -551,12 +645,21 @@ function ConsoleLayoutInterna() {
               <p className="truncate text-xs leading-tight text-slate-500">{tituloVista.subtitulo}</p>
             </div>
           ) : <div className="text-primary font-extrabold lg:hidden">EvaLuxor</div>}
-          {/* Acciones de la vista, a la derecha del título: «Filtros» (sólo en
-              el dashboard) y el hueco al que cada página se cuelga sus botones
-              por portal —el Historial el de aperturar, Unidades el selector de
-              pestañas y «+ Nueva». El hueco está siempre, aunque hoy sólo
-              esas dos vistas lo usen. */}
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          {/* ZONA CENTRAL: acá se cuelga por portal el filtro de rango del
+              dashboard de Acuerdos (PortalCabecera con destino
+              "centro-cabecera"). Con `grow shrink basis-auto` su ancho es el
+              de SU CONTENIDO — 0 cuando está vacía, así que las acciones
+              siguen pegadas a la derecha como siempre—, crece para centrar
+              el contenido entre el título y las acciones, y en pantallas
+              angostas el header envuelve a una segunda línea en vez de
+              desbordar con scroll horizontal. */}
+          <div id="centro-cabecera" className="flex grow shrink basis-auto flex-wrap items-center justify-center px-2" />
+          {/* Acciones de la vista, a la derecha: «Filtros» (sólo en el
+              dashboard) y el hueco al que cada página se cuelga sus botones
+              por portal —el Historial el de aperturar, Unidades el selector
+              de pestañas y «+ Nueva». `min-w-0 flex-wrap`: en pantallas
+              angostas se acomoda en varias líneas en vez de desbordar. */}
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
             {esDashboard ? (
               <button
                 type="button"
@@ -569,9 +672,6 @@ function ConsoleLayoutInterna() {
                 Filtros
               </button>
             ) : null}
-            {/* `flex-wrap`: en pantallas angostas las acciones de la vista
-                (como el selector de sucursal + los botones del plano) se
-                van a una segunda línea en vez de desbordar el header. */}
             <div id="acciones-vista" className="flex min-w-0 flex-wrap items-center gap-2" />
           </div>
         </header>

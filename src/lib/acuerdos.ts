@@ -36,30 +36,89 @@ export function hoyISO(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+/** La fecha ISO (`YYYY-MM-DD`) de un `Date` en horario local. */
+function aISO(fecha: Date): string {
+  return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}-${String(fecha.getDate()).padStart(2, '0')}`
+}
+
 /** Suma días (o meses) a una fecha ISO, en horario local. */
 function sumar(fechaISO: string, paso: Paso): string {
   const [a, m, d] = fechaISO.split('-').map(Number)
   const fecha = new Date(a, (m ?? 1) - 1, d ?? 1)
   if (paso.dias) fecha.setDate(fecha.getDate() + paso.dias)
   else fecha.setMonth(fecha.getMonth() + (paso.meses ?? 1))
-  return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}-${String(fecha.getDate()).padStart(2, '0')}`
+  return aISO(fecha)
 }
 
 /**
- * TODAS las fechas de cobro de un acuerdo: desde `inicio` cada paso hasta
- * `fin` inclusive. Con un tope de 200 para no colgar la pantalla si alguien
- * pega un fin de fecha absurdo.
+ * El VIERNES de la semana de una fecha: si un día de corte cae sábado o
+ * domingo, el cobro se muda al viernes anterior (sábado → un día atrás,
+ * domingo → dos). De lunes a viernes no se toca.
  */
-export function fechasDeCobro(inicio: string, fin: string, frecuencia: string): string[] {
+function alViernes(fechaISO: string): string {
+  const [a, m, d] = fechaISO.split('-').map(Number)
+  const fecha = new Date(a, (m ?? 1) - 1, d ?? 1)
+  const dia = fecha.getDay()
+  if (dia === 6) fecha.setDate(fecha.getDate() - 1)
+  else if (dia === 0) fecha.setDate(fecha.getDate() - 2)
+  return aISO(fecha)
+}
+
+/**
+ * TODAS las fechas de cobro de un acuerdo, hasta `fin` inclusive. Tope de
+ * 200 para no colgar la pantalla si alguien pega un fin de fecha absurdo.
+ *
+ * CON `dias_corte` (uno o varios días del mes, 1 a 31) el cronograma sale
+ * de ahí y no de la frecuencia: cada día se repite en CADA mes entre
+ * `inicio` y `fin` —un día que no existe en el mes se acorta al último
+ * (el 31 de febrero es el 28)—, y si la fecha resultante cae sábado o
+ * domingo el cobro baja al viernes anterior. Dos cortes que caen en el
+ * mismo viernes son UNA sola fecha, y un corte que el ajuste manda antes
+ * del inicio no se genera (no hay cobro anterior al contrato).
+ *
+ * SIN `dias_corte` —los acuerdos viejos— sigue el paso de la `frecuencia`
+ * desde `inicio`, como siempre: ninguna fecha existente cambia.
+ */
+export function fechasDeCobro(
+  inicio: string,
+  fin: string,
+  frecuencia: string,
+  diasCorte?: number[] | null
+): string[] {
   if (!inicio || !fin || fin < inicio) return []
-  const paso = pasoDe(frecuencia)
-  const fechas: string[] = []
-  let actual = inicio
-  while (actual <= fin && fechas.length < 200) {
-    fechas.push(actual)
-    actual = sumar(actual, paso)
+  const dias = [...new Set((diasCorte ?? []).filter((d) => Number.isInteger(d) && d >= 1 && d <= 31))].sort(
+    (a, b) => a - b
+  )
+  if (!dias.length) {
+    const paso = pasoDe(frecuencia)
+    const fechas: string[] = []
+    let actual = inicio
+    while (actual <= fin && fechas.length < 200) {
+      fechas.push(actual)
+      actual = sumar(actual, paso)
+    }
+    return fechas
   }
-  return fechas
+
+  const [anioIni, mesIni] = inicio.split('-').map(Number)
+  const [anioFin, mesFin] = fin.split('-').map(Number)
+  const desde = anioIni * 12 + (mesIni - 1)
+  const hasta = anioFin * 12 + (mesFin - 1)
+  const vistas = new Set<string>()
+  for (let idx = desde; idx <= hasta && vistas.size < 200; idx++) {
+    const anio = Math.floor(idx / 12)
+    const mes = (idx % 12) + 1
+    const ultimoDia = new Date(anio, mes, 0).getDate()
+    for (const dia of dias) {
+      const fecha = alViernes(`${anio}-${String(mes).padStart(2, '0')}-${String(Math.min(dia, ultimoDia)).padStart(2, '0')}`)
+      if (fecha < inicio || fecha > fin) continue
+      vistas.add(fecha)
+      if (vistas.size >= 200) break
+    }
+  }
+  // El ajuste al viernes puede dejar una fecha fuera de orden (un corte del
+  // día 1 que baja al viernes del mes anterior): el orden real es el ISO.
+  return [...vistas].sort()
 }
 
 /**
@@ -127,13 +186,20 @@ export const COLORES_ESTADO: Record<EstadoEspacio, string> = {
  * sincronizar: cambia solo cuando se registra un cobro o pasa el tiempo.
  */
 export function estadoEspacio(
-  acuerdo: { fecha_inicio: string; fecha_fin: string; frecuencia: string; activo?: boolean } | null,
+  acuerdo: {
+    fecha_inicio: string
+    fecha_fin: string
+    frecuencia: string
+    /** Los días de corte del cobro; sin ellos se sigue derivando de la frecuencia. */
+    dias_corte?: number[] | null
+    activo?: boolean
+  } | null,
   cobradas: Set<string> | string[],
   hoy = hoyISO()
 ): EstadoEspacio {
   if (!acuerdo || !vigente(acuerdo, hoy)) return 'disponible'
   const cobros = cobradas instanceof Set ? cobradas : new Set(cobradas)
-  const hayPendiente = fechasDeCobro(acuerdo.fecha_inicio, acuerdo.fecha_fin, acuerdo.frecuencia).some(
+  const hayPendiente = fechasDeCobro(acuerdo.fecha_inicio, acuerdo.fecha_fin, acuerdo.frecuencia, acuerdo.dias_corte).some(
     (fecha) => fecha < hoy && !cobros.has(fecha)
   )
   return hayPendiente ? 'pendiente' : 'ocupado'
