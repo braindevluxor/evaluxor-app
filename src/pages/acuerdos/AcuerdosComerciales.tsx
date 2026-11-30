@@ -5,7 +5,7 @@ import { Badge, Button, ButtonIcon, Confirmar, EmptyState, Field, Input, Modal, 
 import { useAuth } from '../../context/AuthContext'
 import { avisar } from '../../lib/aviso'
 import { cobraAcuerdos, gestionaAcuerdos } from '../../lib/roles'
-import { colorDe, fechasDeCobro, haySolape, hoyISO, usd, vigente } from '../../lib/acuerdos'
+import { colorDe, fechasDeCobro, haySolape, hoyISO, usd, vigente, vencido } from '../../lib/acuerdos'
 import {
   crearOpcionCatalogo,
   actualizarCobro,
@@ -195,6 +195,73 @@ export function AcuerdosPage() {
   const fechasForm = formAcuerdo
     ? fechasDeCobro(formAcuerdo.fecha_inicio, formAcuerdo.fecha_fin, formAcuerdo.frecuencia, formAcuerdo.dias_corte)
     : []
+
+  /* ---------------------------------------------------------------------- */
+  /* COBRO DESDE LA TABLA: la otra puerta del Auditor, además del calendario */
+  /* ---------------------------------------------------------------------- */
+
+  /** El acuerdo que se está cobrando y sus cuotas todavía sin pagar. */
+  const [cobrando, setCobrando] = useState<{ acuerdo: AcuerdoConRelacion; pendientes: string[] } | null>(null)
+  const [cobroFecha, setCobroFecha] = useState('')
+  const [cobroMonto, setCobroMonto] = useState('')
+  const [cobroArchivo, setCobroArchivo] = useState<File | null>(null)
+  const [guardandoCobro, setGuardandoCobro] = useState(false)
+
+  /** Las fechas cobradas de cada acuerdo, para saber qué cuota falta. */
+  const cobradasPorAcuerdo = useMemo(() => {
+    const mapa = new Map<string, Set<string>>()
+    for (const c of cobros) {
+      const set = mapa.get(c.acuerdo_id) ?? new Set<string>()
+      set.add(c.fecha)
+      mapa.set(c.acuerdo_id, set)
+    }
+    return mapa
+  }, [cobros])
+
+  /**
+   * Las cuotas de un acuerdo que todavía NO se cobraron, en orden: la
+   * primera es la más vieja (la que suele estar en mora). Salen del MISMO
+   * cronograma que el calendario, así que las dos vistas nunca discrepan.
+   */
+  const pendientesDe = useCallback(
+    (a: AcuerdoConRelacion): string[] => {
+      const cobradas = cobradasPorAcuerdo.get(a.id) ?? new Set<string>()
+      return fechasDeCobro(a.fecha_inicio, a.fecha_fin, a.frecuencia, a.dias_corte).filter(
+        (f) => !cobradas.has(f)
+      )
+    },
+    [cobradasPorAcuerdo]
+  )
+
+  const abrirCobro = (a: AcuerdoConRelacion) => {
+    const pendientes = pendientesDe(a)
+    if (!pendientes.length) return
+    setCobrando({ acuerdo: a, pendientes })
+    setCobroFecha(pendientes[0])
+    setCobroMonto(String(a.monto_usd).replace('.', ','))
+    setCobroArchivo(null)
+  }
+
+  const guardarCobro = async () => {
+    if (!cobrando || !cobroFecha) return
+    setGuardandoCobro(true)
+    try {
+      await registrarCobro({
+        acuerdo_id: cobrando.acuerdo.id,
+        fecha: cobroFecha,
+        monto: Number(cobroMonto.replace(/\./g, '').replace(',', '.')) || cobrando.acuerdo.monto_usd,
+        archivo: cobroArchivo ?? undefined
+      })
+      avisar('Cobro registrado.')
+      setCobros(await listarCobros())
+      setCobrando(null)
+      setCobroArchivo(null)
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo registrar el cobro.', 'error')
+    } finally {
+      setGuardandoCobro(false)
+    }
+  }
 
   /** El contrato que YA tiene el acuerdo que se está editando (si hay). */
   const contratoActual = useMemo(
@@ -663,6 +730,10 @@ export function AcuerdosPage() {
                         : a.fecha_fin < hoy()
                           ? 'Vencido'
                           : 'Próximo'
+                    // Sólo el Auditor cobra, y sólo si le queda algo sin
+                    // pagar (sin cuotas pendientes no hay botón que mostrar).
+                    const pendientes = puedeCobrar ? pendientesDe(a) : []
+                    const conCobro = pendientes.length > 0
                     return (
                       <tr key={a.id} className="border-t border-slate-100">
                         <td className="px-4 py-3">
@@ -720,33 +791,50 @@ export function AcuerdosPage() {
                           )}
                         </td>
                         <td className="px-4 py-3 text-right">
-                          {puedeGestionar ? (
-                            <span className="inline-flex gap-1">
-                              <ButtonIcon onClick={() => abrirAcuerdo(a)} title="Editar acuerdo" aria-label={`Editar acuerdo de ${a.proveedor?.nombre ?? ''}`}>
-                                <Pencil className="h-4 w-4" />
-                              </ButtonIcon>
-                              {a.activo ? (
+                          <span className="inline-flex gap-1">
+                            {/* COBRAR: la cuota pendiente pasa por el mismo
+                                registro que el calendario (mismo `registrarCobro`,
+                                misma RLS del Auditor). */}
+                            {conCobro ? (
+                              <button
+                                type="button"
+                                onClick={() => abrirCobro(a)}
+                                title={`Cobrar (${pendientes.length} ${pendientes.length === 1 ? 'cuota' : 'cuotas'} sin pagar)`}
+                                aria-label={`Cobrar cuotas de ${a.proveedor?.nombre ?? ''}`}
+                                className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white hover:bg-primary-700 cursor-pointer"
+                              >
+                                Cobrar
+                              </button>
+                            ) : null}
+                            {puedeGestionar ? (
+                              <>
+                                <ButtonIcon onClick={() => abrirAcuerdo(a)} title="Editar acuerdo" aria-label={`Editar acuerdo de ${a.proveedor?.nombre ?? ''}`}>
+                                  <Pencil className="h-4 w-4" />
+                                </ButtonIcon>
+                                {a.activo ? (
+                                  <ButtonIcon
+                                    variant="dangerGhost"
+                                    onClick={() => setABorrarAcuerdo(a)}
+                                    title="Dar de baja (queda en el historial)"
+                                    aria-label={`Dar de baja el acuerdo de ${a.proveedor?.nombre ?? ''}`}
+                                  >
+                                    <X className="h-4 w-4" />
+                                  </ButtonIcon>
+                                ) : null}
                                 <ButtonIcon
                                   variant="dangerGhost"
-                                  onClick={() => setABorrarAcuerdo(a)}
-                                  title="Dar de baja (queda en el historial)"
-                                  aria-label={`Dar de baja el acuerdo de ${a.proveedor?.nombre ?? ''}`}
+                                  onClick={() => setAEliminar(a)}
+                                  title="Eliminar definitivamente (con sus cobros)"
+                                  aria-label={`Eliminar el acuerdo de ${a.proveedor?.nombre ?? ''}`}
                                 >
-                                  <X className="h-4 w-4" />
+                                  <Trash2 className="h-4 w-4" />
                                 </ButtonIcon>
-                              ) : null}
-                              <ButtonIcon
-                                variant="dangerGhost"
-                                onClick={() => setAEliminar(a)}
-                                title="Eliminar definitivamente (con sus cobros)"
-                                aria-label={`Eliminar el acuerdo de ${a.proveedor?.nombre ?? ''}`}
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </ButtonIcon>
-                            </span>
-                          ) : (
-                            <span className="text-xs text-slate-400">—</span>
-                          )}
+                              </>
+                            ) : null}
+                            {!conCobro && !puedeGestionar ? (
+                              <span className="text-xs text-slate-400">—</span>
+                            ) : null}
+                          </span>
                         </td>
                       </tr>
                     )
@@ -1069,6 +1157,83 @@ export function AcuerdosPage() {
                 : 'Sin fechas de cobro todavía: completá inicio, fin y al menos un día de corte.'}
             </p>
           </form>
+        ) : null}
+      </Modal>
+
+      {/* ===================== MODAL: COBRO DESDE LA TABLA ===================== */}
+      {/* Misma puerta y mismo registro que el calendario: sólo el Auditor, y la
+          fecha sale del cronograma del acuerdo —no se inventa una—, empezando
+          por la cuota más vieja sin pagar. */}
+      <Modal
+        open={!!cobrando}
+        onClose={() => setCobrando(null)}
+        title="Cobrar cuota"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setCobrando(null)} disabled={guardandoCobro}>
+              Cancelar
+            </Button>
+            <Button onClick={() => void guardarCobro()} disabled={guardandoCobro || !cobroFecha}>
+              {guardandoCobro ? <Spinner size={16} /> : null}
+              Registrar cobro
+            </Button>
+          </div>
+        }
+      >
+        {cobrando ? (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600">
+              <span className="font-bold text-slate-800">{cobrando.acuerdo.proveedor?.nombre ?? '—'}</span>{' '}
+              · {cobrando.acuerdo.espacio?.codigo ?? '—'} · {fechaCorta(cobrando.acuerdo.fecha_inicio)} →{' '}
+              {fechaCorta(cobrando.acuerdo.fecha_fin)}
+            </p>
+            <Field
+              label="Cuota a cobrar"
+              hint="Salen del cronograma del acuerdo; las ya cobradas no aparecen."
+            >
+              <Select
+                value={cobroFecha}
+                onChange={(e) => setCobroFecha(e.target.value)}
+                aria-label="Cuota a cobrar"
+                required
+              >
+                {cobrando.pendientes.map((f) => (
+                  <option key={f} value={f}>
+                    {fechaCorta(f)} · {vencido(f) ? 'en mora' : 'por venir'}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Monto cobrado (USD)">
+              <Input
+                inputMode="decimal"
+                value={cobroMonto}
+                onChange={(e) => setCobroMonto(e.target.value)}
+                required
+              />
+            </Field>
+            <Field
+              label="Comprobante (PDF o imagen)"
+              hint="Opcional: se puede subir después con «Editar» en el calendario."
+            >
+              <div className="space-y-2">
+                <input
+                  type="file"
+                  accept="application/pdf,image/png,image/jpeg,image/webp,image/gif"
+                  onChange={(e) => {
+                    setCobroArchivo(e.target.files?.[0] ?? null)
+                    e.target.value = ''
+                  }}
+                  className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-xl file:border file:border-slate-200 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-slate-700 hover:file:bg-slate-50"
+                />
+                {cobroArchivo ? (
+                  <p className="rounded-xl bg-primary-50 px-3 py-2 text-xs font-semibold text-primary-900">
+                    Se adjuntará: {cobroArchivo.name}
+                  </p>
+                ) : null}
+              </div>
+            </Field>
+          </div>
         ) : null}
       </Modal>
 

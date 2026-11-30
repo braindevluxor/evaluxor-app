@@ -144,6 +144,18 @@ describe('acuerdos comerciales · el cobro del Auditor', () => {
     expect(calendario).not.toMatch(/if \(!vigente\(/)
     expect(calendario).toContain('if (a.activo === false) continue')
   })
+
+  it('la tabla de acuerdos también ofrece cobrar, con las cuotas del cronograma', () => {
+    // La otra puerta del Auditor: botón «Cobrar» en la fila, tras la misma
+    // `puedeCobrar` que el calendario.
+    expect(pagina).toContain('Cobrar')
+    expect(pagina).toContain('abrirCobro')
+    // Las cuotas salen del MISMO cronograma que el calendario (pendientesDe
+    // llama a fechasDeCobro con los días de corte) y sólo las sin pagar.
+    expect(pagina).toContain('pendientesDe')
+    // Y se registran con la misma función: misma RLS, mismo upsert.
+    expect(pagina).toContain('registrarCobro({')
+  })
 })
 
 describe('acuerdos comerciales · el bloque en el esquema', () => {
