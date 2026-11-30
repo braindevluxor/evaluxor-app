@@ -117,7 +117,7 @@ export function SelectorRango({
         <div
           role="dialog"
           aria-label="Rango de fechas del dashboard"
-          className="absolute left-0 top-[calc(100%+0.5rem)] z-50 w-72 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl"
+          className="absolute left-1/2 top-[calc(100%+0.5rem)] z-50 w-72 -translate-x-1/2 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl"
         >
           <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-400">Tramos rápidos</p>
           <div className="grid grid-cols-2 gap-2">

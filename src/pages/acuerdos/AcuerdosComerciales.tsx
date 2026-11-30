@@ -508,8 +508,9 @@ export function AcuerdosPage() {
     <div className="space-y-4">
       {/* La navegación entre vistas vive en la BARRA LATERAL (submenús de
           «Comercial»); en la cabecera queda la acción principal y el FILTRO
-          DE RANGO del dashboard (píldora con panel: ver SelectorRango). */}
-      <PortalCabecera>
+          DE RANGO —que va en la ZONA CENTRAL de la barra (ver
+          SelectorRango), para no desbordarla en pantallas angostas. */}
+      <PortalCabecera destino="centro-cabecera">
         <div className="flex flex-wrap items-center gap-2">
           {vista === 'dashboard' ? (
             <SelectorRango

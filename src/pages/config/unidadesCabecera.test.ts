@@ -56,7 +56,12 @@ describe('unidades · selector y alta en la barra superior', () => {
     // Sin esta línea el portal de Unidades no encontraría destino y el
     // selector no aparecería en /config/unidades.
     expect(consola).toContain('id="acciones-vista"')
-    // El grupo derecho empuja el título a la izquierda con o sin «Filtros».
-    expect(consola).toContain('ml-auto flex shrink-0 items-center gap-2')
+    // La ZONA CENTRAL vacía hace el trabajo del antiguo `ml-auto shrink-0`:
+    // empuja el título a la izquierda y las acciones a la derecha, con o
+    // sin «Filtros», y crece para centrar el filtro del dashboard de
+    // Acuerdos (que se cuelga de `centro-cabecera`).
+    expect(consola).toContain('id="centro-cabecera"')
+    expect(consola).toContain('flex grow shrink basis-auto')
+    expect(consola).toContain('flex min-w-0 flex-wrap items-center justify-end gap-2')
   })
 })

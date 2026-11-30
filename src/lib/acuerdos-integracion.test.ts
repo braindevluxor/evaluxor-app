@@ -162,6 +162,7 @@ describe('acuerdos comerciales · el dashboard', () => {
   const dashboard = fuente('../pages/acuerdos/DashboardAcuerdos.tsx')
   const pagina = fuente('../pages/acuerdos/AcuerdosComerciales.tsx')
   const selector = fuente('../pages/acuerdos/SelectorRango.tsx')
+  const consola = fuente('../components/layouts/ConsoleLayout.tsx')
 
   it('una tarjeta de la fila cuenta los acuerdos sin contrato adjunto', () => {
     expect(dashboard).toContain('Acuerdos sin contrato adjunto')
@@ -182,6 +183,11 @@ describe('acuerdos comerciales · el dashboard', () => {
     // Y el dashboard recibe los dos extremos.
     expect(dashboard).toContain('desde: string')
     expect(dashboard).toContain('hasta: string')
+    // La píldora se cuelga en la ZONA CENTRAL de la barra (no en la de
+    // acciones), que existe en el ConsoleLayout: así no desborda la barra
+    // y el rango queda centrado.
+    expect(pagina).toContain('destino="centro-cabecera"')
+    expect(consola).toContain('id="centro-cabecera"')
   })
 
   it('«Por cobrar» suma las cuotas SIN cobrar del rango, vencidos incluidos', () => {

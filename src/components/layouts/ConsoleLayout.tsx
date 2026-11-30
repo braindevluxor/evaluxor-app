@@ -623,7 +623,7 @@ function ConsoleLayoutInterna() {
           no hay margen: el cajón se superpone. */}
       <div className={cn(colapsado ? 'lg:pl-20' : 'lg:pl-72')}>
         <div className="sticky top-0 z-20 bg-white">
-          <header className="flex min-h-16 items-center gap-1 border-b border-slate-200 bg-white px-4 py-2.5">
+          <header className="flex min-h-16 flex-wrap items-center gap-1 border-b border-slate-200 bg-white px-4 py-2.5">
           <button
             onClick={() => {
               setColapsado((c) => {
@@ -645,12 +645,21 @@ function ConsoleLayoutInterna() {
               <p className="truncate text-xs leading-tight text-slate-500">{tituloVista.subtitulo}</p>
             </div>
           ) : <div className="text-primary font-extrabold lg:hidden">EvaLuxor</div>}
-          {/* Acciones de la vista, a la derecha del título: «Filtros» (sólo en
-              el dashboard) y el hueco al que cada página se cuelga sus botones
-              por portal —el Historial el de aperturar, Unidades el selector de
-              pestañas y «+ Nueva». El hueco está siempre, aunque hoy sólo
-              esas dos vistas lo usen. */}
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          {/* ZONA CENTRAL: acá se cuelga por portal el filtro de rango del
+              dashboard de Acuerdos (PortalCabecera con destino
+              "centro-cabecera"). Con `grow shrink basis-auto` su ancho es el
+              de SU CONTENIDO — 0 cuando está vacía, así que las acciones
+              siguen pegadas a la derecha como siempre—, crece para centrar
+              el contenido entre el título y las acciones, y en pantallas
+              angostas el header envuelve a una segunda línea en vez de
+              desbordar con scroll horizontal. */}
+          <div id="centro-cabecera" className="flex grow shrink basis-auto flex-wrap items-center justify-center px-2" />
+          {/* Acciones de la vista, a la derecha: «Filtros» (sólo en el
+              dashboard) y el hueco al que cada página se cuelga sus botones
+              por portal —el Historial el de aperturar, Unidades el selector
+              de pestañas y «+ Nueva». `min-w-0 flex-wrap`: en pantallas
+              angostas se acomoda en varias líneas en vez de desbordar. */}
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
             {esDashboard ? (
               <button
                 type="button"
@@ -663,9 +672,6 @@ function ConsoleLayoutInterna() {
                 Filtros
               </button>
             ) : null}
-            {/* `flex-wrap`: en pantallas angostas las acciones de la vista
-                (como el selector de sucursal + los botones del plano) se
-                van a una segunda línea en vez de desbordar el header. */}
             <div id="acciones-vista" className="flex min-w-0 flex-wrap items-center gap-2" />
           </div>
         </header>
