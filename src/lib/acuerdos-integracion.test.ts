@@ -239,6 +239,44 @@ describe('acuerdos comerciales · el dashboard', () => {
   })
 })
 
+describe('acuerdos comerciales · el detalle del proveedor', () => {
+  const pagina = fuente('../pages/acuerdos/AcuerdosComerciales.tsx')
+  const detalle = fuente('../pages/acuerdos/DetalleProveedor.tsx')
+  const consola = fuente('../components/layouts/ConsoleLayout.tsx')
+
+  it('tiene su propia URL y se abre desde la fila de la lista', () => {
+    // La ruta lleva el `:id`, así que no puede ser una entrada del mapa de
+    // vistas: se resuelve con su propia expresión regular.
+    expect(pagina).toContain('RUTA_PROVEEDOR = /^\\/acuerdos\\/proveedores\\/([^/]+)$/')
+    expect(pagina).toContain("if (RUTA_PROVEEDOR.test(pathname)) return 'proveedor'")
+    // La fila entera navega (y el nombre es un enlace tabulable).
+    expect(pagina).toContain('navigate(`/acuerdos/proveedores/${p.id}`)')
+    expect(pagina).toContain('to={`/acuerdos/proveedores/${p.id}`}')
+    // La barra superior tampoco puede usar el mapa: se resuelve por prefijo.
+    expect(consola).toContain("pathname.startsWith('/acuerdos/proveedores/')")
+    expect(consola).toContain("'Detalle del proveedor'")
+  })
+
+  it('es un panel completo y trae la morosidad a la vista', () => {
+    // Las seis cifras de cabecera y el medidor de anillos.
+    for (const cifra of ['Contratos', 'Valor negociado', 'Recaudado', 'Por cobrar', 'En mora', 'Cumplimiento']) {
+      expect(detalle, cifra).toContain(cifra)
+    }
+    expect(detalle).toContain('MedidorMes')
+    // La morosidad con su propio bloque: cuotas, atraso y el total.
+    expect(detalle).toContain('Morosidad')
+    expect(detalle).toContain('enMora(')
+    expect(detalle).toContain('diasDeAtraso(')
+    // Mismo cronograma y mismas reglas que el resto del módulo.
+    expect(detalle).toContain('fechasDeCobro(')
+    expect(detalle).toContain('if (a.activo === false) continue')
+    // Sólo lectura: crear, editar y cobrar siguen en el Historial.
+    expect(detalle).not.toContain('guardarAcuerdo')
+    expect(detalle).not.toContain('registrarCobro(')
+    expect(detalle).toContain('Volver a proveedores')
+  })
+})
+
 describe('acuerdos comerciales · el bloque en el esquema', () => {
   it('existe, con sus tablas, sus tres funciones de permiso y el bucket', () => {
     const sql = bloqueSql('acuerdos-comerciales.sql')

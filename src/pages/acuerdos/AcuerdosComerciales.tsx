@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { PortalCabecera } from '../../components/PortalCabecera'
 import { Button, ButtonIcon, Confirmar, EmptyState, Field, Input, Modal, Select, SkeletonFilas, Spinner } from '../../components/ui'
 import { useAuth } from '../../context/AuthContext'
@@ -42,11 +42,15 @@ import {
 import { PlanoAcuerdos } from './PlanoAcuerdos'
 import { CalendarioAcuerdos } from './CalendarioAcuerdos'
 import { DashboardAcuerdos } from './DashboardAcuerdos'
+import { DetalleProveedor } from './DetalleProveedor'
 import { HistorialAcuerdos } from './HistorialAcuerdos'
 import { SelectorRango } from './SelectorRango'
 import { Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
 
-type Vista = 'dashboard' | 'planos' | 'proveedores' | 'calendario' | 'historial'
+type Vista = 'dashboard' | 'planos' | 'proveedores' | 'proveedor' | 'calendario' | 'historial'
+
+/** `/acuerdos/proveedores/<id>`: la vista propia de UN proveedor. */
+const RUTA_PROVEEDOR = /^\/acuerdos\/proveedores\/([^/]+)$/
 
 /**
  * Cada vista es una RUTA: así el menú lateral puede enlazarlas ( NavLink
@@ -61,6 +65,7 @@ const RUTAS_VISTA: Record<Vista, string> = {
   dashboard: '/acuerdos',
   planos: '/acuerdos/planos',
   proveedores: '/acuerdos/proveedores',
+  proveedor: '/acuerdos/proveedores/:id',
   calendario: '/acuerdos/calendario',
   historial: '/acuerdos/historial'
 }
@@ -69,7 +74,11 @@ function vistaDeRuta(pathname: string): Vista {
   // El enlace viejo a la vista que ya no existe: aterriza en el Historial,
   // que es donde ahora se crean y gestionan los acuerdos.
   if (pathname === '/acuerdos/acuerdos') return 'historial'
-  const entrada = (Object.entries(RUTAS_VISTA) as [Vista, string][]).find(([, ruta]) => ruta === pathname)
+  // El detalle de UN proveedor: su propia URL, recargable y compartible.
+  if (RUTA_PROVEEDOR.test(pathname)) return 'proveedor'
+  const entrada = (Object.entries(RUTAS_VISTA) as [Vista, string][]).find(
+    ([, ruta]) => !ruta.includes(':') && ruta === pathname
+  )
   return entrada?.[0] ?? 'dashboard'
 }
 
@@ -129,6 +138,7 @@ export function AcuerdosPage() {
   // La vista sale de la URL (no de un state): al recargar o compartir el
   // enlace se queda en la misma pantalla.
   const { pathname } = useLocation()
+  const navigate = useNavigate()
   const vista = vistaDeRuta(pathname)
   /**
    * El RANGO que mira el dashboard (`YYYY-MM-DD`): nace como el mes en
@@ -151,6 +161,13 @@ export function AcuerdosPage() {
   /** La sucursal del plano y del selector de espacios. */
   const [sucursalId, setSucursalId] = useState('')
   const [espacios, setEspacios] = useState<Espacio[]>([])
+
+  /** El proveedor de la vista propia (`/acuerdos/proveedores/<id>`), si hay. */
+  const idProveedor = pathname.match(RUTA_PROVEEDOR)?.[1] ?? ''
+  const proveedorSel = useMemo(
+    () => (idProveedor ? proveedores.find((p) => p.id === idProveedor) : undefined),
+    [proveedores, idProveedor]
+  )
 
   const cargar = useCallback(async () => {
     setCargando(true)
@@ -294,13 +311,13 @@ export function AcuerdosPage() {
     [acuerdos, editandoAcuerdo]
   )
 
-  /** Abre el contrato en otra pestaña (URL firmada: el bucket es privado). */
-  const verContrato = async (ruta: string) => {
+  /** Abre un archivo del bucket (contrato o comprobante) en otra pestaña. */
+  const verArchivo = async (ruta: string) => {
     try {
       const u = await urlFirmada(ruta)
       window.open(u, '_blank', 'noopener')
     } catch (e) {
-      avisar(e instanceof Error ? e.message : 'No se pudo abrir el contrato.', 'error')
+      avisar(e instanceof Error ? e.message : 'No se pudo abrir el archivo.', 'error')
     }
   }
 
@@ -587,8 +604,11 @@ export function AcuerdosPage() {
       {/* ===================== VISTA: PROVEEDORES ===================== */}
       {vista === 'proveedores' ? (
         <section className="space-y-4">
-          {puedeGestionar ? (
-            <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-slate-500">
+              Tocá un proveedor para abrir <b>su detalle</b>: todo lo negociado con él, sus cobros y su morosidad.
+            </p>
+            {puedeGestionar ? (
               <Button
                 onClick={() => {
                   setEditandoProveedor(null)
@@ -597,8 +617,8 @@ export function AcuerdosPage() {
               >
                 <Plus className="h-4 w-4" /> Nuevo proveedor
               </Button>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
 
           {proveedores.length === 0 ? (
             <EmptyState
@@ -624,7 +644,14 @@ export function AcuerdosPage() {
                 </thead>
                 <tbody>
                   {proveedores.map((p) => (
-                    <tr key={p.id} className="border-t border-slate-100 hover:bg-slate-50">
+                    // La fila entera abre el DETALLE del proveedor (su
+                    // propia URL); el nombre también es un enlace para que
+                    // se pueda tabular y copiar el link.
+                    <tr
+                      key={p.id}
+                      onClick={() => navigate(`/acuerdos/proveedores/${p.id}`)}
+                      className="cursor-pointer border-t border-slate-100 hover:bg-slate-50"
+                    >
                       <td className="px-3 py-3">
                         <span className="flex items-center gap-2">
                           <span
@@ -632,12 +659,14 @@ export function AcuerdosPage() {
                             style={{ backgroundColor: colorDe(p.color) }}
                             aria-hidden
                           />
-                          <span
-                            className="min-w-0 truncate text-xs font-semibold uppercase text-slate-900"
+                          <Link
+                            to={`/acuerdos/proveedores/${p.id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="min-w-0 truncate text-xs font-semibold uppercase text-primary-800 hover:underline"
                             title={p.nombre}
                           >
                             {p.nombre}
-                          </span>
+                          </Link>
                         </span>
                       </td>
                       <td className="truncate px-3 py-3 font-mono text-xs uppercase text-slate-600" title={p.rif}>
@@ -700,6 +729,33 @@ export function AcuerdosPage() {
         </section>
       ) : null}
 
+      {/* ===================== VISTA: DETALLE DE PROVEEDOR ===================== */}
+      {/* Su propia URL: se abre desde la fila de la lista y se puede
+          recargar o compartir. Es de sólo LECTURA —crear, editar y cobrar
+          siguen en el Historial—, pero traen los mismos datos del módulo. */}
+      {vista === 'proveedor' ? (
+        proveedorSel ? (
+          <DetalleProveedor
+            proveedor={proveedorSel}
+            acuerdos={acuerdos}
+            cobros={cobros}
+            sucursales={sucursales}
+            tipoDe={tipoDe}
+            onVerArchivo={(ruta) => void verArchivo(ruta)}
+          />
+        ) : (
+          <section className="space-y-4">
+            <EmptyState
+              title="Proveedor no encontrado"
+              subtitle="Puede que se haya eliminado. Volvé a la lista para elegir otro."
+            />
+            <div className="flex justify-center">
+              <Button onClick={() => navigate('/acuerdos/proveedores')}>Volver a proveedores</Button>
+            </div>
+          </section>
+        )
+      ) : null}
+
       {/* ===================== VISTA: CALENDARIO ===================== */}
       {vista === 'calendario' ? (
         <CalendarioAcuerdos
@@ -756,7 +812,7 @@ export function AcuerdosPage() {
           onBajar={(a) => setABorrarAcuerdo(a)}
           onEliminar={(a) => setAEliminar(a)}
           onCobrar={(a) => abrirCobro(a)}
-          onVerContrato={(ruta) => void verContrato(ruta)}
+          onVerContrato={(ruta) => void verArchivo(ruta)}
         />
       ) : null}
 
@@ -998,7 +1054,7 @@ export function AcuerdosPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => void verContrato(contratoActual)}
+                      onClick={() => void verArchivo(contratoActual)}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
                     >
                       <Paperclip className="h-3.5 w-3.5" /> Ver contrato actual

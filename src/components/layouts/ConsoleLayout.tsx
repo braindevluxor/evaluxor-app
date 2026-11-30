@@ -213,7 +213,11 @@ function ConsoleLayoutInterna() {
     titulosVista[pathname] ??
     (pathname.startsWith('/dashboard/modulo/')
       ? { titulo: 'Dashboard del módulo', subtitulo: 'Ítems del módulo con el gráfico más idóneo según su tipo' }
-      : undefined)
+      : // El detalle de UN proveedor tiene su propia URL con `:id`, así que
+        // no puede vivir en el mapa de títulos: se resuelve por prefijo.
+        pathname.startsWith('/acuerdos/proveedores/')
+        ? { titulo: 'Detalle del proveedor', subtitulo: 'Todo lo negociado con este proveedor: montos, cobros y morosidad' }
+        : undefined)
   const esDashboard = pathname.startsWith('/dashboard')
   // Las vistas de indicadores (panel principal y el dashboard de un módulo) se
   // llevan todo el ancho de la pantalla: su grilla de tarjetas y gráficos vive
