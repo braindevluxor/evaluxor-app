@@ -1,19 +1,25 @@
 import { useMemo, useState } from 'react'
-import { Badge, EmptyState, Select } from '../../components/ui'
+import { Badge, Button, ButtonIcon, EmptyState, Select } from '../../components/ui'
 import { colorDe, fechasDeCobro, porcentaje, usd, vigente } from '../../lib/acuerdos'
 import type {
   AcuerdoConRelacion,
   CobroConAcuerdo,
   SucursalAcuerdo
 } from '../../lib/data/acuerdos'
+import { Paperclip, Pencil, Trash2, X } from 'lucide-react'
 
 /**
- * EL HISTORIAL DE RENTAS
- * ----------------------
+ * EL HISTORIAL DE RENTAS — Y LA GESTIÓN DE LOS ACUERDOS
+ * -----------------------------------------------------
  * TODOS los acuerdos que existieron —vigentes, vencidos y dados de baja—
  * con su cumplimiento: cuántas de sus fechas de cobro quedaron registradas
  * y qué porcentaje lleva. Con filtros por sucursal, proveedor y estado para
  * revisar el funcionamiento de los acuerdos sin leer la lista entera.
+ *
+ * Es también donde se CREAN y se GESTIONAN: el botón «Nuevo acuerdo» vive
+ * en la cabecera (`AcuerdosComerciales`), y cada fila ofrece editar, ver el
+ * contrato, dar de baja, eliminar y —para el Auditor— cobrar. Los modales
+ * y los confirmadores los pinta el padre, que es donde están los datos.
  *
  * Es el reverso del calendario: ahí se mira el día, acá se mira el espacio
  * a lo largo del tiempo.
@@ -22,12 +28,35 @@ export function HistorialAcuerdos({
   acuerdos,
   cobros,
   sucursales,
-  tipoDe
+  tipoDe,
+  puedeGestionar,
+  puedeCobrar,
+  pendientesDe,
+  onNuevo,
+  onEditar,
+  onBajar,
+  onEliminar,
+  onCobrar,
+  onVerContrato
 }: {
   acuerdos: AcuerdoConRelacion[]
   cobros: CobroConAcuerdo[]
   sucursales: SucursalAcuerdo[]
   tipoDe: (id: string) => string
+  /** Crea y gestiona (Coordinador de Acuerdos): el Líder sólo ve. */
+  puedeGestionar: boolean
+  /** Registra cobros y comprobantes (Auditor). */
+  puedeCobrar: boolean
+  /** Las cuotas de un acuerdo que todavía no se cobraron, de la más vieja a la más nueva. */
+  pendientesDe: (a: AcuerdoConRelacion) => string[]
+  /** Abre el formulario para crear un acuerdo. */
+  onNuevo: () => void
+  onEditar: (a: AcuerdoConRelacion) => void
+  onBajar: (a: AcuerdoConRelacion) => void
+  onEliminar: (a: AcuerdoConRelacion) => void
+  onCobrar: (a: AcuerdoConRelacion) => void
+  /** Abre el contrato adjunto en otra pestaña (URL firmada: el bucket es privado). */
+  onVerContrato: (ruta: string) => void
 }) {
   const [sucursal, setSucursal] = useState('')
   const [proveedor, setProveedor] = useState('')
@@ -63,10 +92,25 @@ export function HistorialAcuerdos({
 
   if (!acuerdos.length) {
     return (
-      <EmptyState
-        title="Sin acuerdos en el historial"
-        subtitle="Cuando se cree el primer acuerdo, su historial de rentas aparecerá acá."
-      />
+      <section className="space-y-4">
+        <EmptyState
+          title="Sin acuerdos en el historial"
+          subtitle={
+            puedeGestionar
+              ? 'Creá el primer acuerdo: espacio, proveedor, fechas, monto y días de corte del cobro.'
+              : 'Todavía no se registró ningún acuerdo comercial.'
+          }
+        />
+        {/* El vacío es el momento de crear: sin esto el botón de la cabecera
+            es lo único que ofrece el alta. */}
+        {puedeGestionar ? (
+          <div className="flex justify-center">
+            <Button variant="primary" onClick={onNuevo}>
+              Nuevo acuerdo
+            </Button>
+          </div>
+        ) : null}
+      </section>
     )
   }
 
@@ -115,7 +159,7 @@ export function HistorialAcuerdos({
       </div>
 
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
-        <table className="w-full min-w-[900px] text-sm">
+        <table className="w-full min-w-[1040px] text-sm">
           <thead>
             <tr className="border-b border-slate-200 text-left text-xs font-bold uppercase tracking-wide text-slate-400">
               <th className="px-4 py-3">Espacio</th>
@@ -125,6 +169,9 @@ export function HistorialAcuerdos({
               <th className="px-4 py-3 text-right">Monto</th>
               <th className="px-4 py-3">Cumplimiento</th>
               <th className="px-4 py-3">Estado</th>
+              {puedeGestionar || puedeCobrar || acuerdos.some((a) => a.contrato) ? (
+                <th className="px-4 py-3 text-right">Acciones</th>
+              ) : null}
             </tr>
           </thead>
           <tbody>
@@ -132,6 +179,13 @@ export function HistorialAcuerdos({
               const cum = cumplimiento(a)
               const est = !a.activo ? 'Baja' : vigente(a) ? 'Vigente' : 'Vencido'
               const suc = sucursales.find((s) => s.id === a.espacio?.sucursal_id)?.nombre ?? '—'
+              // Sólo el Auditor cobra, y sólo si le queda algo sin pagar
+              // (mismo cronograma que el calendario, así que las dos vistas
+              // nunca discrepan).
+              const pendientes = puedeCobrar ? pendientesDe(a) : []
+              // Sacado a una constante para que el cierre del botón no pierda
+              // el narrowing del ternario.
+              const contrato = a.contrato
               return (
                 <tr key={a.id} className="border-t border-slate-100">
                   <td className="px-4 py-3">
@@ -171,6 +225,64 @@ export function HistorialAcuerdos({
                   <td className="px-4 py-3">
                     <Badge color={est === 'Vigente' ? 2 : est === 'Vencido' ? 4 : 0}>{est}</Badge>
                   </td>
+                  {puedeGestionar || puedeCobrar || a.contrato ? (
+                    <td className="px-4 py-3 text-right">
+                      <span className="inline-flex gap-1">
+                        {/* COBRAR: la otra puerta del Auditor, además del
+                            calendario; registra con la misma función y la
+                            misma RLS. */}
+                        {pendientes.length ? (
+                          <button
+                            type="button"
+                            onClick={() => onCobrar(a)}
+                            title={`Cobrar (${pendientes.length} ${pendientes.length === 1 ? 'cuota' : 'cuotas'} sin pagar)`}
+                            aria-label={`Cobrar cuotas de ${a.proveedor?.nombre ?? ''}`}
+                            className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white hover:bg-primary-700 cursor-pointer"
+                          >
+                            Cobrar
+                          </button>
+                        ) : null}
+                        {contrato ? (
+                          <ButtonIcon
+                            onClick={() => onVerContrato(contrato)}
+                            title="Ver contrato adjunto"
+                            aria-label={`Ver el contrato de ${a.proveedor?.nombre ?? ''}`}
+                          >
+                            <Paperclip className="h-3.5 w-3.5" />
+                          </ButtonIcon>
+                        ) : null}
+                        {puedeGestionar ? (
+                          <>
+                            <ButtonIcon
+                              onClick={() => onEditar(a)}
+                              title="Editar acuerdo"
+                              aria-label={`Editar acuerdo de ${a.proveedor?.nombre ?? ''}`}
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </ButtonIcon>
+                            {a.activo ? (
+                              <ButtonIcon
+                                variant="dangerGhost"
+                                onClick={() => onBajar(a)}
+                                title="Dar de baja (queda en el historial)"
+                                aria-label={`Dar de baja el acuerdo de ${a.proveedor?.nombre ?? ''}`}
+                              >
+                                <X className="h-4 w-4" />
+                              </ButtonIcon>
+                            ) : null}
+                            <ButtonIcon
+                              variant="dangerGhost"
+                              onClick={() => onEliminar(a)}
+                              title="Eliminar definitivamente (con sus cobros)"
+                              aria-label={`Eliminar el acuerdo de ${a.proveedor?.nombre ?? ''}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </ButtonIcon>
+                          </>
+                        ) : null}
+                      </span>
+                    </td>
+                  ) : null}
                 </tr>
               )
             })}

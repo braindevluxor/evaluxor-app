@@ -1,4 +1,4 @@
-import { Star, Sprout, Gauge, Globe, FolderOpen, FileSignature, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2, ChevronDown, BarChart3, Trophy, Wallet } from 'lucide-react'
+import { Star, Sprout, Gauge, Globe, FolderOpen, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2, ChevronDown, BarChart3, Trophy, Wallet } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
@@ -77,17 +77,18 @@ const enlaces: SeccionMenu[] = [
   // módulo es un enlace con SU ruta: así se comparte el enlace y recargar
   // no devuelve a la primera pantalla.
   //
-  // Las SEIS vistas colgan de un SUBMENÚ desplegable («Acuerdos comerciales»):
-  // para el Coordinador y el Auditor este módulo es el menú entero, y seis
+  // Las CINCO vistas colgan de un SUBMENÚ desplegable («Acuerdos comerciales»):
+  // para el Coordinador y el Auditor este módulo es el menú entero, y los
   // renglones fijos dejaban el resto de la barra sin aire. El submenú nace
-  // abierto cuando el menú está parado en una de sus rutas.
+  // abierto cuando el menú está parado en una de sus rutas. La vista
+  // «Acuerdos» (la lista) se fue: el ALTA y la GESTIÓN viven en el Historial
+  // y su URL vieja redirige a `/acuerdos/historial`.
   { seccion: 'Comercial', items: [
     { to: '/acuerdos', label: 'Dashboard', end: true, icon: <Gauge className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
     { to: '/acuerdos/planos', label: 'Planos', icon: <Table2 className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
     { to: '/acuerdos/proveedores', label: 'Proveedores', icon: <Users className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
     // El hijo usa la firma y no el apretón de manos: el apretón es el del
     // padre, y con el mismo icono uno encima del otro parecían el mismo botón.
-    { to: '/acuerdos/acuerdos', label: 'Acuerdos', icon: <FileSignature className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
     { to: '/acuerdos/calendario', label: 'Calendario', icon: <History className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
     { to: '/acuerdos/historial', label: 'Historial', icon: <FolderOpen className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] }
   ], submenu: { label: 'Acuerdos comerciales', icon: <Handshake className="h-5 w-5" /> } }
@@ -172,17 +173,13 @@ const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
     titulo: 'Proveedores',
     subtitulo: 'Registro de quienes alquilan espacios: RIF, contacto, teléfono y correo'
   },
-  '/acuerdos/acuerdos': {
-    titulo: 'Acuerdos comerciales',
-    subtitulo: 'Contratos de alquiler: espacio, proveedor, fechas, monto y forma de pago'
-  },
   '/acuerdos/calendario': {
     titulo: 'Calendario de cobros',
     subtitulo: 'Fechas de cobro, mora y comprobantes de cada acuerdo'
   },
   '/acuerdos/historial': {
     titulo: 'Historial de rentas',
-    subtitulo: 'Todas las rentas que existieron, con su cumplimiento'
+    subtitulo: 'Todas las rentas que existieron, con su cumplimiento — y donde se crean y gestionan'
   },
   // OJO con la barra: `/gran-cosecha` (sin más) YA NO es la consola — es la
   // redirección a la landing pública. El concurso vive en `/gran-cosecha/proyectos`.

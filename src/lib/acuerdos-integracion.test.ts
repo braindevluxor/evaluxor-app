@@ -31,17 +31,18 @@ describe('acuerdos comerciales · la ruta y el menú', () => {
   })
 
   it('el menú ofrece el módulo a los tres roles y sólo a ellos', () => {
-    // Las SEIS vistas del módulo, como submenús de «Comercial».
+    // Las CINCO vistas del módulo, como submenús de «Comercial». La vista
+    // «Acuerdos» (la lista) se fue: el alta y la gestión viven en Historial.
     for (const ruta of [
       '/acuerdos',
       '/acuerdos/planos',
       '/acuerdos/proveedores',
-      '/acuerdos/acuerdos',
       '/acuerdos/calendario',
       '/acuerdos/historial'
     ]) {
       expect(consola).toContain(`to: '${ruta}'`)
     }
+    expect(consola).not.toContain("to: '/acuerdos/acuerdos'")
     // La raíz se marca sólo en la raíz (`end`), si no quedaría activa siempre.
     expect(consola).toContain("{ to: '/acuerdos', label: 'Dashboard', end: true")
     expect(consola).toContain("'/acuerdos': {")
@@ -65,12 +66,24 @@ describe('acuerdos comerciales · la ruta y el menú', () => {
     for (const ruta of [
       '/acuerdos/planos',
       '/acuerdos/proveedores',
-      '/acuerdos/acuerdos',
       '/acuerdos/calendario',
       '/acuerdos/historial'
     ]) {
       expect(consola).toContain(`'${ruta}': {`)
     }
+    // La de la vista que ya no existe: sin título, sin menú y sin ruta propia.
+    expect(consola).not.toContain("'/acuerdos/acuerdos': {")
+  })
+
+  it('la URL vieja de la vista que se fue manda al Historial', () => {
+    // El enlace compartido o marcado en favoritos no puede caer en un 404
+    // de la SPA: la ruta comodín del módulo lo mandaría al dashboard.
+    expect(app).toContain('path="/acuerdos/acuerdos"')
+    expect(app).toContain('<Navigate to="/acuerdos/historial" replace />')
+    // Y la página también lo resuelve, por si la ruta se toca de nuevo.
+    const pagina = fuente('../pages/acuerdos/AcuerdosComerciales.tsx')
+    expect(pagina).toContain("if (pathname === '/acuerdos/acuerdos') return 'historial'")
+    expect(pagina).not.toContain("acuerdos: '/acuerdos/acuerdos'")
   })
 })
 
@@ -145,16 +158,39 @@ describe('acuerdos comerciales · el cobro del Auditor', () => {
     expect(calendario).toContain('if (a.activo === false) continue')
   })
 
-  it('la tabla de acuerdos también ofrece cobrar, con las cuotas del cronograma', () => {
+  it('el Historial ofrece cobrar, con las cuotas del cronograma', () => {
     // La otra puerta del Auditor: botón «Cobrar» en la fila, tras la misma
-    // `puedeCobrar` que el calendario.
-    expect(pagina).toContain('Cobrar')
+    // `puedeCobrar` que el calendario. La tabla de acuerdos (la vista que
+    // se fue) era la que lo tenía; el botón se mudó con la gestión.
+    const historial = fuente('../pages/acuerdos/HistorialAcuerdos.tsx')
+    expect(historial).toContain('Cobrar')
+    expect(historial).toContain('onCobrar(')
+    expect(historial).toContain('pendientes.length')
+    // El modal y el registro siguen en el padre, con la MISMA función.
     expect(pagina).toContain('abrirCobro')
+    expect(pagina).toContain('pendientesDe')
     // Las cuotas salen del MISMO cronograma que el calendario (pendientesDe
     // llama a fechasDeCobro con los días de corte) y sólo las sin pagar.
-    expect(pagina).toContain('pendientesDe')
-    // Y se registran con la misma función: misma RLS, mismo upsert.
     expect(pagina).toContain('registrarCobro({')
+  })
+
+  it('la gestión de acuerdos vive en el Historial, no en una vista aparte', () => {
+    const historial = fuente('../pages/acuerdos/HistorialAcuerdos.tsx')
+    // La fila ofrece editar, dar de baja, eliminar y ver el contrato…
+    expect(historial).toContain('onEditar(')
+    expect(historial).toContain('onBajar(')
+    expect(historial).toContain('onEliminar(')
+    expect(historial).toContain('onVerContrato(')
+    // …y el padre los cablea a los MISMOS modales y confirmadores de siempre.
+    expect(pagina).toContain('onEditar={(a) => abrirAcuerdo(a)}')
+    expect(pagina).toContain('onBajar={(a) => setABorrarAcuerdo(a)}')
+    expect(pagina).toContain('onEliminar={(a) => setAEliminar(a)}')
+    // El alta: el botón «Nuevo acuerdo» de la cabecera sólo se ofrece
+    // parado en el Historial (antes era en todas las vistas menos Planos).
+    expect(pagina).toContain("puedeGestionar && vista === 'historial'")
+    // La vista lista ya no existe: ni su rama ni su ruta.
+    expect(pagina).not.toContain("vista === 'acuerdos'")
+    expect(pagina).not.toContain("acuerdos: '/acuerdos/acuerdos'")
   })
 })
 

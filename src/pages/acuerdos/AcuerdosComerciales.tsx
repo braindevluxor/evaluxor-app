@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useLocation } from 'react-router-dom'
 import { PortalCabecera } from '../../components/PortalCabecera'
-import { Badge, Button, ButtonIcon, Confirmar, EmptyState, Field, Input, Modal, Select, SkeletonFilas, Spinner } from '../../components/ui'
+import { Button, ButtonIcon, Confirmar, EmptyState, Field, Input, Modal, Select, SkeletonFilas, Spinner } from '../../components/ui'
 import { useAuth } from '../../context/AuthContext'
 import { avisar } from '../../lib/aviso'
 import { cobraAcuerdos, gestionaAcuerdos } from '../../lib/roles'
-import { colorDe, fechasDeCobro, haySolape, hoyISO, usd, vigente, vencido } from '../../lib/acuerdos'
+import { colorDe, fechasDeCobro, haySolape, hoyISO, vencido } from '../../lib/acuerdos'
 import {
   crearOpcionCatalogo,
   actualizarCobro,
@@ -46,23 +46,29 @@ import { HistorialAcuerdos } from './HistorialAcuerdos'
 import { SelectorRango } from './SelectorRango'
 import { Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
 
-type Vista = 'dashboard' | 'planos' | 'proveedores' | 'acuerdos' | 'calendario' | 'historial'
+type Vista = 'dashboard' | 'planos' | 'proveedores' | 'calendario' | 'historial'
 
 /**
  * Cada vista es una RUTA: así el menú lateral puede enlazarlas ( NavLink
  * marca «estás acá») y RECARGAR la página no pierde la vista —antes vivían
  * en un `useState` que arrancaba en «dashboard» en cada recarga.
+ *
+ * No está `acuerdos`: esa vista (la lista) se fue y el ALTA y la GESTIÓN
+ * pasaron a vivir en el Historial. Su URL vieja la resuelve `vistaDeRuta`
+ * (y en `App.tsx` hay un `Navigate` que corrige la dirección).
  */
 const RUTAS_VISTA: Record<Vista, string> = {
   dashboard: '/acuerdos',
   planos: '/acuerdos/planos',
   proveedores: '/acuerdos/proveedores',
-  acuerdos: '/acuerdos/acuerdos',
   calendario: '/acuerdos/calendario',
   historial: '/acuerdos/historial'
 }
 
 function vistaDeRuta(pathname: string): Vista {
+  // El enlace viejo a la vista que ya no existe: aterriza en el Historial,
+  // que es donde ahora se crean y gestionan los acuerdos.
+  if (pathname === '/acuerdos/acuerdos') return 'historial'
   const entrada = (Object.entries(RUTAS_VISTA) as [Vista, string][]).find(([, ruta]) => ruta === pathname)
   return entrada?.[0] ?? 'dashboard'
 }
@@ -100,9 +106,10 @@ const FORM_PROVEEDOR = { nombre: '', rif: '', contacto: '', telefono: '', correo
  * --------------------
  * El alquiler de espacios del piso de venta (cabezales, góndolas, checkout…)
  * a proveedores: el PLANO por sucursal con los espacios y su estado, el
- * REGISTRO de proveedores, los ACUERDOS con sus fechas y montos en dólares,
- * el CALENDARIO de cobros con su mora y comprobantes, el DASHBOARD de
- * rentabilidad y el HISTORIAL.
+ * REGISTRO de proveedores, el CALENDARIO de cobros con su mora y
+ * comprobantes, el DASHBOARD de rentabilidad y el HISTORIAL —que es donde
+ * además se CREAN y GESTIONAN los acuerdos (alta, edición, baja, borrado y
+ * contrato). La vista «Acuerdos» (la lista) ya no existe.
  *
  * Quién entra: LÍDER (sólo ve), COOR_ACU (crea y gestiona) y AUD_EX (marca
  * como cobrado) — la misma terna que `puede_ver_acuerdos()` en RLS. Los
@@ -523,7 +530,11 @@ export function AcuerdosPage() {
             />
           ) : null}
 
-          {puedeGestionar && vista !== 'planos' ? (
+          {/* EL ALTA vive en el Historial: el botón se ofrece sólo parado
+              ahí (era en todas las vistas menos Planos, y la lista a la que
+              apuntaba ya no existe). El Líder sólo ve, así que ni siquiera
+              esto se le pinta. */}
+          {puedeGestionar && vista === 'historial' ? (
             <button
               type="button"
               onClick={() => abrirAcuerdo()}
@@ -689,177 +700,6 @@ export function AcuerdosPage() {
         </section>
       ) : null}
 
-      {/* ===================== VISTA: ACUERDOS ===================== */}
-      {vista === 'acuerdos' ? (
-        <section className="space-y-4">
-          {/* El selector de espacios necesita la sucursal: se elige arriba
-              (es la misma que usa el plano). */}
-          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Sucursal</span>
-            <Select value={sucursalId} onChange={(e) => setSucursalId(e.target.value)} aria-label="Sucursal del plano">
-              {sucursales.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.nombre}
-                </option>
-              ))}
-            </Select>
-            <span className="text-xs text-slate-500">
-              {espaciosSucursal.length} {espaciosSucursal.length === 1 ? 'espacio cargado' : 'espacios cargados'}
-              {planos.some((p) => p.sucursal_id === sucursalId) ? '' : ' · sin plano cargado'}
-            </span>
-          </div>
-
-          {acuerdos.length === 0 ? (
-            <EmptyState
-              title="Sin acuerdos"
-              subtitle={
-                puedeGestionar
-                  ? 'Creá el primer acuerdo: espacio, proveedor, fechas, monto y frecuencia.'
-                  : 'Todavía no se registró ningún acuerdo comercial.'
-              }
-            />
-          ) : (
-            <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
-              <table className="w-full min-w-[900px] text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 text-left text-xs font-bold uppercase tracking-wide text-slate-400">
-                    <th className="px-4 py-3">Espacio</th>
-                    <th className="px-4 py-3">Proveedor</th>
-                    <th className="px-4 py-3">Vigencia</th>
-                    <th className="px-4 py-3 text-right">Monto</th>
-                    <th className="px-4 py-3">Frecuencia</th>
-                    <th className="px-4 py-3">Tipo de pago</th>
-                    <th className="px-4 py-3">Estado</th>
-                    <th className="px-4 py-3">Contrato</th>
-                    <th className="px-4 py-3 text-right">Acciones</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {acuerdos.map((a) => {
-                    const tipo = a.espacio ? tipoDe(a.espacio.tipo_id) : ''
-                    const estado = !a.activo
-                      ? 'Baja'
-                      : vigente(a)
-                        ? 'Vigente'
-                        : a.fecha_fin < hoy()
-                          ? 'Vencido'
-                          : 'Próximo'
-                    // Sólo el Auditor cobra, y sólo si le queda algo sin
-                    // pagar (sin cuotas pendientes no hay botón que mostrar).
-                    const pendientes = puedeCobrar ? pendientesDe(a) : []
-                    const conCobro = pendientes.length > 0
-                    return (
-                      <tr key={a.id} className="border-t border-slate-100">
-                        <td className="px-4 py-3">
-                          <span className="font-mono text-xs font-bold text-primary">{a.espacio?.codigo ?? '—'}</span>
-                          <span className="block text-xs text-slate-500">
-                            {tipo}
-                            {a.espacio?.detalle ? ` · ${a.espacio.detalle}` : ''}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="flex items-center gap-2 font-semibold text-slate-800">
-                            <span
-                              className="h-3 w-3 shrink-0 rounded-full"
-                              style={{ backgroundColor: colorDe(a.proveedor?.color) }}
-                              aria-hidden
-                            />
-                            {a.proveedor?.nombre ?? '—'}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-xs text-slate-600">
-                          {fechaCorta(a.fecha_inicio)} → {fechaCorta(a.fecha_fin)}
-                        </td>
-                        <td className="px-4 py-3 text-right font-bold tabular-nums text-slate-900">
-                          {usd(a.monto_usd)}
-                        </td>
-                        <td className="px-4 py-3 text-xs text-slate-600">
-                          {a.frecuencia}
-                          {a.dias_corte?.length ? (
-                            <span className="block text-slate-400">corte día {a.dias_corte.join(', ')}</span>
-                          ) : null}
-                        </td>
-                        <td className="px-4 py-3 text-xs text-slate-600">{a.tipo_pago}</td>
-                        <td className="px-4 py-3">
-                          <Badge
-                            color={
-                              estado === 'Vigente' ? 2 : estado === 'Vencido' ? 4 : estado === 'Baja' ? 0 : 3
-                            }
-                          >
-                            {estado}
-                          </Badge>
-                        </td>
-                        <td className="px-4 py-3">
-                          {a.contrato ? (
-                            <button
-                              type="button"
-                              onClick={() => void verContrato(a.contrato!)}
-                              title="Ver contrato adjunto"
-                              aria-label={`Ver el contrato de ${a.proveedor?.nombre ?? ''}`}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                            >
-                              <Paperclip className="h-3.5 w-3.5" /> Ver
-                            </button>
-                          ) : (
-                            <span className="text-xs text-slate-400">—</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <span className="inline-flex gap-1">
-                            {/* COBRAR: la cuota pendiente pasa por el mismo
-                                registro que el calendario (mismo `registrarCobro`,
-                                misma RLS del Auditor). */}
-                            {conCobro ? (
-                              <button
-                                type="button"
-                                onClick={() => abrirCobro(a)}
-                                title={`Cobrar (${pendientes.length} ${pendientes.length === 1 ? 'cuota' : 'cuotas'} sin pagar)`}
-                                aria-label={`Cobrar cuotas de ${a.proveedor?.nombre ?? ''}`}
-                                className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white hover:bg-primary-700 cursor-pointer"
-                              >
-                                Cobrar
-                              </button>
-                            ) : null}
-                            {puedeGestionar ? (
-                              <>
-                                <ButtonIcon onClick={() => abrirAcuerdo(a)} title="Editar acuerdo" aria-label={`Editar acuerdo de ${a.proveedor?.nombre ?? ''}`}>
-                                  <Pencil className="h-4 w-4" />
-                                </ButtonIcon>
-                                {a.activo ? (
-                                  <ButtonIcon
-                                    variant="dangerGhost"
-                                    onClick={() => setABorrarAcuerdo(a)}
-                                    title="Dar de baja (queda en el historial)"
-                                    aria-label={`Dar de baja el acuerdo de ${a.proveedor?.nombre ?? ''}`}
-                                  >
-                                    <X className="h-4 w-4" />
-                                  </ButtonIcon>
-                                ) : null}
-                                <ButtonIcon
-                                  variant="dangerGhost"
-                                  onClick={() => setAEliminar(a)}
-                                  title="Eliminar definitivamente (con sus cobros)"
-                                  aria-label={`Eliminar el acuerdo de ${a.proveedor?.nombre ?? ''}`}
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </ButtonIcon>
-                              </>
-                            ) : null}
-                            {!conCobro && !puedeGestionar ? (
-                              <span className="text-xs text-slate-400">—</span>
-                            ) : null}
-                          </span>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      ) : null}
-
       {/* ===================== VISTA: CALENDARIO ===================== */}
       {vista === 'calendario' ? (
         <CalendarioAcuerdos
@@ -897,8 +737,27 @@ export function AcuerdosPage() {
       ) : null}
 
       {/* ===================== VISTA: HISTORIAL ===================== */}
+      {/* Es la ÚNICA vista que queda de gestión: el alta («Nuevo acuerdo»,
+          en la cabecera), la edición, la baja, el borrado y la vista del
+          contrato cuelgan de acá, más la otra puerta del Auditor para
+          cobrar. Los modales y los confirmadores viven en el padre porque
+          son los que tienen los datos. */}
       {vista === 'historial' ? (
-        <HistorialAcuerdos acuerdos={acuerdos} cobros={cobros} sucursales={sucursales} tipoDe={tipoDe} />
+        <HistorialAcuerdos
+          acuerdos={acuerdos}
+          cobros={cobros}
+          sucursales={sucursales}
+          tipoDe={tipoDe}
+          puedeGestionar={puedeGestionar}
+          puedeCobrar={puedeCobrar}
+          pendientesDe={pendientesDe}
+          onNuevo={() => abrirAcuerdo()}
+          onEditar={(a) => abrirAcuerdo(a)}
+          onBajar={(a) => setABorrarAcuerdo(a)}
+          onEliminar={(a) => setAEliminar(a)}
+          onCobrar={(a) => abrirCobro(a)}
+          onVerContrato={(ruta) => void verContrato(ruta)}
+        />
       ) : null}
 
       {/* ===================== MODAL: ACUERDO ===================== */}
@@ -1174,10 +1033,11 @@ export function AcuerdosPage() {
         ) : null}
       </Modal>
 
-      {/* ===================== MODAL: COBRO DESDE LA TABLA ===================== */}
+      {/* ===================== MODAL: COBRO DESDE EL HISTORIAL ===================== */}
       {/* Misma puerta y mismo registro que el calendario: sólo el Auditor, y la
           fecha sale del cronograma del acuerdo —no se inventa una—, empezando
-          por la cuota más vieja sin pagar. */}
+          por la cuota más vieja sin pagar. La abre el botón «Cobrar» de la
+          fila del Historial. */}
       <Modal
         open={!!cobrando}
         onClose={() => setCobrando(null)}
@@ -1370,10 +1230,6 @@ function fechaCorta(iso: string): string {
   if (!iso) return '—'
   const [a, m, d] = iso.split('-')
   return `${d}/${m}/${a}`
-}
-
-function hoy(): string {
-  return new Date().toISOString().slice(0, 10)
 }
 
 /**

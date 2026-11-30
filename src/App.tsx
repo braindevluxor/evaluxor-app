@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react'
-import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import type { Rol } from './lib/types'
 import { AuthProvider } from './context/AuthContext'
 import { CatalogProvider } from './context/CatalogContext'
@@ -380,6 +380,11 @@ function Rutas() {
                           con `puede_ver_acuerdos()`. Cada vista es su propia
                           ruta (el menú lateral enlaza a todas) y así recargar
                           no pierde la pantalla. */}
+                      {/* La vista «Acuerdos» (la lista) se fue: el alta y la
+                          gestión viven en el Historial, así que la URL vieja
+                          manda ahí en vez de dejar un 404 de la SPA. Va ANTES
+                          de `/*`, que es la ruta comodín del módulo. */}
+                      <Route path="/acuerdos/acuerdos" element={<Navigate to="/acuerdos/historial" replace />} />
                       <Route
                         path="/acuerdos/*"
                         element={
