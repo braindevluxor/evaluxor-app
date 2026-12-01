@@ -406,8 +406,13 @@ describe('cierres-indicadores.sql · los promedios', () => {
   const EV_NOV_2 = '00000000-0000-0000-0000-000000000e02'
   const EV_OCT = '00000000-0000-0000-0000-000000000e03'
   const EV_DIC = '00000000-0000-0000-0000-000000000e04'
-const SUC_A = '00000000-0000-0000-0000-00000000f001'
-const SUC_B = '00000000-0000-0000-0000-00000000f002'
+  // La SEGUNDA evaluación de la misma tienda (el caso «Castaño»), y dos más
+  // de esa tienda que NO tienen información del ítem.
+  const EV_NOV_2DA = '00000000-0000-0000-0000-000000000e05'
+  const EV_EN_BLANCO = '00000000-0000-0000-0000-000000000e06'
+  const EV_NO_APLICA = '00000000-0000-0000-0000-000000000e07'
+  const SUC_A = '00000000-0000-0000-0000-00000000f001'
+  const SUC_B = '00000000-0000-0000-0000-00000000f002'
   const NOMBRE_ITEM = 'Muestra de conciliación del inventario "No Perecedero"'
 
   beforeAll(async () => {
@@ -421,9 +426,10 @@ const SUC_B = '00000000-0000-0000-0000-00000000f002'
       [ITEM, MODULO, NOMBRE_ITEM]
     )
 
-    // Cuatro evaluaciones: DOS en noviembre (las que entran) y una en octubre
-    // y otra en diciembre, que se quedan afuera por fecha. Cada una de
-    // noviembre en una tienda distinta, para probar el desglose.
+    // Cinco evaluaciones de noviembre (las que entran) y una en octubre y
+    // otra en diciembre, que se quedan afuera por fecha. De noviembre, DOS son
+    // de la MISMA tienda —una con datos y otra que no— para probar que las
+    // evaluaciones en blanco no cuentan, y una de cada tienda para el resto.
     await db.query(
       `insert into public.sucursales (id, nombre) values
          ($1, 'Luxor Central'), ($2, 'Luxor Norte')`,
@@ -431,22 +437,43 @@ const SUC_B = '00000000-0000-0000-0000-00000000f002'
     )
     await db.query(
       `insert into public.evaluaciones (id, fecha, sucursal_id) values
-         ($1, '2026-11-10', $3), ($2, '2026-11-20', $4), ($5, '2026-10-15', null), ($6, '2026-12-05', null)`,
-      [EV_NOV_1, EV_NOV_2, SUC_A, SUC_B, EV_OCT, EV_DIC]
+         ($1, '2026-11-10', $3), ($2, '2026-11-20', $4), ($5, '2026-10-15', null), ($6, '2026-12-05', null),
+         ($7, '2026-11-15', $3), ($8, '2026-11-18', $3), ($9, '2026-11-22', $3)`,
+      [EV_NOV_1, EV_NOV_2, SUC_A, SUC_B, EV_OCT, EV_DIC, EV_NOV_2DA, EV_EN_BLANCO, EV_NO_APLICA]
     )
 
-    // Noviembre 1: los DOS productos cuadran → 100%.
+    // Noviembre 1 (Central): los DOS productos cuadran → 100%.
     await db.query(
       `insert into public.respuestas (evaluacion_id, item_id, valor)
        values ($1, $2, '{"productos":[{"teorica":5,"fisica":5},{"teorica":3,"fisica":3}]}')`,
       [EV_NOV_1, ITEM]
     )
-    // Noviembre 2: uno cuadra y el otro está marcado «sin hablador» — entra en
-    // el denominador y NO cuenta como Match → 1 de 2 = 50%.
+    // Noviembre 2 (Norte): uno cuadra y el otro está marcado «sin hablador» —
+    // entra en el denominador y NO cuenta como Match → 1 de 2 = 50%.
     await db.query(
       `insert into public.respuestas (evaluacion_id, item_id, valor)
        values ($1, $2, '{"productos":[{"teorica":5,"fisica":5},{"teorica":10,"fisica":null,"sinHablador":true}]}')`,
       [EV_NOV_2, ITEM]
+    )
+    // La 2ª de Central: uno cuadra y el otro no → 50%. Con datos, así que SÍ
+    // entra en el promedio de la tienda: (100 + 50) / 2 = 75.
+    await db.query(
+      `insert into public.respuestas (evaluacion_id, item_id, valor)
+       values ($1, $2, '{"productos":[{"teorica":4,"fisica":4},{"teorica":6,"fisica":2}]}')`,
+      [EV_NOV_2DA, ITEM]
+    )
+    // La 3ª de Central está EN BLANCO: productos sin números. No hay
+    // porcentaje que promediar —si contara, arrastraría la tienda a 0.
+    await db.query(
+      `insert into public.respuestas (evaluacion_id, item_id, valor)
+       values ($1, $2, '{"productos":[{"sku":"P1","teorica":null,"fisica":null}]}')`,
+      [EV_EN_BLANCO, ITEM]
+    )
+    // La 4ª de Central está marcada «No aplica»: tampoco aporta información.
+    await db.query(
+      `insert into public.respuestas (evaluacion_id, item_id, valor)
+       values ($1, $2, '{"informativo":true,"productos":[{"teorica":8,"fisica":8}]}')`,
+      [EV_NO_APLICA, ITEM]
     )
     // Octubre y diciembre: ni siquiera se cargan, pero igual se insertan para
     // probar que la fecha es la que corta.
@@ -458,23 +485,57 @@ const SUC_B = '00000000-0000-0000-0000-00000000f002'
     )
   })
 
-  it('promedia el Total de conciliación del ítem en las evaluaciones del período', async () => {
+  it('el total es el PROMEDIO DE LA LISTA de sucursales, no el de las evaluaciones', async () => {
     await conRol(EVALUADOR, async () => {
       const r = await db.query<{
         r: Record<string, { promedio: number | null; items: number; evaluaciones: number; sucursales: unknown[] }>
       }>(`select public.cierre_promedios($1, $2) as r`, [PERIODO, DEPTO])
-      // (100 + 50) / 2 = 75, sólo de noviembre…
       expect(r.rows[0].r.conciliacion_inventario).toEqual({
-        promedio: 75,
+        // El PROMEDIO SIMPLE de la columna de abajo: (75 + 50) / 2 = 62,5.
+        // (Si fuera el promedio de las evaluaciones individuales daría
+        // (100 + 50 + 50) / 3 = 66,67 — no es ese número.)
+        promedio: 62.5,
         items: 1,
-        evaluaciones: 2,
+        // Las evaluaciones CON INFORMACIÓN de todo el período: 2 de Central
+        // (las otras dos están en blanco / «No aplica») + 1 de Norte.
+        evaluaciones: 3,
         // …y el mismo promedio, desarmado por tienda (el que despliega la
         // pantalla), de la que más concilió a la que menos.
         sucursales: [
-          { id: SUC_A, sucursal: 'Luxor Central', promedio: 100, evaluaciones: 1 },
+          { id: SUC_A, sucursal: 'Luxor Central', promedio: 75, evaluaciones: 2 },
           { id: SUC_B, sucursal: 'Luxor Norte', promedio: 50, evaluaciones: 1 }
         ]
       })
+    })
+  })
+
+  it('una evaluación sin información de la MISMA tienda no mueve nada', async () => {
+    await conRol(EVALUADOR, async () => {
+      const leer = async () => {
+        const r = await db.query<{ r: Record<string, unknown> }>(
+          `select public.cierre_promedios($1, $2) as r`,
+          [PERIODO, DEPTO]
+        )
+        return r.rows[0].r.conciliacion_inventario
+      }
+      const antes = await leer()
+
+      // OTRA evaluación de Central con el ítem en blanco: si contara como 0%,
+      // la tienda bajaría de 75 y el total de 62,5 — y el listado diría
+      // «3 evaluaciones» de Central en vez de 2 (el caso «Castaño»: dos
+      // evaluaciones y sólo una con información).
+      await db.query(
+        `insert into public.evaluaciones (id, fecha, sucursal_id)
+         values ('00000000-0000-0000-0000-000000000e08', '2026-11-25', $1)`,
+        [SUC_A]
+      )
+      await db.query(
+        `insert into public.respuestas (evaluacion_id, item_id, valor)
+         values ('00000000-0000-0000-0000-000000000e08', $1, '{"productos":[{"sku":"P2"}]}')`,
+        [ITEM]
+      )
+
+      expect(await leer()).toEqual(antes)
     })
   })
 

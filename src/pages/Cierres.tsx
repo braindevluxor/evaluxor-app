@@ -161,7 +161,13 @@ export function CierresPage() {
     if (!a) return 'Calculando el promedio…'
     if (a.items === 0) return 'Módulo o ítem no encontrado en el catálogo'
     if (a.promedio === null) return `Sin evaluaciones con datos en ${etiquetaPeriodo(periodo)}`
-    return `Promedio de ${a.evaluaciones} ${a.evaluaciones === 1 ? 'evaluación' : 'evaluaciones'} del período`
+    // El número es el promedio de la LISTA de tiendas, así que se dice de
+    // cuántas sale y con cuántas evaluaciones con datos (las en blanco o
+    // «No aplica» no cuentan).
+    const tiendas = a.sucursales?.length ?? 0
+    const evaluaciones = `${a.evaluaciones} ${a.evaluaciones === 1 ? 'evaluación con datos' : 'evaluaciones con datos'}`
+    if (tiendas === 0) return `Promedio de ${evaluaciones} en ${etiquetaPeriodo(periodo)}`
+    return `Promedio de ${tiendas} ${tiendas === 1 ? 'sucursal' : 'sucursales'} · ${evaluaciones}`
   }
 
   /**
@@ -559,7 +565,7 @@ export function CierresPage() {
                                 <thead>
                                   <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
                                     <th className="py-1 pr-4">Sucursal</th>
-                                    <th className="py-1 pr-4 text-right">Evaluaciones</th>
+                                    <th className="py-1 pr-4 text-right">Evaluaciones con datos</th>
                                     <th className="py-1 pr-4 text-right">Conciliación</th>
                                     <th className="py-1 text-right">Resultado</th>
                                   </tr>
@@ -567,10 +573,10 @@ export function CierresPage() {
                                 <tbody>
                                   {/* EL TOTAL DEL PERÍODO, primero y con el
                                       MISMO número que muestra el punto: es el
-                                      promedio de TODAS las evaluaciones, no el
-                                      promedio simple de las columnas de abajo
-                                      —cada tienda pesa según cuántas
-                                      evaluaciones aportó—. */}
+                                      PROMEDIO SIMPLE de la lista de abajo
+                                      —cada sucursal pesa lo mismo, aunque
+                                      tenga una evaluación o cinco—, que es lo
+                                      que pide el cierre. */}
                                   <tr className="border-b-2 border-slate-300">
                                     <td className="py-1.5 pr-4 font-black text-slate-900">Total del período</td>
                                     <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
@@ -626,10 +632,11 @@ export function CierresPage() {
                               </table>
                             )}
                             <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
-                              El total <b>no</b> es el promedio simple de las columnas de arriba: es el
-                              promedio de <b>todas</b> las evaluaciones del período, así que cada tienda
-                              pesa según cuántas aportó. Por eso promediar los porcentajes de las tiendas
-                              a mano da otro número.
+                              El total es el <b>promedio simple</b> de esta lista: cada sucursal pesa lo
+                              mismo, aunque tenga una evaluación o cinco. Las evaluaciones{' '}
+                              <b>sin información</b> del ítem —en blanco o marcadas «No aplica»— no entran:
+                              si una tienda tiene dos evaluaciones y sólo una tiene datos, cuenta{' '}
+                              <b>una</b>.
                             </p>
                           </div>
                         </td>
@@ -644,8 +651,9 @@ export function CierresPage() {
           <p className="text-[11px] leading-relaxed text-slate-500">
             La nota es la suma de los <b>pesos</b> de los puntos cuyo porcentaje declarado llega a su{' '}
             <b>objetivo</b>. El punto marcado <b>Automático</b> no se declara: sale solo del promedio de la
-            conciliación de su ítem en las evaluaciones del período y se recalcula cada vez que se abre el
-            corte. Al cerrar, la nota se escribe en los pagos de bono <b>pendientes</b> de {departamento} en{' '}
+            conciliación de su ítem en las <b>sucursales</b> del período —cada tienda pesa lo mismo— y se
+            recalcula cada vez que se abre el corte. Al cerrar, la nota se escribe en los pagos de bono{' '}
+            <b>pendientes</b> de {departamento} en{' '}
             {etiquetaPeriodo(periodo)} —con la misma regla de la nota mínima que usa Bonos— y los valores
             quedan sin poder modificarse.
           </p>

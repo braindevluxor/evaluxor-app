@@ -6120,15 +6120,24 @@ update public.cierre_indicador
    and modulo is null;
 
 -- LOS PROMEDIOS DEL PERÍODO: para cada indicador que tenga módulo e ítem
--- cargados, el PROMEDIO del porcentaje de conciliación de ese ítem en todas
--- las evaluaciones cuya FECHA cae en el período.
+-- cargados, por qué sucursal y en total.
 --
 -- LA MISMA CUENTA QUE LA APP (`totalConciliacion` de `scoring.ts`): el
 -- porcentaje de UNA evaluación es (Match / Total SKU) × 100 —el denomi-
 -- nador es TODO lo escaneado, y un producto «sin hablador» entra y no
--- cuenta como Match—; el del período es el promedio de esos porcentajes,
--- redondeado a 2 decimales. Las evaluaciones sin productos del ítem quedan
--- afuera del promedio, y si no hay ninguna el promedio sale en null.
+-- cuenta como Match—.
+--
+-- PASO 1 (por evaluación): el porcentaje de cada evaluación, sólo si el ítem
+-- tiene INFORMACIÓN (productos con números, o marcado «sin hablador»); un ítem
+-- vacío o «No aplica» no entra, así una tienda con dos evaluaciones donde una
+-- está en blanco cuenta UNA, no dos.
+--
+-- PASO 2 (por sucursal): el promedio de las evaluaciones de cada tienda.
+--
+-- PASO 3 (el del período): EL PROMEDIO DE ESA LISTA DE SUCURSALES, que es el
+-- número que muestra la pantalla y el que va a la nota —cada tienda pesa lo
+-- mismo, aunque una tenga una evaluación y otra cinco—. Todo redondeado a 2
+-- decimales; si no hay ninguna tienda con datos, el promedio sale en null.
 --
 -- `security definer` a propósito: la RLS de evaluaciones deja a un EVALUADOR
 -- viendo sólo las de sus módulos asignados, y el promedio tiene que ser el
@@ -6198,6 +6207,8 @@ begin
        where r.item_id in (select id from its)
          and r.evaluacion_id in (select id from evs)
          and jsonb_typeof(r.valor -> 'productos') = 'array'
+         -- Un ítem marcado «No aplica» no aporta información del período.
+         and not coalesce((r.valor ->> 'informativo')::boolean, false)
     ),
     por_evaluacion as (
       select p.evaluacion_id,
@@ -6212,17 +6223,19 @@ begin
         from productos p
         join public.evaluaciones e on e.id = p.evaluacion_id
        group by p.evaluacion_id, e.sucursal_id
+       -- SÓLO las evaluaciones CON INFORMACIÓN: si el ítem quedó vacío o con
+       -- productos sin números, no hay porcentaje que promediar —y aun así
+       -- contaba como «evaluación» de esa tienda, que es el caso de tener
+       -- dos evaluaciones de la misma tienda donde sólo una tiene datos.
+       having count(*) filter (
+                where jsonb_typeof(p.pro -> 'teorica') = 'number'
+                   or jsonb_typeof(p.pro -> 'fisica') = 'number'
+                   or coalesce((p.pro ->> 'sinHablador')::boolean, false) = true
+              ) > 0
     ),
-    -- EL PROMEDIO DEL PERÍODO (todas las evaluaciones)…
-    del_periodo as (
-      select round(avg(ok::numeric / nullif(total, 0) * 100), 2) as promedio,
-             count(*)::int as evaluaciones
-        from por_evaluacion
-       where total > 0
-    ),
-    -- …y EL MISMO PROMEDIO POR SUCURSAL, que es lo que la pantalla despliega.
-    -- Una evaluación de departamento (sin sucursal) entra como «Departamento»,
-    -- para que el listado cuente exactamente las mismas que el promedio.
+    -- POR SUCURSAL: el promedio de cada tienda con su cantidad de
+    -- evaluaciones. Una evaluación de departamento (sin sucursal) entra como
+    -- «Departamento», para que el listado cuente todas.
     por_sucursal as (
       select sucursal_id,
              round(avg(ok::numeric / nullif(total, 0) * 100), 2) as promedio,
@@ -6230,6 +6243,15 @@ begin
         from por_evaluacion
        where total > 0
        group by sucursal_id
+    ),
+    -- EL PERÍODO: el PROMEDIO DE ESA LISTA —cada tienda pesa lo mismo—, que
+    -- es el número que muestra el punto y el que va a la nota. NO es el
+    -- promedio de todas las evaluaciones individuales: si una tienda tiene
+    -- una sola evaluación, pesa lo mismo que otra con cinco.
+    del_periodo as (
+      select round(avg(promedio), 2) as promedio,
+             sum(evaluaciones)::int as evaluaciones
+        from por_sucursal
     )
     select d.promedio,
            d.evaluaciones,

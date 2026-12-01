@@ -39,11 +39,14 @@ export interface CierreIndicador {
 
 /** El promedio de un punto con origen automático en un período. */
 export interface PromedioAutomatico {
-  /** (Match / Total SKU) × 100 promediado entre las evaluaciones; null si no hay. */
+  /** (Match / Total SKU) × 100 por tienda y, en total, el PROMEDIO SIMPLE de
+   *  esa lista (cada sucursal pesa lo mismo); null si no hay ninguna. */
   promedio: number | null
   /** Cuántos ítems del catálogo matchean el módulo + ítem (0 = no está). */
   items: number
-  /** Evaluaciones del período que aportaron productos. */
+  /** Evaluaciones del período CON información del ítem: las en blanco o
+   *  marcadas «No aplica» no cuentan (una tienda con dos evaluaciones y una
+   *  sola con datos cuenta UNA). */
   evaluaciones: number
   /**
    * EL MISMO promedio, desarmado POR SUCURSAL: es lo que despliega la
@@ -143,10 +146,11 @@ export async function listarIndicadores(departamento: string): Promise<CierreInd
 
 /**
  * Los PROMEDIOS de los puntos con origen automático: para cada uno, el
- * (Match / Total SKU) × 100 de su ítem promediado entre las evaluaciones
- * cuya FECHA cae en el período. Va por RPC porque la RLS de evaluaciones
- * deja a cada uno viendo sólo las suyas y el número tiene que ser el mismo
- * para el que cierra.
+ * (Match / Total SKU) × 100 de su ítem por sucursal y, en total, el PROMEDIO
+ * SIMPLE de esa lista de tiendas —cada una pesa lo mismo—, de las
+ * evaluaciones cuya FECHA cae en el período. Va por RPC porque la RLS de
+ * evaluaciones deja a cada uno viendo sólo las suyas y el número tiene que
+ * ser el mismo para el que cierra.
  *
  * Vacío si la RPC todavía no existe (bloque sin aplicar): la pantalla sigue
  * sirviendo para declarar los puntos manuales.

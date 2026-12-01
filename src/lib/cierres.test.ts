@@ -162,9 +162,15 @@ describe('cierres · dónde vive', () => {
     expect(sql).toContain("'sucursales', v_sucursales")
     expect(sql).toContain('por_sucursal as (')
     expect(datos).toContain('sucursales: {')
-    // Y aclara por qué el total no es el promedio simple de las columnas
-    // (promediar los porcentajes de las tiendas a mano da otro número).
+    // Y aclara el criterio: el total es el PROMEDIO SIMPLE de la lista de
+    // tiendas (cada una pesa lo mismo) — así lo calcula la RPC.
     expect(pagina).toContain('Total del período')
-    expect(pagina).toContain('promedio simple de las columnas')
+    expect(pagina).toContain('promedio simple')
+    expect(sql).toContain('round(avg(promedio), 2)')
+    // Además sólo cuentan las evaluaciones CON información del ítem: el caso
+    // de dos evaluaciones de la misma tienda con una sola con datos.
+    expect(sql).toContain('having count(*) filter')
+    expect(sql).toContain("'informativo'")
+    expect(pagina).toContain('sin información')
   })
 })
