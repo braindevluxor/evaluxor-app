@@ -6692,6 +6692,14 @@ alter table public.menu_productos add column if not exists categoria text;
 alter table public.menu_productos
   add column if not exists turnos text not null default 'MTN';
 
+-- LA FECHA HASTA LA QUE EL PRODUCTO SE EXHIBE en la carta pública. Pasado
+-- ese día, `ver_menu_publico` lo saca del menú SOLO —la fila sigue en el
+-- editor, con su foto, su descripción y su precio— y si el encargado le
+-- borra la fecha vuelve a aparecer. `null` = sin vencimiento, que es con lo
+-- que nacen todas las filas ya cargadas. Mismo `alter idempotente` que las
+-- columnas de arriba: la tabla ya existe en producción.
+alter table public.menu_productos add column if not exists exhibir_hasta date;
+
 -- El `check` con drop + add para que el bloque se pueda correr de nuevo (el
 -- SQL Editor lo aplica entero y el test lo corre dos veces). La expresión
 -- acepta sólo la forma canónica: '' queda fuera por el `and`, y 'NM' o 'MM'
@@ -6792,6 +6800,12 @@ as $$
              )
         from public.menu_productos m
        where m.sucursal_id = p_sucursal and m.activo
+         -- LA FECHA DE EXHIBICIÓN: vencida, el producto sale de la carta
+         -- solo, sin que nadie lo toque. Se compara contra HOY en hora de
+         -- Venezuela —la misma zona que manda el turno— para que el corte
+         -- ocurra a la medianoche de la tienda y no la del servidor.
+         and (m.exhibir_hasta is null
+              or m.exhibir_hasta >= (now() at time zone 'America/Caracas')::date)
     ), '[]'::jsonb)
   );
 $$;

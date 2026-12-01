@@ -185,3 +185,32 @@ describe('editor del menú · la pantalla', () => {
     expect(datos).toContain("supabase.rpc('ver_visitas_menu'")
   })
 })
+
+describe('editor del menú · la fecha de exhibición de cada SKU', () => {
+  it('la capa de datos guarda el campo por renglón y trae el reloj de la carta', () => {
+    // El select del editor lo trae…
+    expect(datos).toContain('turnos, exhibir_hasta')
+    // …lo guarda al salir del campo, con vacío = sin vencimiento…
+    expect(datos).toContain('export async function guardarExhibirHasta')
+    expect(datos).toContain('update({ exhibir_hasta:')
+    // …y el tipo lo declara opcional.
+    expect(datos).toContain('exhibir_hasta: string | null')
+    // El badge del editor avisa con la MISMA fecha que usa la base.
+    expect(datos).toContain('export function hoyDeCarta')
+    expect(datos).toContain("timeZone: 'America/Caracas'")
+  })
+
+  it('la pantalla lo ofrece en cada producto, con el aviso de vencido', () => {
+    // El campo de fecha y sus dos maneras de sacarlo.
+    expect(pagina).toContain('type="date"')
+    expect(pagina).toContain('persistirExhibirHasta')
+    expect(pagina).toContain('quitarExhibirHasta')
+    // El badge se dispara cuando la fecha ya pasó (misma hora de Venezuela).
+    expect(pagina).toContain('Vencido · ya no aparece en la carta')
+    expect(pagina).toContain('< hoy')
+    // En sólo lectura (Gerente de Sucursal) el dato se muestra, no se toca.
+    expect(pagina).toContain('sin vencimiento')
+    // Y no se toca nada más: el producto sigue en la carta hasta esa fecha.
+    expect(datos).not.toContain(".from('menu_productos').delete(")
+  })
+})

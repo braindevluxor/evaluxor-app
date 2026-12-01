@@ -636,3 +636,55 @@ describe('menu-sucursal.sql · las visitas', () => {
     })
   })
 })
+
+describe('menu-sucursal.sql · la fecha de exhibición', () => {
+  it('lo vencido sale de la carta sola y la fila sigue en el editor', async () => {
+    // Tres productos: vencido (ayer), por vencer (mañana) y sin fecha —
+    // la fecha se calcula en la MISMA zona con la que filtra la RPC.
+    await conRol(LIDER, async () => {
+      await db.query(
+        `insert into public.menu_productos (sucursal_id, sku, nombre, orden, exhibir_hasta) values
+           ('${SUC_A}', '7790004', 'Vencido ayer', 40, (now() at time zone 'America/Caracas')::date - 1),
+           ('${SUC_A}', '7790005', 'Vence mañana', 41, (now() at time zone 'America/Caracas')::date + 1),
+           ('${SUC_A}', '7790006', 'Sin fecha de vencimiento', 42, null)`
+      )
+    })
+
+    await conAnon(async () => {
+      const r = await db.query<{ r: { productos: { nombre: string }[] } }>(
+        `select public.ver_menu_publico('${SUC_A}') as r`
+      )
+      const nombres = r.rows[0].r.productos.map((p) => p.nombre)
+      expect(nombres).not.toContain('Vencido ayer')
+      expect(nombres).toContain('Vence mañana')
+      expect(nombres).toContain('Sin fecha de vencimiento')
+    })
+
+    // La fila NO se borra: sigue en el editor, con su foto y su
+    // descripción — esto es un filtro de la carta, no una baja.
+    const filas = await contar(
+      `select count(*)::int as n from public.menu_productos where sku = '7790004'`
+    )
+    expect(filas).toBe(1)
+
+    // …y si le borran la fecha vuelve a aparecer de inmediato.
+    await conRol(LIDER, async () => {
+      await db.query(`update public.menu_productos set exhibir_hasta = null where sku = '7790004'`)
+    })
+    await conAnon(async () => {
+      const r = await db.query<{ r: { productos: { nombre: string }[] } }>(
+        `select public.ver_menu_publico('${SUC_A}') as r`
+      )
+      expect(r.rows[0].r.productos.map((p) => p.nombre)).toContain('Vencido ayer')
+    })
+  })
+
+  it('la columna es idempotente y el filtro se apoya en la hora de Venezuela', () => {
+    // La parte que no se puede ejercitar sin controlar el reloj se chequea
+    // por texto —mismo criterio que los turnos de más arriba.
+    const bloque = bloqueSql('menu-sucursal.sql')
+    expect(bloque).toContain('add column if not exists exhibir_hasta date')
+    expect(bloque).toContain('m.exhibir_hasta is null')
+    expect(bloque).toContain(`m.exhibir_hasta >= (now() at time zone 'America/Caracas')::date`)
+  })
+})

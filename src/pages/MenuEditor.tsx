@@ -7,7 +7,9 @@ import {
   cargarMenu,
   guardarCategoria,
   guardarDescripcion,
+  guardarExhibirHasta,
   guardarTurnos,
+  hoyDeCarta,
   importarMenuExcel,
   leerFilasMenuExcel,
   precioDeMenu,
@@ -333,6 +335,31 @@ export function MenuEditorPage() {
     }
   }
 
+  /**
+   * LA FECHA DE EXHIBICIÓN, con el mismo pacto que la descripción y la
+   * categoría: se escribe en el campo, el estado local se va actualizando
+   * con cada tecla y se guarda al salir del campo. Vacío = sin vencimiento.
+   * Quien la respeta es la carta pública: pasada esa fecha `ver_menu_publico`
+   * deja de devolver el producto, sin que nadie lo toque.
+   */
+  const persistirExhibirHasta = async (producto: ProductoMenu) => {
+    try {
+      await guardarExhibirHasta(producto.id, producto.exhibir_hasta)
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo guardar la fecha de exhibición.', 'error')
+      await recargar()
+    }
+  }
+
+  /** Quita la fecha: el producto vuelve a la carta de inmediato. */
+  const quitarExhibirHasta = async (producto: ProductoMenu) => {
+    setProductos((l) => (l ?? []).map((p) => (p.id === producto.id ? { ...p, exhibir_hasta: null } : p)))
+    await persistirExhibirHasta({ ...producto, exhibir_hasta: null })
+  }
+
+  /** Hoy en hora de Venezuela: la misma fecha con la que filtra la carta. */
+  const hoy = hoyDeCarta()
+
   if (!sucursales) {
     return (
       <div className="mx-auto max-w-3xl rounded-2xl border border-slate-200 bg-white p-4">
@@ -641,6 +668,57 @@ export function MenuEditorPage() {
                       </button>
                     )
                   })}
+                </div>
+
+                {/* LA FECHA HASTA LA QUE SE EXHIBE: pasado ese día la carta
+                    pública lo saca sola —la fila sigue acá, con su foto y su
+                    descripción— y si se le borra la fecha vuelve a aparecer.
+                    Vacío = sin vencimiento. El badge avisa con la MISMA
+                    fecha que usa la base (hora de Venezuela). */}
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <span className="mr-0.5 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                    Exhibe hasta
+                  </span>
+                  {soloLectura ? (
+                    <span className="text-xs font-semibold text-slate-600">
+                      {p.exhibir_hasta
+                        ? p.exhibir_hasta.split('-').reverse().join('/')
+                        : 'sin vencimiento'}
+                    </span>
+                  ) : (
+                    <>
+                      <input
+                        type="date"
+                        value={p.exhibir_hasta ?? ''}
+                        aria-label={`Último día en la carta de ${p.nombre}`}
+                        title="Último día en que aparece en la carta pública. Vacío = sin vencimiento."
+                        onChange={(e) => {
+                          const fecha = e.target.value
+                          setProductos((l) =>
+                            (l ?? []).map((x) => (x.id === p.id ? { ...x, exhibir_hasta: fecha || null } : x))
+                          )
+                        }}
+                        onBlur={() => void persistirExhibirHasta(p)}
+                        className="rounded-lg border border-transparent bg-slate-50 px-2 py-1 text-xs text-slate-600 focus:border-[#dc2626]/40 focus:bg-white focus:outline-none"
+                      />
+                      {p.exhibir_hasta ? (
+                        <button
+                          type="button"
+                          onClick={() => void quitarExhibirHasta(p)}
+                          title="Quitar la fecha: el producto vuelve a la carta"
+                          aria-label={`Quitar la fecha de exhibición de ${p.nombre}`}
+                          className="grid h-6 w-6 place-items-center rounded-full text-slate-400 transition-colors hover:bg-slate-200 hover:text-slate-600"
+                        >
+                          ×
+                        </button>
+                      ) : null}
+                    </>
+                  )}
+                  {p.exhibir_hasta && p.exhibir_hasta < hoy ? (
+                    <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-red-700">
+                      Vencido · ya no aparece en la carta
+                    </span>
+                  ) : null}
                 </div>
               </div>
 

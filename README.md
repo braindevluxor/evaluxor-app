@@ -57,6 +57,16 @@ Módulo en el menú lateral (sección **Comercial**, ruta `/acuerdos`) para `COO
 
 Los datos viven en `supabase/schema.sql`, bloque `acuerdos-comerciales.sql` (las tablas `acuerdo_*`, el bucket privado `acuerdos` para planos y comprobantes y las tres funciones de permiso). Se pega en el SQL Editor y es idempotente.
 
+## Menú público de la sucursal
+
+Carta de cada tienda, en `/menu/:sucursalId` (el QR del local, sin sesión) y su editor en `/menu-editor`: `LIDER` edita cualquier sucursal, `GERENTE_S` sólo la suya y en **sólo lectura** —quien escribe en `menu_productos` es sólo el Líder, lo dice la RLS `menu_productos_gestion`.
+
+- **Fila por SKU**: nombre, descripción para la carta, categoría (pestaña de la carta), precio, foto y **turnos** (Mañana / Tarde / Noche) en los que aparece. El turno del momento lo decide la base con la hora de **Venezuela**, no el reloj del celular.
+- **Fecha de exhibición** (`exhibir_hasta`): el último día en que el producto se muestra en la carta. Pasada esa fecha, `ver_menu_publico` lo saca del menú **solo** —sin que nadie lo toque—; la fila sigue en el editor con su foto y su descripción, y si se le borra la fecha vuelve a aparecer. El editor lo avisa con el badge «Vencido · ya no aparece en la carta» y compara contra la **misma** hora de Venezuela que usa la base, así el corte es a la medianoche de la tienda.
+- **Importación desde Excel** (ID, comentario, configuración), con plantilla en `/plantilla-menu.xlsx`; nunca borra: lo que queda fuera del archivo se da de baja lógica.
+
+Los datos viven en `supabase/schema.sql`, bloque `menu-sucursal.sql` (tabla `menu_productos`, bucket público `menu-fotos` y las RPC `ver_menu_publico`, `registrar_visita_menu`, `ver_visitas_menu` y `ver_sucursales_menu`). Se pega en el SQL Editor y es idempotente.
+
 ## Riegos de Gran Cosecha (para Academia Luxor y Desarrollo Luxor)
 
 Un usuario de los **portales hermanos** puede *regar* un proyecto participante de la Gran Cosecha: es el «me gusta» del concurso, con regadera de jardín en vez de pulgar. **Una sola vez por usuario y proyecto** —como un post de Facebook— y la landing pública **`/gran-cosecha.html`** lo muestra en cada tarjeta de la sección **EQUIPOS PARTICIPANTES** (campo `riegos` de `participantes`, que arma `ver_contenido_gran_cosecha` con los proyectos REGISTRADOS en `/gran-cosecha/proyectos`).

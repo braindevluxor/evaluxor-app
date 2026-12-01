@@ -53,6 +53,13 @@ export interface ProductoMenu {
    * el turno del momento (ver `ver_menu_publico`).
    */
   turnos: string
+  /**
+   * ÚLTIMO DÍA en el que el producto se exibe en la carta pública
+   * (`YYYY-MM-DD`), o `null` si no tiene vencimiento. Pasada esa fecha,
+   * `ver_menu_publico` lo saca del menú solo —la fila sigue en el editor—
+   * y con la hora de Venezuela, que es la que manda el turno.
+   */
+  exhibir_hasta: string | null
 }
 
 /** Los tres turnos de la carta, en el orden en que se pintan. */
@@ -68,6 +75,16 @@ export const TURNOS: TurnoInfo[] = [
   { letra: 'T', nombre: 'Tarde', horario: '12:00 a 17:59' },
   { letra: 'N', nombre: 'Noche', horario: '18:00 a 05:59' }
 ]
+
+/**
+ * HOY en la zona de Venezuela, como `YYYY-MM-DD`: es el mismo reloj con el
+ * que `ver_menu_publico` decide el turno y con el que saca los productos
+ * vencidos de la carta, así que el editor avisa con la misma fecha que
+ * va a usar la base. (`sv-SE` es el locale que formatea ISO.)
+ */
+export function hoyDeCarta(): string {
+  return new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Caracas' })
+}
 
 /** Lo que devuelve `ver_menu_publico` para la página de clientes. */
 export interface MenuPublicoDatos {
@@ -126,7 +143,7 @@ export async function cargarMenu(sucursalId: string): Promise<ProductoMenu[]> {
   const { data, error } = await supabase
     .from('menu_productos')
     .select(
-      'id, sku, productoId:producto_id, nombre, descripcion, categoria, precio, departamento, fotoUrl:foto_url, orden, turnos'
+      'id, sku, productoId:producto_id, nombre, descripcion, categoria, precio, departamento, fotoUrl:foto_url, orden, turnos, exhibir_hasta'
     )
     .eq('sucursal_id', sucursalId)
     // Los dados de baja quedan fuera: siguen en la base (con su foto) para
@@ -238,6 +255,23 @@ export async function guardarTurnos(id: string, turnos: string): Promise<void> {
   const { error } = await supabase
     .from('menu_productos')
     .update({ turnos: turnosDe(turnos) })
+    .eq('id', id)
+  if (error) throw error
+}
+
+/**
+ * LA FECHA HASTA LA QUE EL PRODUCTO SE EXHIBE, por renglón — mismo pacto que
+ * la descripción, la categoría y los turnos: se escribe en el editor y se
+ * guarda al salir del campo. `null` o vacío = sin vencimiento (que es con lo
+ * que nacen todas las filas ya cargadas).
+ *
+ * Quién lo saca de la carta es `ver_menu_publico`, pasada esa fecha: acá
+ * sólo se guarda el dato, igual que con los turnos.
+ */
+export async function guardarExhibirHasta(id: string, fecha: string | null): Promise<void> {
+  const { error } = await supabase
+    .from('menu_productos')
+    .update({ exhibir_hasta: fecha?.trim() || null })
     .eq('id', id)
   if (error) throw error
 }
