@@ -5872,6 +5872,14 @@ create table if not exists public.cierre_indicador (
   unique (departamento, clave)
 );
 
+-- ORIGEN AUTOMÁTICO: con `modulo` + `item` cargados, el % de ese punto NO se
+-- declara a mano: sale del PROMEDIO del porcentaje de conciliación de ese ítem
+-- en todas las evaluaciones del período (ver `cierre_promedios`). Sin los dos
+-- campos, el punto se sigue declarando a mano.
+-- Va con el `alter idempotente` de siempre: la tabla ya puede existir.
+alter table public.cierre_indicador add column if not exists modulo text;
+alter table public.cierre_indicador add column if not exists item text;
+
 create table if not exists public.cierre (
   id uuid primary key default gen_random_uuid(),
   -- `2026-11`, el mismo formato que usa `bonos_pago.periodo`.
@@ -6097,6 +6105,134 @@ values
   ('Inventario', 'conciliacion_botes', 'Conciliación de los botes', 'EVALUACION', 15, 95, 5),
   ('Inventario', 'transferencias_abiertas', 'Transferencias abiertas', 'CSV', 10, 95, 6)
 on conflict (departamento, clave) do nothing;
+
+-- EL PRIMER PUNTO NO SE DECLARA A MANO: sale de las evaluaciones. Acá queda
+-- anotado DE QUÉ módulo e ítem se toma el porcentaje, y `cierre_promedios`
+-- hace el resto (el promedio del Total de conciliación de ese ítem en todas
+-- las evaluaciones del período). Sólo se llena si sigue vacío, por si algún
+-- día se le cambia a mano.
+update public.cierre_indicador
+   set modulo = 'Movimientos del Inventario en sucursal',
+       item = 'Muestra de conciliación del inventario "No Perecedero"',
+       updated_at = now()
+ where departamento = 'Inventario'
+   and clave = 'conciliacion_inventario'
+   and modulo is null;
+
+-- LOS PROMEDIOS DEL PERÍODO: para cada indicador que tenga módulo e ítem
+-- cargados, el PROMEDIO del porcentaje de conciliación de ese ítem en todas
+-- las evaluaciones cuya FECHA cae en el período.
+--
+-- LA MISMA CUENTA QUE LA APP (`totalConciliacion` de `scoring.ts`): el
+-- porcentaje de UNA evaluación es (Match / Total SKU) × 100 —el denomi-
+-- nador es TODO lo escaneado, y un producto «sin hablador» entra y no
+-- cuenta como Match—; el del período es el promedio de esos porcentajes,
+-- redondeado a 2 decimales. Las evaluaciones sin productos del ítem quedan
+-- afuera del promedio, y si no hay ninguna el promedio sale en null.
+--
+-- `security definer` a propósito: la RLS de evaluaciones deja a un EVALUADOR
+-- viendo sólo las de sus módulos asignados, y el promedio tiene que ser el
+-- MISMO para el que cierra sea quien sea.
+create or replace function public.cierre_promedios(p_periodo text, p_departamento text)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare
+  v_desde date;
+  v_resultado jsonb := '{}'::jsonb;
+  v_ind record;
+  v_items int := 0;
+  v_evals int := 0;
+  v_promedio numeric := null;
+begin
+  if not (public.es_lider() or public.es_evaluador()) then
+    raise exception 'No tenés permiso para leer los indicadores.';
+  end if;
+
+  -- `2026-11` → 01/11/2026, y el corte es por FECHA de la evaluación.
+  v_desde := to_date(p_periodo || '-01', 'YYYY-MM-DD');
+
+  for v_ind in
+    select clave, modulo, item
+      from public.cierre_indicador
+     where departamento = p_departamento
+       and activo
+       and modulo is not null
+       and item is not null
+  loop
+    -- El ítem, por su nombre DENTRO del módulo: si no está, no hay de dónde
+    -- promediar y la pantalla lo dice (no se inventa un cero).
+    select count(*) into v_items
+      from public.items i
+      join public.modulos m on m.id = i.modulo_id
+     where m.nombre = v_ind.modulo
+       and i.texto = v_ind.item
+       and i.tipo = 'CONCILIACION'
+       and i.activo;
+
+    if v_items = 0 then
+      v_resultado := v_resultado || jsonb_build_object(
+        v_ind.clave, jsonb_build_object('promedio', null, 'items', 0, 'evaluaciones', 0)
+      );
+      continue;
+    end if;
+
+    with evs as (
+      select e.id
+        from public.evaluaciones e
+       where e.fecha >= v_desde
+         and e.fecha < v_desde + interval '1 month'
+    ),
+    its as (
+      select i.id
+        from public.items i
+        join public.modulos m on m.id = i.modulo_id
+       where m.nombre = v_ind.modulo
+         and i.texto = v_ind.item
+         and i.tipo = 'CONCILIACION'
+         and i.activo
+    ),
+    productos as (
+      select r.evaluacion_id,
+             jsonb_array_elements(r.valor -> 'productos') as pro
+        from public.respuestas r
+       where r.item_id in (select id from its)
+         and r.evaluacion_id in (select id from evs)
+         and jsonb_typeof(r.valor -> 'productos') = 'array'
+    ),
+    por_evaluacion as (
+      select evaluacion_id,
+             count(*) as total,
+             count(*) filter (
+               where coalesce((pro ->> 'sinHablador')::boolean, false) = false
+                 and jsonb_typeof(pro -> 'teorica') = 'number'
+                 and jsonb_typeof(pro -> 'fisica') = 'number'
+                 and (pro ->> 'fisica')::numeric = (pro ->> 'teorica')::numeric
+             ) as ok
+        from productos
+       group by evaluacion_id
+    )
+    select round(avg(ok::numeric / nullif(total, 0) * 100), 2),
+           count(*)::int
+      into v_promedio, v_evals
+      from por_evaluacion
+     where total > 0;
+
+    v_resultado := v_resultado || jsonb_build_object(
+      v_ind.clave, jsonb_build_object(
+        'promedio', v_promedio,
+        'items', v_items,
+        'evaluaciones', coalesce(v_evals, 0)
+      )
+    );
+    v_items := 0;
+    v_evals := 0;
+    v_promedio := null;
+  end loop;
+
+  return v_resultado;
+end $$;
+
+revoke execute on function public.cierre_promedios(text, text) from public, anon;
+grant  execute on function public.cierre_promedios(text, text) to authenticated;
 -- ###########################################################################
 
 -- Archivo consolidado: nomina-trabajadores.sql

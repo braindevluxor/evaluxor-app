@@ -14,11 +14,11 @@ const consola = fuente('../components/layouts/ConsoleLayout.tsx')
 const app = fuente('../App.tsx')
 const sql = fuente('../../supabase/schema.sql')
 
-/** Tres puntos de mentira: 25 + 15 + 60 = 100. */
+/** Tres puntos de mentira: 25 + 15 + 60 = 100. El primero es automático. */
 const indicadores: CierreIndicador[] = [
-  { id: 'i1', departamento: 'Inventario', clave: 'conciliacion', nombre: 'Conciliación', fuente: 'EVALUACION', peso: 25, objetivo: 95, orden: 1, activo: true },
-  { id: 'i2', departamento: 'Inventario', clave: 'saldos', nombre: 'Saldos negativos', fuente: 'CSV', peso: 15, objetivo: 100, orden: 2, activo: true },
-  { id: 'i3', departamento: 'Inventario', clave: 'botes', nombre: 'Botes', fuente: 'EVALUACION', peso: 60, objetivo: 95, orden: 3, activo: true }
+  { id: 'i1', departamento: 'Inventario', clave: 'conciliacion', nombre: 'Conciliación', fuente: 'EVALUACION', modulo: 'Movimientos del Inventario en sucursal', item: 'Muestra de conciliación', peso: 25, objetivo: 95, orden: 1, activo: true },
+  { id: 'i2', departamento: 'Inventario', clave: 'saldos', nombre: 'Saldos negativos', fuente: 'CSV', modulo: null, item: null, peso: 15, objetivo: 100, orden: 2, activo: true },
+  { id: 'i3', departamento: 'Inventario', clave: 'botes', nombre: 'Botes', fuente: 'EVALUACION', modulo: null, item: null, peso: 60, objetivo: 95, orden: 3, activo: true }
 ]
 
 /** Los valores declarados, por CLAVE (que es como los guarda la pantalla). */
@@ -130,5 +130,24 @@ describe('cierres · dónde vive', () => {
     // El cierre va por RPC: es la única que puede tocar `bonos_pago`.
     expect(datos).toContain("supabase.rpc('cerrar_indicadores'")
     expect(datos).toContain("supabase.rpc('cierre_pagos_pendientes'")
+  })
+
+  it('el punto de conciliación sale de las evaluaciones, no de la mano', () => {
+    // El catálogo guarda de QUÉ módulo e ítem se toma el promedio…
+    expect(sql).toContain('add column if not exists modulo text')
+    expect(sql).toContain('add column if not exists item text')
+    expect(sql).toContain("'Movimientos del Inventario en sucursal'")
+    expect(sql).toContain('Muestra de conciliación del inventario')
+    // …y la RPC promedia por FECHA de evaluación, con la misma cuenta que
+    // la app (Match / Total SKU sobre los productos escaneados).
+    expect(sql).toContain('create or replace function public.cierre_promedios(p_periodo text, p_departamento text)')
+    expect(sql).toContain("e.fecha < v_desde + interval '1 month'")
+    expect(sql).toContain("jsonb_array_elements(r.valor -> 'productos')")
+    expect(datos).toContain("supabase.rpc('cierre_promedios'")
+    // La pantalla lo pinta como automático y lo declara sola al cargar.
+    expect(pagina).toContain('promediosDe')
+    expect(pagina).toContain('esAutomatico')
+    expect(pagina).toContain('Automático')
+    expect(pagina).toContain('detalleAutomatico')
   })
 })

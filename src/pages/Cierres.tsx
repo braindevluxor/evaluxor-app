@@ -14,8 +14,10 @@ import {
   listarIndicadores,
   notaDeCierre,
   pagosPendientesDe,
+  promediosDe,
   type Cierre,
-  type CierreIndicador
+  type CierreIndicador,
+  type PromedioAutomatico
 } from '../lib/data/cierres'
 import { Badge, Button, Confirmar, EmptyState, Select, SkeletonFilas, cn } from '../components/ui'
 
@@ -59,6 +61,8 @@ export function CierresPage() {
   const [departamento, setDepartamento] = useState('')
   const [indicadores, setIndicadores] = useState<CierreIndicador[]>([])
   const [cierre, setCierre] = useState<Cierre | null>(null)
+  /** Los promedios de los puntos con origen automático, por clave. */
+  const [promedios, setPromedios] = useState<Record<string, PromedioAutomatico>>({})
   /** Los % declarados, por `indicador_id`. Crudo para poder escribir en el campo. */
   const [valores, setValores] = useState<Record<string, string>>({})
   /** Cuántos pagos PENDIENTES recibirían la nota (null = todavía no se sabe). */
@@ -100,7 +104,27 @@ export function CierresPage() {
       setCierre(estado.cierre)
       const crudo: Record<string, string> = {}
       for (const [id, valor] of Object.entries(estado.valores)) crudo[id] = String(valor)
+
+      // LOS PROMEDIOS: los puntos con módulo + ítem no se declaran a mano.
+      const prom = await promediosDe(p, d)
+      setPromedios(prom)
+      if (estado.cierre?.estado === 'ABIERTO') {
+        const aEscribir: Promise<void>[] = []
+        for (const i of inds) {
+          if (!i.modulo || !i.item) continue
+          const auto = prom[i.clave]?.promedio
+          if (auto === undefined || auto === null) continue
+          if (Number(crudo[i.id]) === auto) continue
+          // Se declara SOLO: el valor queda en `cierre_valor` para que el
+          // cierre sepa con qué se cerró, aunque después cambien las
+          // evaluaciones. Si falla, la pantalla sigue con lo que había.
+          crudo[i.id] = String(auto)
+          aEscribir.push(guardarValor(estado.cierre.id, i.id, auto).catch(() => undefined))
+        }
+        if (aEscribir.length) await Promise.all(aEscribir)
+      }
       setValores(crudo)
+
       // Los pagos son un dato aparte: si la RPC no existe todavía (bloque
       // sin aplicar), la pantalla se sigue pudiendo usar para declarar.
       try {
@@ -125,6 +149,18 @@ export function CierresPage() {
   )
   const nota = notaDeCierre(indicadores, numeros)
   const cerrado = cierre?.estado === 'CERRADO'
+
+  /** Los puntos con ORIGEN AUTOMÁTICO: su % sale de las evaluaciones. */
+  const esAutomatico = (i: CierreIndicador) => !!i.modulo && !!i.item
+
+  /** Qué dice la pantalla al lado (o en el title) de un punto automático. */
+  const detalleAutomatico = (i: CierreIndicador): string => {
+    const a = promedios[i.clave]
+    if (!a) return 'Calculando el promedio…'
+    if (a.items === 0) return 'Módulo o ítem no encontrado en el catálogo'
+    if (a.promedio === null) return `Sin evaluaciones con datos en ${etiquetaPeriodo(periodo)}`
+    return `Promedio de ${a.evaluaciones} ${a.evaluaciones === 1 ? 'evaluación' : 'evaluaciones'} del período`
+  }
 
   /**
    * Declara el % de un punto: el estado local se mueve con cada tecla y se
@@ -389,6 +425,17 @@ export function CierresPage() {
                       <td className="px-4 py-3">
                         <span className="block font-semibold text-slate-800">{i.nombre}</span>
                         <span className="block text-[11px] text-slate-400">{i.clave}</span>
+                        {esAutomatico(i) ? (
+                          <>
+                            <span
+                              className="mt-1 inline-block rounded-full bg-primary-50 px-2 py-0.5 text-[10px] font-bold text-primary-700"
+                              title={`Se calcula de las evaluaciones · ${i.modulo} › ${i.item}`}
+                            >
+                              Automático
+                            </span>
+                            <span className="mt-1 block text-[11px] text-slate-500">{detalleAutomatico(i)}</span>
+                          </>
+                        ) : null}
                       </td>
                       <td className="px-4 py-3">
                         <Badge color={i.fuente === 'EVALUACION' ? 5 : 3}>
@@ -428,7 +475,20 @@ export function CierresPage() {
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {cerrado ? (
+                        {esAutomatico(i) ? (
+                          // Se declara SOLO con el promedio del período: no hay
+                          // campo que tipear (el valor guardado es el que lee
+                          // la nota y el que se congela al cerrar).
+                          <span
+                            className={cn(
+                              'text-xs font-bold tabular-nums',
+                              crudo ? 'text-slate-800' : 'text-slate-400'
+                            )}
+                            title={detalleAutomatico(i)}
+                          >
+                            {crudo || '—'}
+                          </span>
+                        ) : cerrado ? (
                           <span className="font-bold tabular-nums text-slate-800">{crudo || '—'}</span>
                         ) : (
                           <input
@@ -468,9 +528,11 @@ export function CierresPage() {
 
           <p className="text-[11px] leading-relaxed text-slate-500">
             La nota es la suma de los <b>pesos</b> de los puntos cuyo porcentaje declarado llega a su{' '}
-            <b>objetivo</b>. Al cerrar se escribe en los pagos de bono <b>pendientes</b> de{' '}
-            {departamento} en {etiquetaPeriodo(periodo)} —con la misma regla de la nota mínima que usa
-            Bonos— y los valores dejan de poder modificarse.
+            <b>objetivo</b>. El punto marcado <b>Automático</b> no se declara: sale solo del promedio de la
+            conciliación de su ítem en las evaluaciones del período y se recalcula cada vez que se abre el
+            corte. Al cerrar, la nota se escribe en los pagos de bono <b>pendientes</b> de {departamento} en{' '}
+            {etiquetaPeriodo(periodo)} —con la misma regla de la nota mínima que usa Bonos— y los valores
+            quedan sin poder modificarse.
           </p>
         </>
       )}

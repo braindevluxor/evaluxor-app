@@ -83,6 +83,38 @@ const DDL = `
   returns boolean language sql stable security definer set search_path = public as $$
     select exists (select 1 from public.profiles p where p.id = auth.uid() and p.rol = 'EVALUADOR' and p.activo);
   $$;
+
+  -- Espejos de lo que lee la RPC de promedios: el bloque no las crea (son
+  -- del bloque raíz), pero la función las necesita para promediar.
+  create table public.modulos (
+    id uuid primary key default gen_random_uuid(),
+    nombre text not null,
+    activo boolean not null default true
+  );
+
+  create table public.items (
+    id uuid primary key default gen_random_uuid(),
+    modulo_id uuid not null references public.modulos(id) on delete cascade,
+    tipo text not null,
+    texto text not null,
+    activo boolean not null default true
+  );
+
+  create table public.evaluaciones (
+    id uuid primary key default gen_random_uuid(),
+    fecha date not null default current_date,
+    estado text not null default 'CERRADA',
+    sucursal_id uuid,
+    departamento_id uuid
+  );
+
+  create table public.respuestas (
+    id uuid primary key default gen_random_uuid(),
+    evaluacion_id uuid not null references public.evaluaciones(id) on delete cascade,
+    item_id uuid not null references public.items(id) on delete cascade,
+    instancia_id uuid,
+    valor jsonb not null default 'null'::jsonb
+  );
 `
 
 const LIDER = '00000000-0000-0000-0000-000000000c01'
@@ -354,6 +386,105 @@ describe('cierres-indicadores.sql · el cierre', () => {
     await conAnon(async () => {
       await expect(
         db.query(`select public.cierre_pagos_pendientes($1, $2)`, [PERIODO, DEPTO])
+      ).rejects.toThrow(/permission denied/i)
+    })
+  })
+})
+
+describe('cierres-indicadores.sql · los promedios', () => {
+  const MODULO = '00000000-0000-0000-0000-000000000d01'
+  const ITEM = '00000000-0000-0000-0000-000000000d02'
+  const EV_NOV_1 = '00000000-0000-0000-0000-000000000e01'
+  const EV_NOV_2 = '00000000-0000-0000-0000-000000000e02'
+  const EV_OCT = '00000000-0000-0000-0000-000000000e03'
+  const EV_DIC = '00000000-0000-0000-0000-000000000e04'
+  const NOMBRE_ITEM = 'Muestra de conciliación del inventario "No Perecedero"'
+
+  beforeAll(async () => {
+    // El módulo y el ítem EXACTOS que nombra la semilla.
+    await db.query(
+      `insert into public.modulos (id, nombre) values ($1, 'Movimientos del Inventario en sucursal')`,
+      [MODULO]
+    )
+    await db.query(
+      `insert into public.items (id, modulo_id, tipo, texto) values ($1, $2, 'CONCILIACION', $3)`,
+      [ITEM, MODULO, NOMBRE_ITEM]
+    )
+
+    // Cuatro evaluaciones: DOS en noviembre (las que entran) y una en octubre
+    // y otra en diciembre, que se quedan afuera por fecha.
+    await db.query(
+      `insert into public.evaluaciones (id, fecha) values
+         ($1, '2026-11-10'), ($2, '2026-11-20'), ($3, '2026-10-15'), ($4, '2026-12-05')`,
+      [EV_NOV_1, EV_NOV_2, EV_OCT, EV_DIC]
+    )
+
+    // Noviembre 1: los DOS productos cuadran → 100%.
+    await db.query(
+      `insert into public.respuestas (evaluacion_id, item_id, valor)
+       values ($1, $2, '{"productos":[{"teorica":5,"fisica":5},{"teorica":3,"fisica":3}]}')`,
+      [EV_NOV_1, ITEM]
+    )
+    // Noviembre 2: uno cuadra y el otro está marcado «sin hablador» — entra en
+    // el denominador y NO cuenta como Match → 1 de 2 = 50%.
+    await db.query(
+      `insert into public.respuestas (evaluacion_id, item_id, valor)
+       values ($1, $2, '{"productos":[{"teorica":5,"fisica":5},{"teorica":10,"fisica":null,"sinHablador":true}]}')`,
+      [EV_NOV_2, ITEM]
+    )
+    // Octubre y diciembre: ni siquiera se cargan, pero igual se insertan para
+    // probar que la fecha es la que corta.
+    await db.query(
+      `insert into public.respuestas (evaluacion_id, item_id, valor)
+       values ($1, $2, '{"productos":[{"teorica":1,"fisica":9}]}'),
+              ($3, $2, '{"productos":[{"teorica":1,"fisica":9}]}')`,
+      [EV_OCT, ITEM, EV_DIC]
+    )
+  })
+
+  it('promedia el Total de conciliación del ítem en las evaluaciones del período', async () => {
+    await conRol(EVALUADOR, async () => {
+      const r = await db.query<{ r: Record<string, { promedio: number | null; items: number; evaluaciones: number }> }>(
+        `select public.cierre_promedios($1, $2) as r`,
+        [PERIODO, DEPTO]
+      )
+      // (100 + 50) / 2 = 75, sólo de noviembre.
+      expect(r.rows[0].r.conciliacion_inventario).toEqual({
+        promedio: 75,
+        items: 1,
+        evaluaciones: 2
+      })
+    })
+  })
+
+  it('si el módulo o el ítem no están en el catálogo no inventa un cero', async () => {
+    await conRol(LIDER, async () => {
+      await db.query(
+        `insert into public.cierre_indicador (departamento, clave, nombre, fuente, peso, objetivo, orden, modulo, item)
+         values ('Prueba', 'sin_item', 'Punto sin ítem', 'EVALUACION', 100, 95, 1, 'Módulo que no existe', 'Ítem que no existe')`
+      )
+    })
+    await conRol(EVALUADOR, async () => {
+      const r = await db.query<{ r: Record<string, { promedio: number | null; items: number; evaluaciones: number }> }>(
+        `select public.cierre_promedios($1, 'Prueba') as r`,
+        [PERIODO]
+      )
+      expect(r.rows[0].r.sin_item).toEqual({ promedio: null, items: 0, evaluaciones: 0 })
+    })
+  })
+
+  it('el promedio es el mismo para cualquiera que lo pida (RLS de evaluaciones aparte)', async () => {
+    // La RPC es `security definer`: el promedio es del PERÍODO y no de lo
+    // que cada uno pueda ver, así que un Evaluador sin módulos asignados
+    // promedia igual que el Líder. El que no cierra (Gerente TH) no entra.
+    await conRol(GERENTE_TH, async () => {
+      await expect(
+        db.query(`select public.cierre_promedios($1, $2)`, [PERIODO, DEPTO])
+      ).rejects.toThrow(/No tenés permiso/)
+    })
+    await conAnon(async () => {
+      await expect(
+        db.query(`select public.cierre_promedios($1, $2)`, [PERIODO, DEPTO])
       ).rejects.toThrow(/permission denied/i)
     })
   })

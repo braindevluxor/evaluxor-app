@@ -22,12 +22,29 @@ export interface CierreIndicador {
   nombre: string
   /** De dónde sale el número: una evaluación del período o una importación. */
   fuente: 'EVALUACION' | 'CSV'
+  /**
+   * ORIGEN AUTOMÁTICO: con `modulo` + `item` cargados, el % de este punto NO
+   * se declara a mano — sale del promedio de la conciliación de ese ítem en
+   * las evaluaciones del período (ver `promediosDe`). Vacío = se declara.
+   */
+  modulo: string | null
+  item: string | null
   /** Peso del punto en la nota (los del departamento suman 100). */
   peso: number
   /** % mínimo que hay que declarar para que apruebe. */
   objetivo: number
   orden: number
   activo: boolean
+}
+
+/** El promedio de un punto con origen automático en un período. */
+export interface PromedioAutomatico {
+  /** (Match / Total SKU) × 100 promediado entre las evaluaciones; null si no hay. */
+  promedio: number | null
+  /** Cuántos ítems del catálogo matchean el módulo + ítem (0 = no está). */
+  items: number
+  /** Evaluaciones del período que aportaron productos. */
+  evaluaciones: number
 }
 
 /** El corte de un período y departamento. */
@@ -104,12 +121,38 @@ export async function listarDepartamentosCierre(): Promise<string[]> {
 export async function listarIndicadores(departamento: string): Promise<CierreIndicador[]> {
   const { data, error } = await supabase
     .from('cierre_indicador')
-    .select('id, departamento, clave, nombre, fuente, peso, objetivo, orden, activo')
+    .select('id, departamento, clave, nombre, fuente, modulo, item, peso, objetivo, orden, activo')
     .eq('departamento', departamento)
     .eq('activo', true)
     .order('orden')
   if (error) throw error
   return (data ?? []) as CierreIndicador[]
+}
+
+/**
+ * Los PROMEDIOS de los puntos con origen automático: para cada uno, el
+ * (Match / Total SKU) × 100 de su ítem promediado entre las evaluaciones
+ * cuya FECHA cae en el período. Va por RPC porque la RLS de evaluaciones
+ * deja a cada uno viendo sólo las suyas y el número tiene que ser el mismo
+ * para el que cierra.
+ *
+ * Vacío si la RPC todavía no existe (bloque sin aplicar): la pantalla sigue
+ * sirviendo para declarar los puntos manuales.
+ */
+export async function promediosDe(
+  periodo: string,
+  departamento: string
+): Promise<Record<string, PromedioAutomatico>> {
+  try {
+    const { data, error } = await supabase.rpc('cierre_promedios', {
+      p_periodo: periodo,
+      p_departamento: departamento
+    })
+    if (error) throw error
+    return (data ?? {}) as Record<string, PromedioAutomatico>
+  } catch {
+    return {}
+  }
 }
 
 /**
