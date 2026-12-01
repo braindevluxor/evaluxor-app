@@ -9,10 +9,20 @@ function fuente(rel: string): string {
 }
 
 describe('última sincronización · se ve en Usuarios y en el detalle de evaluación', () => {
-  it('la lista de usuarios trae la columna con la última sincronización', () => {
+  it('la lista de usuarios trae estado y sincronización en UNA sola columna', () => {
     const src = fuente('../pages/config/Usuarios.tsx')
-    expect(src).toContain('Últ. sincronización')
+    // Ya no hay un encabezado aparte para la sincronización: el dato se mudó
+    // a la columna de Estado.
+    expect(src).not.toContain('Últ. sincronización')
+    expect(src).toContain('<th className="px-4 py-3">Estado</th>')
+    // Y las DOS cosas cuelgan del mismo <td>: entre el estado y la última
+    // subida no hay un cierre de celda.
     expect(src).toContain('<UltimaSync ultimaSync={u.ultima_sync} />')
+    const desdeEstado = src.indexOf('{u.bloqueado ?')
+    const hastaSync = src.indexOf('<UltimaSync ultimaSync={u.ultima_sync} />')
+    expect(desdeEstado).toBeGreaterThan(-1)
+    expect(hastaSync).toBeGreaterThan(desdeEstado)
+    expect(src.slice(desdeEstado, hastaSync)).not.toContain('</td>')
   })
 
   /* La tarjeta de "Avance por evaluador" se quitó del detalle: tapaba los cargos,

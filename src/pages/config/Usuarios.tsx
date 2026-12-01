@@ -204,8 +204,11 @@ export function UsuariosPage() {
                 <th className="px-4 py-3">Correo</th>
                 <th className="px-4 py-3">Rol</th>
                 <th className="px-4 py-3">Sucursal</th>
+                {/* Estado y sincronización van en UNA columna: son el mismo
+                    renglón — cómo está la cuenta y cuándo subió datos el
+                    teléfono de esa persona— y en dos columnas la segunda
+                    quedaba sin cabecera que se entendiera sola. */}
                 <th className="px-4 py-3">Estado</th>
-                <th className="px-4 py-3">Últ. sincronización</th>
                 <th className="px-4 py-3"></th>
               </tr>
             </thead>
@@ -219,11 +222,15 @@ export function UsuariosPage() {
                     <RolBadge rol={u.rol} />
                   </td>
                   <td className="px-4 py-3">{u.sucursal?.nombre || '—'}</td>
-                  <td className="px-4 py-3">
-                    {u.bloqueado ? <Badge color={4}>Bloqueado</Badge> : u.activo ? <Badge color={2}>Activo</Badge> : <Badge color={0}>Congelado</Badge>}
-                  </td>
                   <td className="px-4 py-3 whitespace-nowrap">
-                    <UltimaSync ultimaSync={u.ultima_sync} />
+                    {/* La cuenta, y debajo la última subida del teléfono:
+                        la misma persona, el mismo renglón. */}
+                    <span className="block">
+                      {u.bloqueado ? <Badge color={4}>Bloqueado</Badge> : u.activo ? <Badge color={2}>Activo</Badge> : <Badge color={0}>Congelado</Badge>}
+                    </span>
+                    <span className="mt-1 block">
+                      <UltimaSync ultimaSync={u.ultima_sync} />
+                    </span>
                   </td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">
                     <div className="flex items-center justify-end gap-1.5">
