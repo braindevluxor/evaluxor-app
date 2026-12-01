@@ -15,7 +15,7 @@ import { itemsEnOrdenJerarquico, hijosOrdenados } from '../lib/hierarchy'
 import { aplicarPermisosChecklist } from '../lib/permisosChecklist'
 import { raicesDeModulo } from '../lib/pasos'
 import { causaSubida, detalleTecnico, mensajeSubida } from '../lib/subida'
-import { fallasDeResponsable, etiquetaTipo, itemsProporcion, conciliacionTotal, desgloseSku, conciliacionComparable, agruparPorDepartamento, esSinHablador, productosParaConciliar, totalesConciliacion, formatearMontoPerdida, colaboradorCumple, colaboradoresQueCuentan, esColaboradorRevisado, opcionesAplicablesColaborador, opcionesAplicablesUnidad, checkMarcado, opcionCumplida, responsablesDeOpcion, unidadCumple, valorPorResponsable, veredictoItem, formatearLastSync, formatearPrecioBase, montoSobranteConciliacion, perdidaGuardadaConciliacion, resumenPerdidaConciliacion, type ValorConciliacion, type ValorCumple, type ValorChecklist, type ValorListaColaboradores, type ValorUnidadChecklist, type VeredictoItem, type FallaResponsable } from '../lib/scoring'
+import { fallasDeResponsable, etiquetaTipo, itemsProporcion, proporcionItem, conciliacionTotal, totalConciliacion, desgloseSku, conciliacionComparable, agruparPorDepartamento, esSinHablador, productosParaConciliar, totalesConciliacion, formatearMontoPerdida, colaboradorCumple, colaboradoresQueCuentan, esColaboradorRevisado, opcionesAplicablesColaborador, opcionesAplicablesUnidad, checkMarcado, opcionCumplida, responsablesDeOpcion, unidadCumple, valorPorResponsable, veredictoItem, formatearLastSync, formatearPrecioBase, montoSobranteConciliacion, perdidaGuardadaConciliacion, resumenPerdidaConciliacion, type ValorConciliacion, type ValorCumple, type ValorChecklist, type ValorListaColaboradores, type ValorUnidadChecklist, type VeredictoItem, type FallaResponsable } from '../lib/scoring'
 import { esColorHex, etiquetaDeCampo, formatearValorConsulta } from '../lib/data/apis'
 import type { Foto, Item, Opcion, SucursalOpcion } from '../lib/types'
 import { Badge, BOTON_CABECERA, Button, Card, InfoTooltip, Modal, ProgressBar, Skeleton, cn, colorFondoBadge } from '../components/ui'
@@ -1768,6 +1768,18 @@ export function EvaluacionDetalle() {
             const filaRespuesta = (item: Item, res: (typeof respuestas)[number]) => {
               const veredicto = veredictoFila.get(claveFila(item.id, res.instancia_id))?.veredicto
               if (!veredicto || !pasaFiltro(veredicto)) return null
+              // EL RESULTADO DEL ÍTEM: el % que aporta al puntaje del módulo —
+              // el mismo número que resume el módulo en su cabecera, pero acá
+              // por ítem. En CONCILIACIÓN manda el Total de conciliación
+              // (Match / Total SKU × 100) y no el veredicto binario: un ítem
+              // con 84% incumple, pero el 84 es lo que se quiere ver.
+              const proporcion = proporcionItem(aplicarOpciones(item), res.valor)
+              const pctItem =
+                item.tipo === 'CONCILIACION'
+                  ? totalConciliacion(res.valor as ValorConciliacion)
+                  : proporcion === null
+                    ? null
+                    : Math.round(proporcion * 100)
               const fotosItem = fotos.filter(
                 (f) => f.item_id === item.id && (f.instancia_id ?? null) === (res.instancia_id ?? null)
               )
@@ -1800,6 +1812,25 @@ export function EvaluacionDetalle() {
                       <Descripcion texto={item.descripcion} className="mt-1" />
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
+                      {/* EL RESULTADO POR ÍTEM: el % de cumplimiento de ESTE
+                          ítem, con el mismo semáforo que el veredicto. Va
+                          primero para que se lea antes que la etiqueta de
+                          tipo. */}
+                      {pctItem !== null ? (
+                        <span
+                          title="Resultado del ítem: su proporción de cumplimiento (aporta al puntaje del módulo)"
+                          className={cn(
+                            'inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold',
+                            pctItem >= 100
+                              ? 'bg-green-100 text-green-700'
+                              : pctItem > 0
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-red-100 text-red-700'
+                          )}
+                        >
+                          {pctItem}%
+                        </span>
+                      ) : null}
                       {veredicto === 'cumple' ? (
                         <Badge color={2}>Completo</Badge>
                       ) : veredicto === 'no-cumple' ? (
