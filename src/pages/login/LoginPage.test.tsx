@@ -100,6 +100,16 @@ describe('LoginPage · las otras caras', () => {
     const html = pintar()
     expect(html).toContain('Verificación en dos pasos')
     expect(html).toContain('Código')
+    // …pero YA NO es una puerta de un solo sentido: trae su salida.
+    expect(html).toContain('Volver al inicio de sesión')
     auth.estado.totpPendiente = false
+  })
+
+  it('la salida cierra la sesión (y no apaga el flag a mano, que dejaría entrar sin el 2FA)', () => {
+    const src = fuente('./LoginPage.tsx')
+    expect(src).toContain('await signOut()')
+    // `totpPendiente` vive en el contexto y lo miran RequireAuth/RequireSesion:
+    // setearlo a mano desde la pantalla dejaría la sesión a medias abierta.
+    expect(src).not.toContain('setTotpPendiente')
   })
 })

@@ -27,6 +27,7 @@ export function LoginPage() {
     session,
     profile,
     signIn,
+    signOut,
     verificarTotp,
     totpPendiente,
     recuperando,
@@ -41,6 +42,8 @@ export function LoginPage() {
   const [error, setError] = useState('')
   const [enviando, setEnviando] = useState(false)
   const [pasoTotp, setPasoTotp] = useState(false)
+  /** Cerrando la sesión a medias para volver al formulario de usuario y clave. */
+  const [volviendo, setVolviendo] = useState(false)
   // Recuperación: primero se pide el enlace, después (si el usuario hizo
   // clic en el correo) se define la contraseña.
   const [modoRecuperar, setModoRecuperar] = useState(false)
@@ -90,6 +93,28 @@ export function LoginPage() {
     setEnviando(false)
     if (r.error) setError(r.error)
     else setCodigo('')
+  }
+
+  /**
+   * VOLVER ATRÁS desde el segundo factor: la puerta no puede ser de un solo
+   * sentido —quién llegó acá por error o con la app de autenticación lejos
+   * necesita retomar el usuario y la contraseña.
+   *
+   * Lo que se cierra es la SESIÓN A MEDIAS (aal1) que abrió la contraseña:
+   * es el único camino correcto, porque `totpPendiente` vive en el contexto y
+   * las guards lo miran. Apagar ese flag SIN cerrar la sesión dejaría entrar
+   * a la app sin el segundo factor, así que acá se hace lo honesto: se
+   * cierra la sesión (el estado se pinta en el acto, sin esperar la red) y
+   * recién ahí se vuelve al formulario —conservando el usuario y la
+   * contraseña que ya estaban escritos.
+   */
+  async function volverDeTotp() {
+    setError('')
+    setCodigo('')
+    setVolviendo(true)
+    await signOut()
+    setVolviendo(false)
+    setPasoTotp(false)
   }
 
   async function pedirEnlace(e: FormEvent) {
@@ -223,6 +248,17 @@ export function LoginPage() {
               'Ingresar'
             )}
           </Button>
+          {/* La salida de esta cara: mismo renglón y mismo estilo que el
+              «Volver al inicio de sesión» de la recuperación, que es donde
+              el usuario ya sabe que puede volver. */}
+          <button
+            type="button"
+            onClick={() => void volverDeTotp()}
+            disabled={volviendo}
+            className="w-full text-center text-sm font-medium text-primary hover:text-primary-700 disabled:opacity-60"
+          >
+            {volviendo ? 'Volviendo…' : 'Volver al inicio de sesión'}
+          </button>
         </form>
       ) : modoRecuperar ? (
         <form onSubmit={pedirEnlace} className="space-y-5">
