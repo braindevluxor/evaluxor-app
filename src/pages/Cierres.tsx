@@ -684,9 +684,9 @@ export function CierresPage() {
 
           <p className="text-[11px] leading-relaxed text-slate-500">
             La nota es la suma de los <b>pesos</b> de los puntos cuyo porcentaje declarado llega a su{' '}
-            <b>objetivo</b>. El punto marcado <b>Automático</b> no se declara: sale solo del promedio de la
-            conciliación de su ítem en las <b>sucursales</b> del período —cada tienda pesa lo mismo— y se
-            recalcula cada vez que se abre el corte. Al cerrar, la nota se escribe en los pagos de bono{' '}
+            <b>objetivo</b>. Los puntos marcados <b>Automático</b> no se declaran: salen sólo del promedio de
+            la conciliación de su ítem en las <b>sucursales</b> del período —cada tienda pesa lo mismo— y se
+            recalculan cada vez que se abre el corte. Al cerrar, la nota se escribe en los pagos de bono{' '}
             <b>pendientes</b> de {departamento} en{' '}
             {etiquetaPeriodo(periodo)} —con la misma regla de la nota mínima que usa Bonos— y los valores
             quedan sin poder modificarse.

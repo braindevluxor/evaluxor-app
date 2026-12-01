@@ -138,6 +138,10 @@ describe('cierres · dónde vive', () => {
     expect(sql).toContain('add column if not exists item text')
     expect(sql).toContain("'Movimientos del Inventario en sucursal'")
     expect(sql).toContain('Muestra de conciliación del inventario')
+    // LA SEGUNDA conciliación —devoluciones— va por el MISMO mecanismo, con
+    // su propio puntero al ítem «Devoluciones» del mismo módulo.
+    expect(sql).toContain("and clave = 'conciliacion_devoluciones'")
+    expect(sql).toContain("item = 'Devoluciones'")
     // …y la RPC promedia por FECHA de evaluación, con la misma cuenta que
     // la app (Match / Total SKU sobre los productos escaneados).
     expect(sql).toContain('create or replace function public.cierre_promedios(p_periodo text, p_departamento text)')

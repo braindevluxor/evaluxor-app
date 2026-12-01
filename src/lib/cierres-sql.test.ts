@@ -414,6 +414,10 @@ describe('cierres-indicadores.sql · los promedios', () => {
   const SUC_A = '00000000-0000-0000-0000-00000000f001'
   const SUC_B = '00000000-0000-0000-0000-00000000f002'
   const NOMBRE_ITEM = 'Muestra de conciliación del inventario "No Perecedero"'
+  // El SEGUNDO punto automático: la conciliación de devoluciones, del mismo
+  // módulo y con el mismo tipo — su propio ítem, «Devoluciones».
+  const ITEM_DEV = '00000000-0000-0000-0000-000000000d03'
+  const NOMBRE_ITEM_DEV = 'Devoluciones'
 
   beforeAll(async () => {
     // El módulo y el ítem EXACTOS que nombra la semilla.
@@ -424,6 +428,10 @@ describe('cierres-indicadores.sql · los promedios', () => {
     await db.query(
       `insert into public.items (id, modulo_id, tipo, texto) values ($1, $2, 'CONCILIACION', $3)`,
       [ITEM, MODULO, NOMBRE_ITEM]
+    )
+    await db.query(
+      `insert into public.items (id, modulo_id, tipo, texto) values ($1, $2, 'CONCILIACION', $3)`,
+      [ITEM_DEV, MODULO, NOMBRE_ITEM_DEV]
     )
 
     // Cinco evaluaciones de noviembre (las que entran) y una en octubre y
@@ -483,6 +491,14 @@ describe('cierres-indicadores.sql · los promedios', () => {
               ($3, $2, '{"productos":[{"teorica":1,"fisica":9}]}')`,
       [EV_OCT, ITEM, EV_DIC]
     )
+    // DEVOLUCIONES (el segundo punto automático): Central deja 1 de 2 → 50 %,
+    // Norte deja todo cuadrado → 100 %: el total es (50 + 100) / 2 = 75.
+    await db.query(
+      `insert into public.respuestas (evaluacion_id, item_id, valor)
+       values ($1, $2, '{"productos":[{"teorica":4,"fisica":4},{"teorica":2,"fisica":1}]}'),
+              ($3, $2, '{"productos":[{"teorica":6,"fisica":6}]}')`,
+      [EV_NOV_1, ITEM_DEV, EV_NOV_2]
+    )
   })
 
   it('el total es el PROMEDIO DE LA LISTA de sucursales, no el de las evaluaciones', async () => {
@@ -528,6 +544,49 @@ describe('cierres-indicadores.sql · los promedios', () => {
           }
         ]
       })
+    })
+  })
+
+  it('la conciliación de devoluciones es el SEGUNDO punto automático, con su propio ítem', async () => {
+    await conRol(EVALUADOR, async () => {
+      const r = await db.query<{
+        r: Record<
+          string,
+          { promedio: number | null; items: number; evaluaciones: number; sku: Record<string, number>; sucursales: unknown[] }
+        >
+      }>(`select public.cierre_promedios($1, $2) as r`, [PERIODO, DEPTO])
+      // La semilla apuntó modulo/item para ESTA clave: sin ese puntero la
+      // clave ni aparecería en la respuesta (el loop sólo mira los
+      // indicadores con módulo e ítem cargados).
+      expect(r.rows[0].r.conciliacion_devoluciones).toEqual({
+        promedio: 75,
+        items: 1,
+        // Las dos evaluaciones CON datos del ítem (las de noviembre): la de
+        // Central con 1 de 2 cuadrado y la de Norte con todo cuadrado.
+        evaluaciones: 2,
+        sku: { escaneados: 3, conciliados: 2, faltantes: 1, sobrantes: 0, sinDatos: 0, noMatch: 0 },
+        // El PROMEDIO DE LA LISTA: (50 + 100) / 2 = 75 — misma regla que el
+        // punto de inventario, que sigue intacto con SU ítem. La lista viene
+        // ordenada por promedio descendente (`order by ps.promedio desc`).
+        sucursales: [
+          {
+            id: SUC_B,
+            sucursal: 'Luxor Norte',
+            promedio: 100,
+            evaluaciones: 1,
+            sku: { escaneados: 1, conciliados: 1, faltantes: 0, sobrantes: 0, sinDatos: 0, noMatch: 0 }
+          },
+          {
+            id: SUC_A,
+            sucursal: 'Luxor Central',
+            promedio: 50,
+            evaluaciones: 1,
+            sku: { escaneados: 2, conciliados: 1, faltantes: 1, sobrantes: 0, sinDatos: 0, noMatch: 0 }
+          }
+        ]
+      })
+      // Los DOS puntos automáticos conviven en la misma corrida de la RPC.
+      expect(r.rows[0].r.conciliacion_inventario.promedio).toBe(62.5)
     })
   })
 

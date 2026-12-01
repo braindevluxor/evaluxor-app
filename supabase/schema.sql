@@ -6119,6 +6119,18 @@ update public.cierre_indicador
    and clave = 'conciliacion_inventario'
    and modulo is null;
 
+-- LO MISMO PARA LA CONCILIACIÓN DE DEVOLUCIONES: el mismo mecanismo, otro
+-- ítem — «Devoluciones», del mismo módulo y también de tipo Conciliación,
+-- así que `cierre_promedios` lo promedia con la misma cuenta. Idem arriba:
+-- sólo se llena si sigue vacío, por si algún día se apunta a mano.
+update public.cierre_indicador
+   set modulo = 'Movimientos del Inventario en sucursal',
+       item = 'Devoluciones',
+       updated_at = now()
+ where departamento = 'Inventario'
+   and clave = 'conciliacion_devoluciones'
+   and modulo is null;
+
 -- LOS PROMEDIOS DEL PERÍODO: para cada indicador que tenga módulo e ítem
 -- cargados, por qué sucursal y en total.
 --
