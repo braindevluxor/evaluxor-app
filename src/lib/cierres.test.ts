@@ -162,5 +162,9 @@ describe('cierres · dónde vive', () => {
     expect(sql).toContain("'sucursales', v_sucursales")
     expect(sql).toContain('por_sucursal as (')
     expect(datos).toContain('sucursales: {')
+    // Y aclara por qué el total no es el promedio simple de las columnas
+    // (promediar los porcentajes de las tiendas a mano da otro número).
+    expect(pagina).toContain('Total del período')
+    expect(pagina).toContain('promedio simple de las columnas')
   })
 })

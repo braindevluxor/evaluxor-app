@@ -422,7 +422,8 @@ export function CierresPage() {
                   const numero = leerPorcentaje(crudo)
                   const aprobado = numero !== null && numero >= i.objetivo
                   const sinDeclarar = numero === null
-                  const sucursalesDelPeriodo = promedios[i.clave]?.sucursales ?? []
+                  const prom = promedios[i.clave]
+                  const sucursalesDelPeriodo = prom?.sucursales ?? []
                   const desplegada = esAutomatico(i) && desplegado === i.clave
                   // Se devuelven DOS filas: la del punto y, si está desplegado,
                   // la del detalle por sucursal (React acepta arreglos con key).
@@ -564,6 +565,30 @@ export function CierresPage() {
                                   </tr>
                                 </thead>
                                 <tbody>
+                                  {/* EL TOTAL DEL PERÍODO, primero y con el
+                                      MISMO número que muestra el punto: es el
+                                      promedio de TODAS las evaluaciones, no el
+                                      promedio simple de las columnas de abajo
+                                      —cada tienda pesa según cuántas
+                                      evaluaciones aportó—. */}
+                                  <tr className="border-b-2 border-slate-300">
+                                    <td className="py-1.5 pr-4 font-black text-slate-900">Total del período</td>
+                                    <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                      {prom?.evaluaciones ?? 0}
+                                    </td>
+                                    <td className="py-1.5 pr-4 text-right font-black tabular-nums text-slate-900">
+                                      {prom?.promedio ?? '—'}%
+                                    </td>
+                                    <td className="py-1.5 text-right">
+                                      {prom?.promedio == null ? (
+                                        <Badge color={0}>Sin datos</Badge>
+                                      ) : prom.promedio >= i.objetivo ? (
+                                        <Badge color={2}>Aprueba</Badge>
+                                      ) : (
+                                        <Badge color={4}>No aprueba</Badge>
+                                      )}
+                                    </td>
+                                  </tr>
                                   {sucursalesDelPeriodo.map((s) => {
                                     const pct = s.promedio
                                     const apruebaDeLaSucursal = pct !== null && pct >= i.objetivo
@@ -600,6 +625,12 @@ export function CierresPage() {
                                 </tbody>
                               </table>
                             )}
+                            <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                              El total <b>no</b> es el promedio simple de las columnas de arriba: es el
+                              promedio de <b>todas</b> las evaluaciones del período, así que cada tienda
+                              pesa según cuántas aportó. Por eso promediar los porcentajes de las tiendas
+                              a mano da otro número.
+                            </p>
                           </div>
                         </td>
                       </tr>
