@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CalendarCheck, Lock, Pencil } from 'lucide-react'
+import { CalendarCheck, ChevronDown, Lock, Pencil } from 'lucide-react'
 import { avisar } from '../lib/aviso'
 import { useAuth } from '../context/AuthContext'
 import { puedeEvaluar } from '../lib/roles'
@@ -73,6 +73,8 @@ export function CierresPage() {
   const [cerrando, setCerrando] = useState(false)
   const [confirmando, setConfirmando] = useState(false)
   const [editandoPesos, setEditandoPesos] = useState(false)
+  /** Qué punto automático está DESPLEGADO mostrando su detalle por sucursal. */
+  const [desplegado, setDesplegado] = useState<string | null>(null)
 
   /** Los departamentos que tienen indicadores: con eso se elige el corte. */
   useEffect(() => {
@@ -420,7 +422,11 @@ export function CierresPage() {
                   const numero = leerPorcentaje(crudo)
                   const aprobado = numero !== null && numero >= i.objetivo
                   const sinDeclarar = numero === null
-                  return (
+                  const sucursalesDelPeriodo = promedios[i.clave]?.sucursales ?? []
+                  const desplegada = esAutomatico(i) && desplegado === i.clave
+                  // Se devuelven DOS filas: la del punto y, si está desplegado,
+                  // la del detalle por sucursal (React acepta arreglos con key).
+                  return [
                     <tr key={i.id} className="border-t border-slate-100">
                       <td className="px-4 py-3">
                         <span className="block font-semibold text-slate-800">{i.nombre}</span>
@@ -434,6 +440,22 @@ export function CierresPage() {
                               Automático
                             </span>
                             <span className="mt-1 block text-[11px] text-slate-500">{detalleAutomatico(i)}</span>
+                            {/* DESPLEGAR: el promedio del período, desarmado
+                                por sucursal —es el mismo número, partido por
+                                tienda— para ver quién jala y quién no. */}
+                            <button
+                              type="button"
+                              onClick={() => setDesplegado((d) => (d === i.clave ? null : i.clave))}
+                              aria-expanded={desplegado === i.clave}
+                              aria-label={`Ver ${i.nombre} por sucursal`}
+                              title="Ver el resultado por sucursal"
+                              className="mt-1 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-primary-700 transition-colors hover:bg-primary-100"
+                            >
+                              <ChevronDown
+                                className={cn('h-3.5 w-3.5 transition-transform', desplegado === i.clave && 'rotate-180')}
+                              />
+                              Por sucursal
+                            </button>
                           </>
                         ) : null}
                       </td>
@@ -519,8 +541,70 @@ export function CierresPage() {
                           <Badge color={4}>No aprueba</Badge>
                         )}
                       </td>
-                    </tr>
-                  )
+                    </tr>,
+                    desplegada ? (
+                      <tr key={`${i.id}-sucursales`} className="border-t border-slate-100 bg-slate-50">
+                        <td colSpan={6} className="px-4 py-3">
+                          <div className="rounded-xl border border-slate-200 bg-white p-3">
+                            <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                              Resultado por sucursal · {etiquetaPeriodo(periodo)}
+                            </p>
+                            {sucursalesDelPeriodo.length === 0 ? (
+                              <p className="text-xs text-slate-500">
+                                Sin evaluaciones con datos del ítem en el período.
+                              </p>
+                            ) : (
+                              <table className="w-full text-xs">
+                                <thead>
+                                  <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+                                    <th className="py-1 pr-4">Sucursal</th>
+                                    <th className="py-1 pr-4 text-right">Evaluaciones</th>
+                                    <th className="py-1 pr-4 text-right">Conciliación</th>
+                                    <th className="py-1 text-right">Resultado</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {sucursalesDelPeriodo.map((s) => {
+                                    const pct = s.promedio
+                                    const apruebaDeLaSucursal = pct !== null && pct >= i.objetivo
+                                    return (
+                                      <tr key={s.id ?? s.sucursal} className="border-t border-slate-100">
+                                        <td className="py-1.5 pr-4 font-semibold text-slate-700">{s.sucursal}</td>
+                                        <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                          {s.evaluaciones}
+                                        </td>
+                                        <td
+                                          className={cn(
+                                            'py-1.5 pr-4 text-right font-bold tabular-nums',
+                                            pct === null
+                                              ? 'text-slate-400'
+                                              : apruebaDeLaSucursal
+                                                ? 'text-emerald-600'
+                                                : 'text-red-600'
+                                          )}
+                                        >
+                                          {pct === null ? '—' : `${pct}%`}
+                                        </td>
+                                        <td className="py-1.5 text-right">
+                                          {pct === null ? (
+                                            <Badge color={0}>Sin datos</Badge>
+                                          ) : apruebaDeLaSucursal ? (
+                                            <Badge color={2}>Aprueba</Badge>
+                                          ) : (
+                                            <Badge color={4}>No aprueba</Badge>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    )
+                                  })}
+                                </tbody>
+                              </table>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ) : null
+                  ]
                 })}
               </tbody>
             </table>

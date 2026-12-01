@@ -45,6 +45,18 @@ export interface PromedioAutomatico {
   items: number
   /** Evaluaciones del período que aportaron productos. */
   evaluaciones: number
+  /**
+   * EL MISMO promedio, desarmado POR SUCURSAL: es lo que despliega la
+   * pantalla para ver quién jala y quién no. Las evaluaciones de departamento
+   * (sin sucursal) vienen como «Departamento centralizado», para que el
+   * listado cuente exactamente las mismas que el promedio del período.
+   */
+  sucursales: {
+    id: string | null
+    sucursal: string
+    promedio: number | null
+    evaluaciones: number
+  }[]
 }
 
 /** El corte de un período y departamento. */

@@ -108,6 +108,14 @@ const DDL = `
     departamento_id uuid
   );
 
+  -- Espejo de sucursales: la RPC de promedios junta el nombre con la
+  -- evaluación para armar el desglose por tienda.
+  create table public.sucursales (
+    id uuid primary key default gen_random_uuid(),
+    nombre text not null,
+    activa boolean not null default true
+  );
+
   create table public.respuestas (
     id uuid primary key default gen_random_uuid(),
     evaluacion_id uuid not null references public.evaluaciones(id) on delete cascade,
@@ -398,6 +406,8 @@ describe('cierres-indicadores.sql · los promedios', () => {
   const EV_NOV_2 = '00000000-0000-0000-0000-000000000e02'
   const EV_OCT = '00000000-0000-0000-0000-000000000e03'
   const EV_DIC = '00000000-0000-0000-0000-000000000e04'
+const SUC_A = '00000000-0000-0000-0000-00000000f001'
+const SUC_B = '00000000-0000-0000-0000-00000000f002'
   const NOMBRE_ITEM = 'Muestra de conciliación del inventario "No Perecedero"'
 
   beforeAll(async () => {
@@ -412,11 +422,17 @@ describe('cierres-indicadores.sql · los promedios', () => {
     )
 
     // Cuatro evaluaciones: DOS en noviembre (las que entran) y una en octubre
-    // y otra en diciembre, que se quedan afuera por fecha.
+    // y otra en diciembre, que se quedan afuera por fecha. Cada una de
+    // noviembre en una tienda distinta, para probar el desglose.
     await db.query(
-      `insert into public.evaluaciones (id, fecha) values
-         ($1, '2026-11-10'), ($2, '2026-11-20'), ($3, '2026-10-15'), ($4, '2026-12-05')`,
-      [EV_NOV_1, EV_NOV_2, EV_OCT, EV_DIC]
+      `insert into public.sucursales (id, nombre) values
+         ($1, 'Luxor Central'), ($2, 'Luxor Norte')`,
+      [SUC_A, SUC_B]
+    )
+    await db.query(
+      `insert into public.evaluaciones (id, fecha, sucursal_id) values
+         ($1, '2026-11-10', $3), ($2, '2026-11-20', $4), ($5, '2026-10-15', null), ($6, '2026-12-05', null)`,
+      [EV_NOV_1, EV_NOV_2, SUC_A, SUC_B, EV_OCT, EV_DIC]
     )
 
     // Noviembre 1: los DOS productos cuadran → 100%.
@@ -444,15 +460,20 @@ describe('cierres-indicadores.sql · los promedios', () => {
 
   it('promedia el Total de conciliación del ítem en las evaluaciones del período', async () => {
     await conRol(EVALUADOR, async () => {
-      const r = await db.query<{ r: Record<string, { promedio: number | null; items: number; evaluaciones: number }> }>(
-        `select public.cierre_promedios($1, $2) as r`,
-        [PERIODO, DEPTO]
-      )
-      // (100 + 50) / 2 = 75, sólo de noviembre.
+      const r = await db.query<{
+        r: Record<string, { promedio: number | null; items: number; evaluaciones: number; sucursales: unknown[] }>
+      }>(`select public.cierre_promedios($1, $2) as r`, [PERIODO, DEPTO])
+      // (100 + 50) / 2 = 75, sólo de noviembre…
       expect(r.rows[0].r.conciliacion_inventario).toEqual({
         promedio: 75,
         items: 1,
-        evaluaciones: 2
+        evaluaciones: 2,
+        // …y el mismo promedio, desarmado por tienda (el que despliega la
+        // pantalla), de la que más concilió a la que menos.
+        sucursales: [
+          { id: SUC_A, sucursal: 'Luxor Central', promedio: 100, evaluaciones: 1 },
+          { id: SUC_B, sucursal: 'Luxor Norte', promedio: 50, evaluaciones: 1 }
+        ]
       })
     })
   })
@@ -469,7 +490,12 @@ describe('cierres-indicadores.sql · los promedios', () => {
         `select public.cierre_promedios($1, 'Prueba') as r`,
         [PERIODO]
       )
-      expect(r.rows[0].r.sin_item).toEqual({ promedio: null, items: 0, evaluaciones: 0 })
+      expect(r.rows[0].r.sin_item).toEqual({
+        promedio: null,
+        items: 0,
+        evaluaciones: 0,
+        sucursales: []
+      })
     })
   })
 

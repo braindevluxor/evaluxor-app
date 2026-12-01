@@ -6142,6 +6142,7 @@ declare
   v_items int := 0;
   v_evals int := 0;
   v_promedio numeric := null;
+  v_sucursales jsonb := '[]'::jsonb;
 begin
   if not (public.es_lider() or public.es_evaluador()) then
     raise exception 'No tenés permiso para leer los indicadores.';
@@ -6170,7 +6171,7 @@ begin
 
     if v_items = 0 then
       v_resultado := v_resultado || jsonb_build_object(
-        v_ind.clave, jsonb_build_object('promedio', null, 'items', 0, 'evaluaciones', 0)
+        v_ind.clave, jsonb_build_object('promedio', null, 'items', 0, 'evaluaciones', 0, 'sucursales', '[]'::jsonb)
       );
       continue;
     end if;
@@ -6199,33 +6200,67 @@ begin
          and jsonb_typeof(r.valor -> 'productos') = 'array'
     ),
     por_evaluacion as (
-      select evaluacion_id,
+      select p.evaluacion_id,
+             e.sucursal_id,
              count(*) as total,
              count(*) filter (
-               where coalesce((pro ->> 'sinHablador')::boolean, false) = false
-                 and jsonb_typeof(pro -> 'teorica') = 'number'
-                 and jsonb_typeof(pro -> 'fisica') = 'number'
-                 and (pro ->> 'fisica')::numeric = (pro ->> 'teorica')::numeric
+               where coalesce((p.pro ->> 'sinHablador')::boolean, false) = false
+                 and jsonb_typeof(p.pro -> 'teorica') = 'number'
+                 and jsonb_typeof(p.pro -> 'fisica') = 'number'
+                 and (p.pro ->> 'fisica')::numeric = (p.pro ->> 'teorica')::numeric
              ) as ok
-        from productos
-       group by evaluacion_id
+        from productos p
+        join public.evaluaciones e on e.id = p.evaluacion_id
+       group by p.evaluacion_id, e.sucursal_id
+    ),
+    -- EL PROMEDIO DEL PERÍODO (todas las evaluaciones)…
+    del_periodo as (
+      select round(avg(ok::numeric / nullif(total, 0) * 100), 2) as promedio,
+             count(*)::int as evaluaciones
+        from por_evaluacion
+       where total > 0
+    ),
+    -- …y EL MISMO PROMEDIO POR SUCURSAL, que es lo que la pantalla despliega.
+    -- Una evaluación de departamento (sin sucursal) entra como «Departamento»,
+    -- para que el listado cuente exactamente las mismas que el promedio.
+    por_sucursal as (
+      select sucursal_id,
+             round(avg(ok::numeric / nullif(total, 0) * 100), 2) as promedio,
+             count(*)::int as evaluaciones
+        from por_evaluacion
+       where total > 0
+       group by sucursal_id
     )
-    select round(avg(ok::numeric / nullif(total, 0) * 100), 2),
-           count(*)::int
-      into v_promedio, v_evals
-      from por_evaluacion
-     where total > 0;
+    select d.promedio,
+           d.evaluaciones,
+           coalesce((
+             select jsonb_agg(
+                      jsonb_build_object(
+                        'id', ps.sucursal_id,
+                        'sucursal', coalesce(s.nombre, 'Departamento centralizado'),
+                        'promedio', ps.promedio,
+                        'evaluaciones', ps.evaluaciones
+                      )
+                      order by ps.promedio desc nulls last, ps.evaluaciones desc
+                    )
+               from por_sucursal ps
+               left join public.sucursales s on s.id = ps.sucursal_id
+           ), '[]'::jsonb)
+      into v_promedio, v_evals, v_sucursales
+      from del_periodo d;
 
     v_resultado := v_resultado || jsonb_build_object(
       v_ind.clave, jsonb_build_object(
         'promedio', v_promedio,
         'items', v_items,
-        'evaluaciones', coalesce(v_evals, 0)
+        'evaluaciones', coalesce(v_evals, 0),
+        'sucursales', v_sucursales
       )
     );
     v_items := 0;
     v_evals := 0;
     v_promedio := null;
+    v_sucursales := '[]'::jsonb;
   end loop;
 
   return v_resultado;

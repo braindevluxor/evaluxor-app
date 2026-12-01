@@ -150,4 +150,17 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('Automático')
     expect(pagina).toContain('detalleAutomatico')
   })
+
+  it('el punto automático se DESPLIEGA con el resultado por sucursal', () => {
+    // El botón en la fila y la fila extendida con la tabla por tienda.
+    expect(pagina).toContain('Por sucursal')
+    expect(pagina).toContain('aria-expanded={desplegado === i.clave}')
+    expect(pagina).toContain('Resultado por sucursal')
+    expect(pagina).toContain('sucursalesDelPeriodo')
+    // La RPC trae el desglose JUNTO con el promedio del período: una sola
+    // ida a la base, y las dos lecturas no pueden discordarse.
+    expect(sql).toContain("'sucursales', v_sucursales")
+    expect(sql).toContain('por_sucursal as (')
+    expect(datos).toContain('sucursales: {')
+  })
 })
