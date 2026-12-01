@@ -15,7 +15,7 @@ import { itemsEnOrdenJerarquico, hijosOrdenados } from '../lib/hierarchy'
 import { aplicarPermisosChecklist } from '../lib/permisosChecklist'
 import { raicesDeModulo } from '../lib/pasos'
 import { causaSubida, detalleTecnico, mensajeSubida } from '../lib/subida'
-import { fallasDeResponsable, etiquetaTipo, itemsProporcion, conciliacionTotal, conciliacionComparable, agruparPorDepartamento, esSinHablador, productosParaConciliar, totalesConciliacion, formatearMontoPerdida, colaboradorCumple, colaboradoresQueCuentan, esColaboradorRevisado, opcionesAplicablesColaborador, opcionesAplicablesUnidad, checkMarcado, opcionCumplida, responsablesDeOpcion, unidadCumple, valorPorResponsable, veredictoItem, formatearLastSync, formatearPrecioBase, montoSobranteConciliacion, perdidaGuardadaConciliacion, resumenPerdidaConciliacion, type ValorConciliacion, type ValorCumple, type ValorChecklist, type ValorListaColaboradores, type ValorUnidadChecklist, type VeredictoItem, type FallaResponsable } from '../lib/scoring'
+import { fallasDeResponsable, etiquetaTipo, itemsProporcion, conciliacionTotal, desgloseSku, conciliacionComparable, agruparPorDepartamento, esSinHablador, productosParaConciliar, totalesConciliacion, formatearMontoPerdida, colaboradorCumple, colaboradoresQueCuentan, esColaboradorRevisado, opcionesAplicablesColaborador, opcionesAplicablesUnidad, checkMarcado, opcionCumplida, responsablesDeOpcion, unidadCumple, valorPorResponsable, veredictoItem, formatearLastSync, formatearPrecioBase, montoSobranteConciliacion, perdidaGuardadaConciliacion, resumenPerdidaConciliacion, type ValorConciliacion, type ValorCumple, type ValorChecklist, type ValorListaColaboradores, type ValorUnidadChecklist, type VeredictoItem, type FallaResponsable } from '../lib/scoring'
 import { esColorHex, etiquetaDeCampo, formatearValorConsulta } from '../lib/data/apis'
 import type { Foto, Item, Opcion, SucursalOpcion } from '../lib/types'
 import { Badge, BOTON_CABECERA, Button, Card, InfoTooltip, Modal, ProgressBar, Skeleton, cn, colorFondoBadge } from '../components/ui'
@@ -442,7 +442,11 @@ export function ValorRespuesta({
               // El signo y no "sobran 3": el color del distintivo ya dice de qué
               // lado se fue, y con la palabra el número quedaba empujado al
               // borde de una columna que a lo que da es otro número.
-              signo: p.fisica > p.teorica ? '+' : '-'
+              //
+              // Sólo cuando HAY diferencia: si las dos cantidades son iguales el
+              // producto CONCILIA y ponerle '-' lo contaba como faltante (por eso
+              // el desglose daba faltantes + sobrantes = escaneados).
+              signo: p.fisica > p.teorica ? '+' : p.fisica < p.teorica ? '-' : null
             }
           : null
         return { p, indice: i, teorica, fisica, comparable, sinHablador, variacion, perdida, montoSobrante, descuadra: sinHablador || (comparable && p.fisica !== p.teorica) }
@@ -471,14 +475,24 @@ export function ValorRespuesta({
         .filter((grupo) => grupo.filas.length)
       const resumenPerdida = resumenPerdidaConciliacion(ps, contraDato)
       const totales = totalesConciliacion(ps)
-      // Desglose por SKU para la vista completa: cuántos escaneados, cuántos con
-      // faltante y cuántos con sobrante. El porcentaje va sobre el total escaneado
-      // (igual que la tasa de descuadre a la que reemplaza): faltantes + sobrantes
-      // cuadran con los descuadrados salvo los marcados "sin hablador".
-      const skuFaltantes = filas.filter((f) => f.variacion?.signo === '-').length
-      const skuSobrantes = filas.filter((f) => f.variacion?.signo === '+').length
-      const pctFaltantes = filas.length ? Math.round((skuFaltantes / filas.length) * 100) : 0
-      const pctSobrantes = filas.length ? Math.round((skuSobrantes / filas.length) * 100) : 0
+      // Desglose por SKU para la vista completa: CINCO cubetas que entre
+      // todas suman TODO lo escaneado —concilian, faltante, sobrante, sin
+      // datos y No Match—, con la MISMA función que usa el PDF. El porcentaje
+      // va sobre el total escaneado.
+      //
+      // Antes sólo se mostraban faltantes y sobrantes sobre el total, y como
+      // un SKU que cuadra caía en «faltante», la cuenta daba 100% aunque
+      // hubiera productos conciliados.
+      const desglose = desgloseSku(ps)
+      const pctDe = (n: number) => (desglose.escaneados ? Math.round((n / desglose.escaneados) * 100) : 0)
+      const lineaDesglose = [
+        `${desglose.escaneados} SKU escaneados`,
+        `${desglose.concilan} SKU concilian (${pctDe(desglose.concilan)}%)`,
+        `${desglose.faltantes} SKU con faltante (${pctDe(desglose.faltantes)}%)`,
+        `${desglose.sobrantes} SKU con sobrante (${pctDe(desglose.sobrantes)}%)`,
+        ...(desglose.sinDatos ? [`${desglose.sinDatos} SKU sin datos (${pctDe(desglose.sinDatos)}%)`] : []),
+        ...(desglose.noMatch ? [`${desglose.noMatch} SKU No Match (${pctDe(desglose.noMatch)}%)`] : [])
+      ].join(' | ')
       // Las fotos de evidencia están casadas a cada producto escaneado: la lista
       // es por SKU, no un bloque general donde no se sabría de qué evidencia se
       // trata. Solo las que se subieron (paths del bucket).
@@ -639,9 +653,7 @@ export function ValorRespuesta({
               {total != null ? ` · tasa de descuadre ${total}%` : ''}
             </p>
           ) : descuadrados > 0 ? (
-            <p className="text-sm text-slate-600">
-              {filas.length} SKU escaneados | {skuFaltantes} SKU con faltante ({pctFaltantes}%) | {skuSobrantes} SKU con sobrante ({pctSobrantes}%)
-            </p>
+            <p className="text-sm text-slate-600">{lineaDesglose}</p>
           ) : soloIncumplimientos ? (
             <p className="text-sm text-slate-600">
               {soloIncumplimientos ? `${descuadrados} producto(s) con descuadre` : `${filas.length} producto(s) escaneado(s) · `}

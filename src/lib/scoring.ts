@@ -754,6 +754,57 @@ export function conciliacionTotal(v: ValorConciliacion | null | undefined): numb
   return Math.round((sinCoincidir / escaneados.length) * 10000) / 100
 }
 
+/** Las cinco cubetas del desglose de SKU: entre todas suman TODO lo escaneado. */
+export interface DesgloseSku {
+  escaneados: number
+  /** Cuadran: física = teórica. */
+  concilan: number
+  /** Física por debajo de la teórica. */
+  faltantes: number
+  /** Física por encima de la teórica. */
+  sobrantes: number
+  /** Teórica o física sin número (y no marcado como No Match). */
+  sinDatos: number
+  /** Marcado «sin hablador»: no hay precio en la góndola que comparar. */
+  noMatch: number
+}
+
+/**
+ * EL DESGLOSE DE SKU que muestra el detalle de la evaluación.
+ *
+ * Por qué existe: el desglose viejo contaba sólo faltantes y sobrantes
+ * SOBRE EL TOTAL, y un SKU que cuadra caía en «faltante» (el signo de la
+ * variación era '-' cuando la diferencia era cero) — con 100 escaneados
+ * donde la mayoría cuadraba, la pantalla daba 84 con faltante + 16 con
+ * sobrante = 100%, como si nada conciliara.
+ *
+ * Las cinco cubetas de acá suman TODO lo escaneado y salen de
+ * `estadoConciliacion`, la MISMA función que usa el PDF: las dos vistas
+ * dicen exactamente lo mismo.
+ */
+export function desgloseSku(productos: readonly ProductoConciliacion[]): DesgloseSku {
+  const d: DesgloseSku = {
+    escaneados: productos.length,
+    concilan: 0,
+    faltantes: 0,
+    sobrantes: 0,
+    sinDatos: 0,
+    noMatch: 0
+  }
+  for (const p of productos) {
+    if (esSinHablador(p)) {
+      d.noMatch += 1
+      continue
+    }
+    const estado = estadoConciliacion(p)
+    if (estado === 'concilia') d.concilan += 1
+    else if (estado === 'falta') d.faltantes += 1
+    else if (estado === 'sobra') d.sobrantes += 1
+    else d.sinDatos += 1
+  }
+  return d
+}
+
 /** Los decimales con los que se muestra y se compara un monto de conciliación. */
 export const DECIMALES_PRECIO = 2
 

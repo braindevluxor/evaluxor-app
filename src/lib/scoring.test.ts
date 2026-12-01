@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { calcularPuntaje, valorBinario, proporcionChecklist, proporcionItem, proporcionListaColaboradores, pesoItem, fallasDeResponsable, estadoConciliacion, diferenciaConciliacion, ordenarConciliacion, totalesConciliacion, conciliacionPorcentaje, conciliacionTotal, esMatchConciliacion, totalConciliacion, conciliacionComparable, esSinHablador, incumplimientosPorResponsable, responsablesDeOpcion, agregarPuntaje, redondear3, valorPorResponsable, detallePorResponsable, referenciaConciliacion, tieneRespuesta, estaVacioItem, colaboradorCumple, colaboradoresQueCuentan, esColaboradorRevisado, esNoAplica, veredictoItem, unidadCumple, opcionesAplicablesUnidad, ETIQUETAS_TIPO, ETIQUETAS_CONTRA_DATO, montoPerdidaConciliacion, montoSobranteConciliacion, perdidaGuardadaConciliacion, guardarPerdidaConciliacion, resumenPerdidaConciliacion, agruparPorDepartamento, precioVenta, productosParaConciliar, truncarDecimales, formatearPrecioBase, formatearMontoPerdida, promedioPuntajesModulos } from './scoring'
+import { calcularPuntaje, valorBinario, proporcionChecklist, proporcionItem, proporcionListaColaboradores, pesoItem, fallasDeResponsable, estadoConciliacion, diferenciaConciliacion, ordenarConciliacion, totalesConciliacion, conciliacionPorcentaje, conciliacionTotal, esMatchConciliacion, totalConciliacion, conciliacionComparable, esSinHablador, desgloseSku, incumplimientosPorResponsable, responsablesDeOpcion, agregarPuntaje, redondear3, valorPorResponsable, detallePorResponsable, referenciaConciliacion, tieneRespuesta, estaVacioItem, colaboradorCumple, colaboradoresQueCuentan, esColaboradorRevisado, esNoAplica, veredictoItem, unidadCumple, opcionesAplicablesUnidad, ETIQUETAS_TIPO, ETIQUETAS_CONTRA_DATO, montoPerdidaConciliacion, montoSobranteConciliacion, perdidaGuardadaConciliacion, guardarPerdidaConciliacion, resumenPerdidaConciliacion, agruparPorDepartamento, precioVenta, productosParaConciliar, truncarDecimales, formatearPrecioBase, formatearMontoPerdida, promedioPuntajesModulos, type ProductoConciliacion } from './scoring'
 
 describe('orden de lectura de una conciliación', () => {
   const prod = (sku: string, teorica: number | null, fisica: number | null, finalBase?: number | null) => ({
@@ -955,6 +955,47 @@ it('conciliacion porcentaje: si pasa de 100 se resta el excedente, si no queda c
       expect(esSinHablador(sinHablador)).toBe(true)
       expect(esSinHablador(null)).toBe(false)
     })
+  })
+})
+
+describe('desgloseSku · el desglose del detalle no contradice al total', () => {
+  const p = (teorica: number, fisica: number): ProductoConciliacion => ({ sku: 'A', nombre: '', teorica, fisica })
+
+  it('las cinco cubetas suman TODO lo escaneado', () => {
+    const productos: ProductoConciliacion[] = [
+      p(5, 5), // concilia
+      p(5, 4), // falta
+      p(5, 6), // sobra
+      { sku: 'B', nombre: '', teorica: null, fisica: 4 }, // sin datos
+      { sku: 'C', nombre: '', teorica: 10, fisica: null, sinHablador: true } // No Match
+    ]
+    const d = desgloseSku(productos)
+    expect(d).toEqual({ escaneados: 5, concilan: 1, faltantes: 1, sobrantes: 1, sinDatos: 1, noMatch: 1 })
+    expect(d.concilan + d.faltantes + d.sobrantes + d.sinDatos + d.noMatch).toBe(d.escaneados)
+  })
+
+  it('un SKU que cuadra NO cae en faltante (el bug del 84 + 16 = 100)', () => {
+    // 100 escaneados: 84 cuadran y 16 sobran. El desglose viejo daba
+    // «84 con faltante + 16 con sobrante = 100%», como si nada conciliara.
+    const productos: ProductoConciliacion[] = [
+      ...Array.from({ length: 84 }, () => p(3, 3)),
+      ...Array.from({ length: 16 }, () => p(3, 4))
+    ]
+    const d = desgloseSku(productos)
+    expect(d.concilan).toBe(84)
+    expect(d.faltantes).toBe(0)
+    expect(d.sobrantes).toBe(16)
+    expect(d.concilan + d.faltantes + d.sobrantes).toBe(100)
+  })
+
+  it('los porcentajes del detalle salen sobre el total escaneado', () => {
+    const d = desgloseSku([p(1, 1), p(1, 1), p(1, 2), p(1, 0)])
+    expect(d.escaneados).toBe(4)
+    expect(Math.round((d.concilan / d.escaneados) * 100)).toBe(50)
+    expect(Math.round((d.faltantes / d.escaneados) * 100)).toBe(25)
+    expect(Math.round((d.sobrantes / d.escaneados) * 100)).toBe(25)
+    // Sin nada raro, las tres cubetas dan 100.
+    expect(Math.round((d.concilan / d.escaneados) * 100) + Math.round((d.faltantes / d.escaneados) * 100) + Math.round((d.sobrantes / d.escaneados) * 100)).toBe(100)
   })
 })
 
