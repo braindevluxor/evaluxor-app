@@ -54,6 +54,9 @@ const HelpdeskPage = lazy(() =>
 const AcuerdosPage = lazy(() =>
   import('./pages/acuerdos/AcuerdosComerciales').then((m) => ({ default: m.AcuerdosPage }))
 )
+// Cierres de indicadores: el corte mensual de un departamento para el pago
+// del bono. Los MISMOS dos roles que la RLS (`es_lider() or es_evaluador()`).
+const Cierres = lazy(() => import('./pages/Cierres').then((m) => ({ default: m.CierresPage })))
 // La página pública (/gran-cosecha.html) vista desde la consola: sólo el
 // Líder la abre —la misma cerradura que su item de menú y su RLS—.
 const GranCosechaPagina = lazy(() =>
@@ -390,6 +393,19 @@ function Rutas() {
                         element={
                           <RequireRol roles={['LIDER', 'COOR_ACU', 'AUD_EX']}>
                             <AcuerdosPage />
+                          </RequireRol>
+                        }
+                      />
+                      {/* Cierres de indicadores: el corte mensual de un
+                          departamento para el pago del bono. La misma terna
+                          que la RLS (`es_lider() or es_evaluador()`), y la
+                          vista también se puede vetar por persona desde
+                          Usuarios (clave `cierres`). */}
+                      <Route
+                        path="/cierres"
+                        element={
+                          <RequireRol roles={['LIDER', 'EVALUADOR']}>
+                            <Cierres />
                           </RequireRol>
                         }
                       />

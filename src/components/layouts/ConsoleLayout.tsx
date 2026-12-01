@@ -48,6 +48,13 @@ const enlaces: SeccionMenu[] = [
     { to: '/dashboard/responsables', label: 'Seguimiento por cargo', icon: <Users className="h-5 w-5" /> },
     { to: '/dashboard/historial', label: 'Historial', icon: <History className="h-5 w-5" /> }
   ], submenu: { label: 'Resultados', icon: <BarChart3 className="h-5 w-5" /> } },
+  // CIERRES DE INDICADORES: el corte mensual de un departamento para el pago
+  // del bono. Van los MISMOS dos roles que la RLS (`es_lider() or
+  // es_evaluador()`), y es un solo enlace, así que va como sección plana —
+  // sin submenú, igual que Soporte.
+  { seccion: 'Cierres', items: [
+    { to: '/cierres', label: 'Indicadores', icon: <ClipboardCheck className="h-5 w-5" />, roles: ['LIDER', 'EVALUADOR'] }
+  ]},
   // Gran Cosecha va en SU sección y no dentro de «Resultados»: es un concurso
   // al que entra toda la empresa (presentan los trabajadores, dan seguimiento
   // los jueces), no una pantalla de indicadores.
@@ -146,6 +153,10 @@ const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
   '/dashboard/historial': { titulo: 'Historial de evaluaciones', subtitulo: 'Programación, seguimiento y cierre de evaluaciones' },
   '/dashboard/comparativas': { titulo: 'Comparativas', subtitulo: 'Analiza el desempeño por evaluador, mes o sucursal' },
   '/dashboard/responsables': { titulo: 'Seguimiento por cargo', subtitulo: 'Nota promedio de cada responsable por sucursal' },
+  '/cierres': {
+    titulo: 'Cierres de indicadores',
+    subtitulo: 'Corte mensual de indicadores por departamento para el pago del bono'
+  },
   '/config/usuarios': { titulo: 'Usuarios', subtitulo: 'Gestión de roles y accesos' },
   '/config/unidades': { titulo: 'Unidades', subtitulo: 'Registro de sucursales y departamentos' },
   '/config/modulos': { titulo: 'Módulos', subtitulo: 'Configuración y explicación de cada módulo' },

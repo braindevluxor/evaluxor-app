@@ -5359,13 +5359,27 @@ create table if not exists public.usuario_vista (
   usuario_id uuid not null references public.profiles (id) on delete cascade,
   vista text not null check (vista in (
     'resultados', 'gran_cosecha', 'soporte', 'acuerdos',
-    'gestion', 'compensacion', 'menu_sucursal'
+    'gestion', 'compensacion', 'menu_sucursal', 'cierres'
   )),
   permitido boolean not null,
   updated_by uuid references public.profiles (id) on delete set null,
   updated_at timestamptz not null default now(),
   primary key (usuario_id, vista)
 );
+
+-- MIGRACIÓN: el `check` que trae el `create table if not exists` NO se toca
+-- en una tabla que ya existe, así que la lista de claves se reescribe con
+-- drop + add (el mismo patrón que `menu_productos_turnos_chk`). Sobre una
+-- tabla nueva reemplaza al que acaba de crear el `create table` y sobre una
+-- vieja agrega la clave nueva (`cierres`).
+alter table public.usuario_vista
+  drop constraint if exists usuario_vista_vista_check;
+alter table public.usuario_vista
+  add constraint usuario_vista_vista_check
+  check (vista in (
+    'resultados', 'gran_cosecha', 'soporte', 'acuerdos',
+    'gestion', 'compensacion', 'menu_sucursal', 'cierres'
+  ));
 
 -- La segunda mitad de la cerradura, igual que en el resto de los bloques: si
 -- un día el `grant all` de Supabase queda como única puerta, con el revoke la
@@ -5791,6 +5805,299 @@ end $$;
 -- RLS ejecuta la función con el rol que consulta.
 revoke execute on function public.puede_bonos() from public, anon;
 grant execute on function public.puede_bonos() to authenticated;
+
+-- Archivo consolidado: cierres-indicadores.sql
+-- ###########################################################################
+-- ============================================================================
+-- CIERRES DE INDICADORES: EL CORTE MENSUAL PARA EL PAGO DEL BONO
+--
+-- QUÉ ES
+-- -----
+-- Un cierre es el CORTE de un PERÍODO (un mes) de un DEPARTAMENTO: se
+-- declaran los porcentajes de SUS indicadores, se cierra, y la nota que sale
+-- de ahí se escribe en los pagos de bono de ese período y departamento.
+--
+-- LA REGLA DE CÁLCULO
+-- -------------------
+--   · cada indicador tiene un PESO —los pesos del departamento suman 100—
+--     y un OBJETIVO (el % mínimo para aprobar);
+--   · el % alcanzado se DECLARA a mano, punto por punto;
+--   · un punto APRUEBA cuando su % declarado llega a su objetivo;
+--   · la NOTA = suma de los PESOS de los puntos aprobados (0 a 100).
+--
+-- QUÉ SE GUARDA
+-- -------------
+--   · `cierre_indicador`: el CATÁLOGO por departamento (peso, objetivo,
+--     fuente EVALUACION o CSV, orden). Lo edita sólo el Líder desde la
+--     pantalla de Cierres; los seis de Inventario vienen precargados.
+--   · `cierre`: UNA fila por (período, departamento), con estado ABIERTO →
+--     CERRADO, quién lo cerró, cuándo y con qué nota.
+--   · `cierre_valor`: el % declarado de cada indicador de ese cierre.
+--
+-- UN CERRADO NO SE TOCA: un trigger rechaza cualquier cambio en la cabecera
+-- ni en los valores de un cierre CERRADO — es lo que hace que el respaldo del
+-- bono siga valiendo lo que valió el día que se cerró.
+--
+-- QUIÉN: LÍDER y EVALUADOR cargan y cierran (la misma cerradura
+-- `es_lider() or es_evaluador()`); el catálogo lo edita sólo el Líder.
+--
+-- POR QUÉ ESCRIBE EN `bonos_pago` UNA RPC
+-- ---------------------------------------
+-- La RLS de bonos es de `puede_bonos()` (Líder y Gerente TH): un EVALUADOR no
+-- podría tocarla. Y la nota tiene que salir de UN solo lugar, con los montos
+-- recalculados en la MISMA transacción que el cierre. Así que el cierre se
+-- cierra con `cerrar_indicadores`, SECURITY DEFINER, que calcula la nota,
+-- actualiza los pagos PENDIENTES de ese período y departamento y recién
+-- después marca la fila como CERRADA.
+--
+-- Aplicar en el SQL Editor de Supabase. Es idempotente.
+-- ============================================================================
+create table if not exists public.cierre_indicador (
+  id uuid primary key default gen_random_uuid(),
+  departamento text not null,
+  -- Clave corta y estable: es la que usa el cierre para traer el valor.
+  clave text not null,
+  nombre text not null,
+  -- De dónde sale el número: una evaluación del período o una importación.
+  fuente text not null check (fuente in ('EVALUACION', 'CSV')),
+  -- Los pesos de un departamento suman 100. Se guardan acá y no en el
+  -- código para que el Líder los pueda ajustar sin tocar el SQL.
+  peso numeric(5,2) not null default 0 check (peso >= 0 and peso <= 100),
+  -- El % mínimo que hay que declarar para que el punto apruebe.
+  objetivo numeric(5,2) not null default 100 check (objetivo > 0 and objetivo <= 100),
+  orden integer not null default 0,
+  activo boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (departamento, clave)
+);
+
+create table if not exists public.cierre (
+  id uuid primary key default gen_random_uuid(),
+  -- `2026-11`, el mismo formato que usa `bonos_pago.periodo`.
+  periodo text not null check (periodo ~ '^\d{4}-(0[1-9]|1[0-2])$'),
+  departamento text not null,
+  estado text not null default 'ABIERTO' check (estado in ('ABIERTO', 'CERRADO')),
+  -- La nota con la que se cerró: suma de los pesos de los puntos aprobados.
+  nota numeric(5,2) check (nota is null or (nota >= 0 and nota <= 100)),
+  cerrado_por uuid references public.profiles (id) on delete set null,
+  cerrado_en timestamptz,
+  created_by uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (periodo, departamento)
+);
+
+create table if not exists public.cierre_valor (
+  cierre_id uuid not null references public.cierre (id) on delete cascade,
+  indicador_id uuid not null references public.cierre_indicador (id) on delete cascade,
+  -- El % ALCANZADO declarado a mano, de 0 a 100.
+  porcentaje numeric(5,2) not null check (porcentaje >= 0 and porcentaje <= 100),
+  updated_at timestamptz not null default now(),
+  primary key (cierre_id, indicador_id)
+);
+
+create index if not exists idx_cierre_periodo on public.cierre (periodo, departamento);
+create index if not exists idx_cierre_indicador_depto on public.cierre_indicador (departamento, orden);
+
+-- La segunda mitad de la cerradura, igual que en los demás bloques: si un día
+-- el `grant all` de Supabase queda como única puerta, con el revoke estas
+-- tablas siguen cerradas para `anon`.
+revoke all on public.cierre_indicador from anon;
+revoke all on public.cierre from anon;
+revoke all on public.cierre_valor from anon;
+grant select, insert, update, delete on public.cierre_indicador to authenticated;
+grant select, insert, update, delete on public.cierre to authenticated;
+grant select, insert, update, delete on public.cierre_valor to authenticated;
+
+-- QUIÉN: LÍDER y EVALUADOR cargan y cierran; el CATÁLOGO sólo lo toca el
+-- Líder (mismo criterio que el resto de la configuración).
+alter table public.cierre_indicador enable row level security;
+alter table public.cierre enable row level security;
+alter table public.cierre_valor enable row level security;
+
+drop policy if exists cierre_indicador_select on public.cierre_indicador;
+create policy cierre_indicador_select on public.cierre_indicador
+  for select to authenticated
+  using (public.es_lider() or public.es_evaluador());
+
+drop policy if exists cierre_indicador_gestion on public.cierre_indicador;
+create policy cierre_indicador_gestion on public.cierre_indicador
+  for all to authenticated
+  using (public.es_lider())
+  with check (public.es_lider());
+
+drop policy if exists cierre_select on public.cierre;
+create policy cierre_select on public.cierre
+  for select to authenticated
+  using (public.es_lider() or public.es_evaluador());
+
+drop policy if exists cierre_gestion on public.cierre;
+create policy cierre_gestion on public.cierre
+  for all to authenticated
+  using (public.es_lider() or public.es_evaluador())
+  with check (public.es_lider() or public.es_evaluador());
+
+drop policy if exists cierre_valor_select on public.cierre_valor;
+create policy cierre_valor_select on public.cierre_valor
+  for select to authenticated
+  using (public.es_lider() or public.es_evaluador());
+
+drop policy if exists cierre_valor_gestion on public.cierre_valor;
+create policy cierre_valor_gestion on public.cierre_valor
+  for all to authenticated
+  using (public.es_lider() or public.es_evaluador())
+  with check (public.es_lider() or public.es_evaluador());
+
+-- UN CERRADO NO SE TOCA. La RLS deja escribir a Líder y Evaluador, así que
+-- quien protege el respaldo es ESTE trigger: cualquier insert, update o
+-- delete sobre una cabecera CERRADA o sobre sus valores se rechaza.
+-- (`security definer` para leer `cierre` sin que sus políticas se interpongan.)
+create or replace function public.cierre_cerrado()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  v_id uuid;
+  v_estado text;
+begin
+  if TG_TABLE_NAME = 'cierre' then
+    v_id := coalesce(new.id, old.id);
+  else
+    v_id := coalesce(new.cierre_id, old.cierre_id);
+  end if;
+  select estado into v_estado from public.cierre where id = v_id;
+  if v_estado = 'CERRADO' then
+    raise exception 'Ese cierre está cerrado: sus valores no se pueden modificar.';
+  end if;
+  return coalesce(new, old);
+end $$;
+
+-- Como el resto de los triggers del repo: fuera de PUBLIC (un `returns trigger`
+-- no se puede llamar por RPC, pero el revoke deja el aviso de la advisor limpio).
+revoke execute on function public.cierre_cerrado() from public;
+grant  execute on function public.cierre_cerrado() to authenticated;
+
+drop trigger if exists cierre_cerrado_abierta on public.cierre;
+create trigger cierre_cerrado_abierta
+  before update or delete on public.cierre
+  for each row execute function public.cierre_cerrado();
+
+drop trigger if exists cierre_valor_cerrado on public.cierre_valor;
+create trigger cierre_valor_cerrado
+  before insert or update or delete on public.cierre_valor
+  for each row execute function public.cierre_cerrado();
+
+-- EL CIERRE: calcula la nota, la escribe en los pagos y recién ahí marca la
+-- fila como CERRADA. Todo en UNA transacción: o se cierra con la nota
+-- aplicada, o no se cierra.
+create or replace function public.cerrar_indicadores(p_periodo text, p_departamento text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_cierre_id uuid;
+  v_nota numeric := 0;
+  v_faltantes int := 0;
+  v_pagos int := 0;
+begin
+  if not (public.es_lider() or public.es_evaluador()) then
+    raise exception 'No tenés permiso para cerrar indicadores.';
+  end if;
+
+  select id into v_cierre_id
+    from public.cierre
+   where periodo = p_periodo and departamento = p_departamento;
+  if v_cierre_id is null then
+    raise exception 'No existe el cierre de ese período para ese departamento.';
+  end if;
+  if exists (select 1 from public.cierre c where c.id = v_cierre_id and c.estado = 'CERRADO') then
+    raise exception 'Ese cierre ya está cerrado.';
+  end if;
+
+  -- Sin nada declarado no hay nota que aplicar: primero se cargan los pagos.
+  select count(*) into v_pagos
+    from public.bonos_pago
+   where periodo = p_periodo and departamento = p_departamento and estado = 'PENDIENTE';
+  if v_pagos = 0 then
+    raise exception 'No hay pagos de bono pendientes para ese período y departamento: generálos en Bonos antes de cerrar.';
+  end if;
+
+  -- Todos los indicadores activos del departamento tienen que tener valor.
+  select count(*) into v_faltantes
+    from public.cierre_indicador i
+   where i.departamento = p_departamento
+     and i.activo
+     and not exists (
+       select 1 from public.cierre_valor v
+        where v.cierre_id = v_cierre_id and v.indicador_id = i.id
+     );
+  if v_faltantes > 0 then
+    raise exception 'Faltan % indicador(es) por declarar.', v_faltantes;
+  end if;
+
+  -- LA NOTA: suma de los PESOS de los puntos aprobados (declarado >= objetivo).
+  select coalesce(sum(i.peso), 0) into v_nota
+    from public.cierre_indicador i
+    join public.cierre_valor v on v.cierre_id = v_cierre_id and v.indicador_id = i.id
+   where i.departamento = p_departamento
+     and i.activo
+     and v.porcentaje >= i.objetivo;
+
+  -- La nota a los pagos PENDIENTES de ese período y departamento, con la
+  -- MISMA regla que usa la app (`montoACobrar`): por debajo de la nota
+  -- mínima no se paga nada.
+  update public.bonos_pago
+     set nota = v_nota,
+         monto = case when v_nota >= nota_minima
+                      then round(monto_base * v_nota / 100, 2)
+                      else 0 end,
+         updated_at = now()
+   where periodo = p_periodo
+     and departamento = p_departamento
+     and estado = 'PENDIENTE';
+
+  -- Recién al final se cierra: mientras tanto los valores siguen editables.
+  update public.cierre
+     set estado = 'CERRADO',
+         nota = v_nota,
+         cerrado_por = auth.uid(),
+         cerrado_en = now(),
+         updated_at = now()
+   where id = v_cierre_id;
+
+  return jsonb_build_object('nota', v_nota, 'pagos', v_pagos);
+end $$;
+
+-- Sólo con sesión (la llama la pantalla de Cierres) y nunca por RPC anónima.
+revoke execute on function public.cerrar_indicadores(text, text) from public, anon;
+grant  execute on function public.cerrar_indicadores(text, text) to authenticated;
+
+-- CUÁNTOS PAGOS RECIBIRÍAN LA NOTA: la pantalla lo pregunta ANTES de cerrar
+-- para poder avisar («generá los pagos primero»). `security definer` porque la
+-- RLS de bonos (`puede_bonos`) no deja leer esa tabla a un EVALUADOR, que sí
+-- puede cerrar.
+create or replace function public.cierre_pagos_pendientes(p_periodo text, p_departamento text)
+returns integer language sql stable security definer set search_path = public as $$
+  select count(*)::int
+    from public.bonos_pago
+   where periodo = p_periodo
+     and departamento = p_departamento
+     and estado = 'PENDIENTE';
+$$;
+
+revoke execute on function public.cierre_pagos_pendientes(text, text) from public, anon;
+grant  execute on function public.cierre_pagos_pendientes(text, text) to authenticated;
+
+-- LOS SEIS DE INVENTARIO, precargados. Los pesos suman 100 y los objetivos
+-- son un PARTIDA DE EJEMPLO: el Líder los ajusta desde la pantalla de Cierres
+-- (`on conflict do nothing` deja lo que ya esté cargado).
+insert into public.cierre_indicador (departamento, clave, nombre, fuente, peso, objetivo, orden)
+values
+  ('Inventario', 'conciliacion_inventario', 'Conciliación del inventario por sucursal en el período evaluado', 'EVALUACION', 25, 95, 1),
+  ('Inventario', 'saldos_negativos', 'Saldos negativos', 'CSV', 15, 95, 2),
+  ('Inventario', 'conciliacion_devoluciones', 'Conciliación de devoluciones por sucursal', 'EVALUACION', 20, 95, 3),
+  ('Inventario', 'devoluciones_25_dias', 'Devoluciones con más de 25 días sin entregar', 'CSV', 15, 95, 4),
+  ('Inventario', 'conciliacion_botes', 'Conciliación de los botes', 'EVALUACION', 15, 95, 5),
+  ('Inventario', 'transferencias_abiertas', 'Transferencias abiertas', 'CSV', 10, 95, 6)
+on conflict (departamento, clave) do nothing;
+-- ###########################################################################
 
 -- Archivo consolidado: nomina-trabajadores.sql
 -- ###########################################################################

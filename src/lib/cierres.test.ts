@@ -1,0 +1,134 @@
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { notaDeCierre, type CierreIndicador } from './data/cierres'
+import { VISTAS_MENU, vistaDeRuta } from './data/accesos'
+
+function fuente(rel: string): string {
+  return readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
+}
+
+const pagina = fuente('../pages/Cierres.tsx')
+const datos = fuente('./data/cierres.ts')
+const consola = fuente('../components/layouts/ConsoleLayout.tsx')
+const app = fuente('../App.tsx')
+const sql = fuente('../../supabase/schema.sql')
+
+/** Tres puntos de mentira: 25 + 15 + 60 = 100. */
+const indicadores: CierreIndicador[] = [
+  { id: 'i1', departamento: 'Inventario', clave: 'conciliacion', nombre: 'Conciliación', fuente: 'EVALUACION', peso: 25, objetivo: 95, orden: 1, activo: true },
+  { id: 'i2', departamento: 'Inventario', clave: 'saldos', nombre: 'Saldos negativos', fuente: 'CSV', peso: 15, objetivo: 100, orden: 2, activo: true },
+  { id: 'i3', departamento: 'Inventario', clave: 'botes', nombre: 'Botes', fuente: 'EVALUACION', peso: 60, objetivo: 95, orden: 3, activo: true }
+]
+
+/** Los valores declarados, por CLAVE (que es como los guarda la pantalla). */
+function declarados(valores: Record<string, number>): Record<string, number> {
+  const mapa: Record<string, number> = {}
+  for (const i of indicadores) if (valores[i.clave] !== undefined) mapa[i.id] = valores[i.clave]
+  return mapa
+}
+
+describe('cierres · la regla de la nota', () => {
+  it('suma los PESOS de los puntos que llegan a su objetivo', () => {
+    // Los tres llegan: 25 + 15 + 60 = 100.
+    const r = notaDeCierre(indicadores, declarados({ conciliacion: 100, saldos: 100, botes: 95 }))
+    expect(r).toMatchObject({ nota: 100, aprobados: 3, faltantes: 0, pesosTotal: 100 })
+
+    // Sólo los que llegan: la conciliación (25) y los botes (60).
+    const parcial = notaDeCierre(indicadores, declarados({ conciliacion: 95, saldos: 99, botes: 96 }))
+    expect(parcial).toMatchObject({ nota: 85, aprobados: 2 })
+    // El de saldos quedó en 99 con objetivo 100: no aporta su peso.
+    expect(parcial.nota).not.toBe(100)
+  })
+
+  it('un punto SIN DECLARAR no aprueba ni desaprueba: es faltante', () => {
+    const r = notaDeCierre(indicadores, declarados({ conciliacion: 100, saldos: 100 }))
+    expect(r.faltantes).toBe(1)
+    expect(r.nota).toBe(40)
+    expect(r.aprobados).toBe(2)
+  })
+
+  it('un campo en blanco o inválido no aprueba por accidente', () => {
+    // NaN es lo que llega de un campo vacío o con una letra.
+    expect(notaDeCierre(indicadores, { ...declarados({ conciliacion: 100 }), i2: Number.NaN }).faltantes).toBe(2)
+    expect(notaDeCierre(indicadores, {}).faltantes).toBe(3)
+    // Un cero declarado SÍ está declarado (y no aprueba si el objetivo es mayor).
+    const cero = notaDeCierre(indicadores, declarados({ conciliacion: 0, saldos: 100, botes: 95 }))
+    expect(cero.faltantes).toBe(0)
+    // La conciliación declaró cero (objetivo 95) y no aporta; los otros dos
+    // sí: 15 + 60.
+    expect(cero.nota).toBe(75)
+  })
+
+  it('la suma de los pesos se muestra para poder exigir que dé 100', () => {
+    expect(notaDeCierre(indicadores, {}).pesosTotal).toBe(100)
+    const rotos = indicadores.map((i) => (i.clave === 'botes' ? { ...i, peso: 10 } : i))
+    expect(notaDeCierre(rotos, {}).pesosTotal).toBe(50)
+    // Los inactivos no cuentan ni en la nota ni en la suma.
+    const sinBotes = indicadores.map((i) => (i.clave === 'botes' ? { ...i, activo: false } : i))
+    expect(notaDeCierre(sinBotes, {}).pesosTotal).toBe(40)
+  })
+})
+
+describe('cierres · dónde vive', () => {
+  it('tiene sección en el menú, ruta propia y se puede vetar por persona', () => {
+    expect(consola).toContain("to: '/cierres'")
+    expect(consola).toContain("roles: ['LIDER', 'EVALUADOR']")
+    expect(consola).toContain("'/cierres': {")
+    expect(app).toContain('path="/cierres"')
+    // Los MISMOS dos roles que la RLS del bloque.
+    expect(app).toMatch(/path="\/cierres"[\s\S]{0,200}roles=\{\[\s*'LIDER',\s*'EVALUADOR'\s*\]/)
+    // La clave de acceso, para poder vetar la sección desde Usuarios.
+    expect(vistaDeRuta('/cierres')).toBe('cierres')
+    expect(VISTAS_MENU.map((v) => v.clave)).toContain('cierres')
+  })
+
+  it('la pantalla declara punto por punto, muestra la nota y la aplica al cerrar', () => {
+    expect(pagina).toContain('notaDeCierre')
+    expect(pagina).toContain('Cerrar y aplicar al bono')
+    expect(pagina).toContain('cerrarCierre')
+    // Antes de cerrar pregunta cuántos pagos recibirían la nota.
+    expect(pagina).toContain('pagosPendientesDe')
+    expect(pagina).toContain('No hay pagos de bono pendientes')
+    // Y no deja cerrar con puntos sin declarar.
+    expect(pagina).toContain('faltan para poder cerrar')
+    // Los pesos y objetivos los edita sólo el Líder.
+    expect(pagina).toContain('guardarPesoObjetivo')
+    expect(pagina).toContain("puedeEditarPesos = rol === 'LIDER'")
+    // La misma cerradura que la RLS.
+    expect(pagina).toContain('puedeEvaluar(rol)')
+  })
+
+  it('el SQL trae el bloque, los seis de Inventario y la RPC que escribe la nota', () => {
+    expect(sql).toContain('Archivo consolidado: cierres-indicadores.sql')
+    // La regla vive en la base, no sólo en la pantalla.
+    expect(sql).toContain('create or replace function public.cerrar_indicadores(p_periodo text, p_departamento text)')
+    expect(sql).toContain('create or replace function public.cierre_pagos_pendientes(p_periodo text, p_departamento text)')
+    // El trigger que hace que un cerrado no se toque.
+    expect(sql).toContain('create trigger cierre_cerrado_abierta')
+    expect(sql).toContain('create trigger cierre_valor_cerrado')
+    // Los seis puntos, con sus fuentes y pesos que suman 100.
+    for (const clave of [
+      'conciliacion_inventario',
+      'saldos_negativos',
+      'conciliacion_devoluciones',
+      'devoluciones_25_dias',
+      'conciliacion_botes',
+      'transferencias_abiertas'
+    ]) {
+      expect(sql, clave).toContain(`'${clave}'`)
+    }
+    // Y la nota a los pagos del período y departamento.
+    expect(sql).toContain('and departamento = p_departamento')
+    expect(sql).toContain("and estado = 'PENDIENTE'")
+  })
+
+  it('los datos cargan y guardan por la RLS del bloque, no por una tabla abierta', () => {
+    expect(datos).toContain(".from('cierre')")
+    expect(datos).toContain(".from('cierre_valor')")
+    expect(datos).toContain(".from('cierre_indicador')")
+    // El cierre va por RPC: es la única que puede tocar `bonos_pago`.
+    expect(datos).toContain("supabase.rpc('cerrar_indicadores'")
+    expect(datos).toContain("supabase.rpc('cierre_pagos_pendientes'")
+  })
+})

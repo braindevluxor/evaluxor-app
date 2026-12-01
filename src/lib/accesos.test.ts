@@ -61,9 +61,10 @@ describe('accesos · la regla', () => {
     expect(datos).toContain('export function vistaDeRuta')
   })
 
-  it('las claves del menú son exactamente las siete que nombra la base', () => {
+  it('las claves del menú son exactamente las ocho que nombra la base', () => {
     expect(VISTAS_MENU.map((v) => v.clave)).toEqual([
       'resultados',
+      'cierres',
       'gran_cosecha',
       'soporte',
       'acuerdos',

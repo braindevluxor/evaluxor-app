@@ -56,6 +56,20 @@ Los datos viven en `supabase/schema.sql`, bloque `bonos.sql` (tablas `bonos_carg
 
 **Nómina espejo**: los ocupantes se leen de la tabla `trabajadores_nomina` —el registro **crudo** de la API, porque la normalización (activo, área, estado) vive sólo en el cliente—, que refresca la Edge Function `actualizar-nomina` todos los días a las 05:00 con `pg_cron` + `pg_net`. Si la tabla está vacía (o el bloque no está aplicado) la app cae a la API en vivo, y la pantalla avisa de dónde salió la nómina, cuánto hace que se actualizó y ofrece «Actualizar ahora». Si una tienda no responde, **sus filas no se borran**: se queda el último estado bueno. Para programarlo: habilitar `pg_cron` y `pg_net` (Database → Extensions), desplegar la función, aplicar el bloque `nomina-trabajadores.sql`, cargar la configuración y llamar `select public.programar_nomina_cron();` (el detalle está en la cabecera del bloque).
 
+## Cierres de indicadores
+
+Corte **mensual** de los indicadores de un departamento para el pago del bono: ruta `/cierres`, sección **Cierres** del menú lateral, para `LIDER` y `EVALUADOR` — los mismos dos que la RLS (`es_lider() or es_evaluador()`), y se puede vetar por persona desde Usuarios como cualquier otra sección.
+
+**La regla**: cada indicador tiene un **peso** (los del departamento suman **100**) y un **objetivo** (% mínimo para aprobar); el % alcanzado se **declara a mano**, punto por punto. Un punto **aprueba** cuando su % declarado llega a su objetivo y la **nota = suma de los pesos de los puntos aprobados**.
+
+Al **cerrar**, esa nota se escribe en los `bonos_pago` **PENDIENTES** de ese período y departamento —con la misma regla de la nota mínima que usa Bonos, así que un cargo con umbral 70 paga `monto × nota / 100` y con 69 no paga nada— y los valores quedan **sin poder modificarse**: un trigger lo rechaza en la base, y la RPC no se vuelve a correr. Todo pasa en **una sola transacción**: o se cierra con la nota aplicada, o no se cierra.
+
+**Se empieza con Inventario**, con sus seis puntos precargados en el SQL: Conciliación del inventario por sucursal en el período (Evaluación) · Saldos negativos (CSV) · Conciliación de devoluciones por sucursal (Evaluación) · Devoluciones con más de 25 días sin entregar (CSV) · Conciliación de los botes (Evaluación) · Transferencias abiertas (CSV). **Los pesos y objetivos son de partida** (25/15/20/15/15/10 y 95%): se editan desde la pantalla con «Pesos y objetivos», sólo para el Líder.
+
+La pantalla avisa de las tres cosas que impiden cerrar: que los pesos **no sumen 100**, que **falte algún punto** por declarar y que **no haya pagos** generados para ese período y departamento (la cuenta va por RPC porque la RLS de bonos no deja leer esa tabla a un Evaluador, que sí cierra).
+
+Los datos viven en `supabase/schema.sql`, bloque `cierres-indicadores.sql` (tablas `cierre_indicador`, `cierre` y `cierre_valor`, el trigger `cierre_cerrado` y las RPC `cerrar_indicadores` y `cierre_pagos_pendientes`). Se pega en el SQL Editor y es idempotente.
+
 ## Acuerdos comerciales
 
 Módulo en el menú lateral (sección **Comercial**, ruta `/acuerdos`) para `COOR_ACU`, `AUD_EX` y `LÍDER` (que **sólo ve**): sus cinco vistas —Dashboard, Planos, Proveedores, Calendario y Historial— cuelgan de un **submenú desplegable «Acuerdos comerciales»**, que nace abierto cuando el menú está parado en alguna de ellas. Además, el detalle de **un proveedor** abre en su propia ruta (`/acuerdos/proveedores/:id`). (La vista **Acuerdos** —la lista— ya no existe: el alta y la gestión pasaron al Historial y su URL vieja, `/acuerdos/acuerdos`, redirige a `/acuerdos/historial`.)

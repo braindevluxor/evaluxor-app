@@ -1,0 +1,494 @@
+import { useCallback, useEffect, useState } from 'react'
+import { CalendarCheck, Lock, Pencil } from 'lucide-react'
+import { avisar } from '../lib/aviso'
+import { useAuth } from '../context/AuthContext'
+import { puedeEvaluar } from '../lib/roles'
+import { etiquetaPeriodo, periodosRecientes, periodoDe } from '../lib/data/bonos'
+import {
+  abrirCierre,
+  cerrarCierre,
+  guardarPesoObjetivo,
+  guardarValor,
+  listarCierre,
+  listarDepartamentosCierre,
+  listarIndicadores,
+  notaDeCierre,
+  pagosPendientesDe,
+  type Cierre,
+  type CierreIndicador
+} from '../lib/data/cierres'
+import { Badge, Button, Confirmar, EmptyState, Select, SkeletonFilas, cn } from '../components/ui'
+
+/** El porcentaje escrito en un campo: 0 a 100 o vacío. */
+function leerPorcentaje(texto: string): number | null {
+  const t = texto.trim().replace(',', '.')
+  if (t === '') return null
+  const n = Number(t)
+  if (!Number.isFinite(n) || n < 0 || n > 100) return null
+  return Math.round(n * 100) / 100
+}
+
+/**
+ * CIERRES DE INDICADORES
+ * ----------------------
+ * El corte MENSUAL de indicadores de un departamento para el pago del bono:
+ * se declaran los porcentajes de sus puntos, se cierra, y la nota sale hacia
+ * los `bonos_pago` de ese período y departamento.
+ *
+ * LA REGLA (la misma en la base, en `cerrar_indicadores`): cada indicador
+ * tiene un PESO —los del departamento suman 100— y un OBJETIVO; un punto
+ * APRUEBA cuando el % declarado llega a su objetivo, y la NOTA es la suma de
+ * los PESOS de los aprobados.
+ *
+ * Quién entra: LÍDER y EVALUADOR (`puedeEvaluar`, la misma cerradura que la
+ * RLS). Los PESOS y OBJETIVOS los edita sólo el Líder.
+ *
+ * Empezamos con el departamento de Inventario, con sus seis puntos ya
+ * precargados en el SQL.
+ */
+export function CierresPage() {
+  const { profile } = useAuth()
+  const rol = profile?.rol ?? 'SIN_ROL'
+  /** Líder y Evaluador cargan y cierran: la misma cerradura que la RLS. */
+  const puedeCerrar = puedeEvaluar(rol)
+  /** El catálogo de pesos y objetivos es del Líder, como el resto de la config. */
+  const puedeEditarPesos = rol === 'LIDER'
+
+  const [periodo, setPeriodo] = useState(() => periodoDe(new Date(), 'MENSUAL'))
+  const [departamentos, setDepartamentos] = useState<string[]>([])
+  const [departamento, setDepartamento] = useState('')
+  const [indicadores, setIndicadores] = useState<CierreIndicador[]>([])
+  const [cierre, setCierre] = useState<Cierre | null>(null)
+  /** Los % declarados, por `indicador_id`. Crudo para poder escribir en el campo. */
+  const [valores, setValores] = useState<Record<string, string>>({})
+  /** Cuántos pagos PENDIENTES recibirían la nota (null = todavía no se sabe). */
+  const [pagos, setPagos] = useState<number | null>(null)
+  const [cargando, setCargando] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [abriendo, setAbriendo] = useState(false)
+  const [cerrando, setCerrando] = useState(false)
+  const [confirmando, setConfirmando] = useState(false)
+  const [editandoPesos, setEditandoPesos] = useState(false)
+
+  /** Los departamentos que tienen indicadores: con eso se elige el corte. */
+  useEffect(() => {
+    void listarDepartamentosCierre()
+      .then((lista) => {
+        setDepartamentos(lista)
+        setDepartamento((actual) => actual || lista[0] || '')
+      })
+      .catch(() => {
+        // Sin catálogo (bloque sin aplicar) no hay nada que cortar: se avisa
+        // recién al cargar los indicadores, que es donde se nota.
+        setDepartamentos([])
+      })
+  }, [])
+
+  const cargar = useCallback(async (p: string, d: string) => {
+    if (!d) {
+      setCierre(null)
+      setIndicadores([])
+      setValores({})
+      setCargando(false)
+      return
+    }
+    setCargando(true)
+    setError(null)
+    try {
+      const [inds, estado] = await Promise.all([listarIndicadores(d), listarCierre(p, d)])
+      setIndicadores(inds)
+      setCierre(estado.cierre)
+      const crudo: Record<string, string> = {}
+      for (const [id, valor] of Object.entries(estado.valores)) crudo[id] = String(valor)
+      setValores(crudo)
+      // Los pagos son un dato aparte: si la RPC no existe todavía (bloque
+      // sin aplicar), la pantalla se sigue pudiendo usar para declarar.
+      try {
+        setPagos(await pagosPendientesDe(p, d))
+      } catch {
+        setPagos(null)
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo cargar el cierre.')
+    } finally {
+      setCargando(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void cargar(periodo, departamento)
+  }, [periodo, departamento, cargar])
+
+  /** La nota en vivo: la MISMA cuenta que hace la base al cerrar. */
+  const numeros = Object.fromEntries(
+    Object.entries(valores).map(([id, texto]) => [id, leerPorcentaje(texto) ?? Number.NaN])
+  )
+  const nota = notaDeCierre(indicadores, numeros)
+  const cerrado = cierre?.estado === 'CERRADO'
+
+  /**
+   * Declara el % de un punto: el estado local se mueve con cada tecla y se
+   * persiste al salir del campo. Un cierre CERRADO no deja escribir — lo
+   * corta el trigger de la base— y el error se avisa.
+   */
+  const declarar = async (indicador: CierreIndicador, texto: string) => {
+    const anterior = valores[indicador.id]
+    setValores((v) => ({ ...v, [indicador.id]: texto }))
+    if (!cierre) return
+    const numero = leerPorcentaje(texto)
+    if (texto.trim() !== '' && numero === null) return // sigue escribiendo
+    try {
+      await guardarValor(cierre.id, indicador.id, numero)
+    } catch (e) {
+      setValores((v) => ({ ...v, [indicador.id]: anterior }))
+      avisar(e instanceof Error ? e.message : 'No se pudo guardar el porcentaje.', 'error')
+      await cargar(periodo, departamento)
+    }
+  }
+
+  /** Abre el corte del período y departamento. */
+  const abrir = async () => {
+    if (!departamento) return
+    setAbriendo(true)
+    try {
+      await abrirCierre(periodo, departamento)
+      await cargar(periodo, departamento)
+      avisar(`Cierre de ${etiquetaPeriodo(periodo)} abierto.`)
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo abrir el cierre.', 'error')
+    } finally {
+      setAbriendo(false)
+    }
+  }
+
+  /**
+   * EL CIERRE: antes de preguntar se cuenta cuántos pagos recibirían la nota
+   * —si no hay ninguno, cerrar no tendría a quién pagarle— y se muestra la
+   * nota que va a salir.
+   */
+  const pedirCierre = async () => {
+    if (!cierre) return
+    if (nota.faltantes > 0) {
+      avisar(`Faltan ${nota.faltantes} indicador${nota.faltantes === 1 ? '' : 'es'} por declarar.`, 'aviso')
+      return
+    }
+    if ((pagos ?? 0) === 0) {
+      avisar('No hay pagos de bono pendientes para ese período y departamento: generálos en Bonos antes de cerrar.', 'aviso')
+      return
+    }
+    setConfirmando(true)
+  }
+
+  const cerrar = async () => {
+    // `cerrando` también es el candado contra el doble clic: la segunda
+    // llamada llegaría a la base con el cierre ya cerrado.
+    if (!cierre || cerrando) return
+    setCerrando(true)
+    try {
+      const r = await cerrarCierre(periodo, departamento)
+      setConfirmando(false)
+      await cargar(periodo, departamento)
+      avisar(`Cerrado con nota ${r.nota}. Se aplicó a ${r.pagos} pago${r.pagos === 1 ? '' : 's'}.`)
+    } catch (e) {
+      setConfirmando(false)
+      avisar(e instanceof Error ? e.message : 'No se pudo cerrar el cierre.', 'error')
+    } finally {
+      setCerrando(false)
+    }
+  }
+
+  /** Peso y objetivo de un punto: sólo el Líder, y sólo mientras edita. */
+  const guardarPeso = async (indicador: CierreIndicador, campo: 'peso' | 'objetivo', texto: string) => {
+    const numero = Number(texto.replace(',', '.'))
+    if (!Number.isFinite(numero) || numero < 0 || numero > 100) {
+      avisar(`${campo === 'peso' ? 'El peso' : 'El objetivo'} va de 0 a 100.`, 'aviso')
+      await cargar(periodo, departamento)
+      return
+    }
+    const redondeado = Math.round(numero * 100) / 100
+    const siguiente = { ...indicador, [campo]: redondeado } as CierreIndicador
+    setIndicadores((lista) => lista.map((i) => (i.id === indicador.id ? siguiente : i)))
+    try {
+      await guardarPesoObjetivo(siguiente)
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo guardar el peso.', 'error')
+      // Se reviene recargando: es la única fuente de verdad.
+      await cargar(periodo, departamento)
+    }
+  }
+
+  const periodos = periodosRecientes('MENSUAL')
+
+  if (!departamentos.length && !cargando) {
+    return (
+      <div className="mx-auto max-w-3xl">
+        <EmptyState
+          title="Sin indicadores cargados"
+          subtitle="Todavía no hay ningún departamento con indicadores. Aplicá supabase/schema.sql (bloque cierres-indicadores.sql) para cargar los seis de Inventario."
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* EL CORTE: período y departamento. Con eso se decide QUÉ cierre se pinta. */}
+      <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <label className="block">
+          <span className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-400">Período</span>
+          <Select value={periodo} onChange={(e) => setPeriodo(e.target.value)} aria-label="Período del cierre">
+            {periodos.map((p) => (
+              <option key={p} value={p}>
+                {etiquetaPeriodo(p)}
+              </option>
+            ))}
+          </Select>
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-400">Departamento</span>
+          <Select
+            value={departamento}
+            onChange={(e) => setDepartamento(e.target.value)}
+            aria-label="Departamento del cierre"
+          >
+            {departamentos.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </Select>
+        </label>
+
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {cierre ? (
+            <>
+              <Badge color={cerrado ? 2 : 1}>{cerrado ? 'Cerrado' : 'Abierto'}</Badge>
+              {cerrado && cierre.cerrado_en ? (
+                <span className="text-xs text-slate-500">
+                  {fechaCorta(cierre.cerrado_en.slice(0, 10))} · nota {cierre.nota ?? '—'}
+                </span>
+              ) : null}
+              {!cerrado && puedeCerrar ? (
+                <Button onClick={() => void pedirCierre()}>
+                  <Lock className="h-4 w-4" /> Cerrar y aplicar al bono
+                </Button>
+              ) : null}
+            </>
+          ) : puedeCerrar ? (
+            <Button onClick={() => void abrir()} disabled={abriendo || !departamento}>
+              <CalendarCheck className="h-4 w-4" /> Abrir cierre de {etiquetaPeriodo(periodo)}
+            </Button>
+          ) : null}
+        </div>
+      </div>
+
+      {error ? (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{error}</div>
+      ) : null}
+
+      {cargando ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4">
+          <SkeletonFilas n={6} />
+        </div>
+      ) : !cierre ? (
+        <EmptyState
+          title={`Sin cierre para ${etiquetaPeriodo(periodo)}`}
+          subtitle={
+            puedeCerrar
+              ? 'Abrí el corte de ese período para declarar los porcentajes de cada punto.'
+              : 'Todavía no se abrió el corte de ese período.'
+          }
+        />
+      ) : (
+        <>
+          {/* NOTA EN VIVO: la misma cuenta que corre la base al cerrar. */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <span className="block text-xs font-semibold text-slate-500">Nota del cierre</span>
+              <p
+                className={cn(
+                  'mt-1 text-2xl font-extrabold tabular-nums',
+                  cerrado ? 'text-emerald-600' : 'text-primary-700'
+                )}
+              >
+                {cerrado ? cierre.nota ?? '—' : nota.nota}
+              </p>
+              <p className="text-[11px] text-slate-500">suma de los puntos aprobados</p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <span className="block text-xs font-semibold text-slate-500">Puntos aprobados</span>
+              <p className="mt-1 text-2xl font-extrabold tabular-nums text-slate-900">
+                {nota.aprobados} / {indicadores.length}
+              </p>
+              <p className="text-[11px] text-slate-500">declarado ≥ objetivo</p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <span className="block text-xs font-semibold text-slate-500">Sin declarar</span>
+              <p
+                className={cn(
+                  'mt-1 text-2xl font-extrabold tabular-nums',
+                  nota.faltantes ? 'text-amber-600' : 'text-slate-900'
+                )}
+              >
+                {nota.faltantes}
+              </p>
+              <p className="text-[11px] text-slate-500">
+                {nota.faltantes ? 'faltan para poder cerrar' : 'todo declarado'}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <span className="block text-xs font-semibold text-slate-500">Pagos que reciben la nota</span>
+              <p
+                className={cn(
+                  'mt-1 text-2xl font-extrabold tabular-nums',
+                  pagos ? 'text-slate-900' : 'text-amber-600'
+                )}
+              >
+                {pagos ?? '—'}
+              </p>
+              <p className="text-[11px] text-slate-500">pendientes en {etiquetaPeriodo(periodo)}</p>
+            </div>
+          </div>
+
+          {/* Los pesos tienen que sumar 100: si no, la nota no significa nada. */}
+          {nota.pesosTotal !== 100 ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+              Los pesos suman {nota.pesosTotal} y deberían sumar 100.{' '}
+              {puedeEditarPesos ? 'Ajustalos con «Pesos y objetivos».' : 'Pedile al Líder que los ajuste.'}
+            </div>
+          ) : null}
+
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+              <h3 className="text-sm font-bold text-slate-800">Indicadores de {departamento}</h3>
+              {puedeEditarPesos && !cerrado ? (
+                <Button variant="ghost" onClick={() => setEditandoPesos((v) => !v)}>
+                  <Pencil className="h-4 w-4" /> {editandoPesos ? 'Listo' : 'Pesos y objetivos'}
+                </Button>
+              ) : null}
+            </div>
+            <table className="w-full min-w-[820px] text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-left text-xs font-bold uppercase tracking-wide text-slate-400">
+                  <th className="px-4 py-3">Punto</th>
+                  <th className="px-4 py-3">Fuente</th>
+                  <th className="px-4 py-3 text-right">Peso</th>
+                  <th className="px-4 py-3 text-right">Objetivo</th>
+                  <th className="px-4 py-3 text-right">% declarado</th>
+                  <th className="px-4 py-3">Resultado</th>
+                </tr>
+              </thead>
+              <tbody>
+                {indicadores.map((i) => {
+                  const crudo = valores[i.id] ?? ''
+                  const numero = leerPorcentaje(crudo)
+                  const aprobado = numero !== null && numero >= i.objetivo
+                  const sinDeclarar = numero === null
+                  return (
+                    <tr key={i.id} className="border-t border-slate-100">
+                      <td className="px-4 py-3">
+                        <span className="block font-semibold text-slate-800">{i.nombre}</span>
+                        <span className="block text-[11px] text-slate-400">{i.clave}</span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <Badge color={i.fuente === 'EVALUACION' ? 5 : 3}>
+                          {i.fuente === 'EVALUACION' ? 'Evaluación' : 'Importación CSV'}
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {editandoPesos && puedeEditarPesos && !cerrado ? (
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            step={0.5}
+                            defaultValue={i.peso}
+                            aria-label={`Peso de ${i.nombre}`}
+                            onBlur={(e) => void guardarPeso(i, 'peso', e.target.value)}
+                            className="w-20 rounded-lg border border-slate-200 px-2 py-1 text-right text-xs font-bold tabular-nums focus:border-primary focus:outline-none"
+                          />
+                        ) : (
+                          <span className="font-bold text-slate-700">{i.peso}</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {editandoPesos && puedeEditarPesos && !cerrado ? (
+                          <input
+                            type="number"
+                            min={0.5}
+                            max={100}
+                            step={0.5}
+                            defaultValue={i.objetivo}
+                            aria-label={`Objetivo de ${i.nombre}`}
+                            onBlur={(e) => void guardarPeso(i, 'objetivo', e.target.value)}
+                            className="w-20 rounded-lg border border-slate-200 px-2 py-1 text-right text-xs font-bold tabular-nums focus:border-primary focus:outline-none"
+                          />
+                        ) : (
+                          <span className="text-slate-600">{i.objetivo}%</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {cerrado ? (
+                          <span className="font-bold tabular-nums text-slate-800">{crudo || '—'}</span>
+                        ) : (
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            step={0.5}
+                            inputMode="decimal"
+                            value={crudo}
+                            placeholder="—"
+                            aria-label={`Porcentaje declarado de ${i.nombre}`}
+                            onChange={(e) => {
+                              const texto = e.target.value
+                              setValores((v) => ({ ...v, [i.id]: texto }))
+                            }}
+                            onBlur={(e) => void declarar(i, e.target.value)}
+                            disabled={!puedeCerrar}
+                            className="w-24 rounded-lg border border-slate-200 px-2 py-1 text-right text-xs font-bold tabular-nums focus:border-primary focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
+                          />
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        {sinDeclarar ? (
+                          <Badge color={0}>Sin declarar</Badge>
+                        ) : aprobado ? (
+                          <Badge color={2}>Aprobado</Badge>
+                        ) : (
+                          <Badge color={4}>No aprueba</Badge>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <p className="text-[11px] leading-relaxed text-slate-500">
+            La nota es la suma de los <b>pesos</b> de los puntos cuyo porcentaje declarado llega a su{' '}
+            <b>objetivo</b>. Al cerrar se escribe en los pagos de bono <b>pendientes</b> de{' '}
+            {departamento} en {etiquetaPeriodo(periodo)} —con la misma regla de la nota mínima que usa
+            Bonos— y los valores dejan de poder modificarse.
+          </p>
+        </>
+      )}
+
+      <Confirmar
+        open={confirmando}
+        texto={`¿Cerrar el cierre de ${departamento} en ${etiquetaPeriodo(periodo)} con nota ${nota.nota}? Se escribirá en ${pagos ?? 0} pago(s) pendiente(s) de ese período y departamento, y los indicadores quedarán sin poder modificarse.`}
+        textoConfirmar="Cerrar y aplicar"
+        onConfirm={() => void cerrar()}
+        onCancel={() => setConfirmando(false)}
+      />
+    </div>
+  )
+}
+
+/** `2026-11-30T12:00` → `30/11/2026`. */
+function fechaCorta(iso: string): string {
+  if (!iso) return '—'
+  const [a, m, d] = iso.split('-')
+  return `${d}/${m}/${a}`
+}

@@ -25,6 +25,7 @@ export interface VistaMenu {
 
 export const VISTAS_MENU: VistaMenu[] = [
   { clave: 'resultados', nombre: 'Resultados', detalle: 'Indicadores, seguimiento por cargo e historial de evaluaciones' },
+  { clave: 'cierres', nombre: 'Cierres', detalle: 'Corte mensual de indicadores por departamento para el pago del bono' },
   { clave: 'gran_cosecha', nombre: 'Gran Cosecha', detalle: 'Proyectos del concurso y su página pública' },
   { clave: 'soporte', nombre: 'Mesa de Ayuda', detalle: 'Reportar casos de soporte y ver los de tu tienda' },
   { clave: 'acuerdos', nombre: 'Acuerdos comerciales', detalle: 'Planos, proveedores, calendario e historial' },
@@ -46,6 +47,7 @@ export function vistaDeRuta(ruta: string): string {
   if (ruta.startsWith('/dashboard')) return 'resultados'
   if (ruta.startsWith('/gran-cosecha')) return 'gran_cosecha'
   if (ruta.startsWith('/helpdesk')) return 'soporte'
+  if (ruta.startsWith('/cierres')) return 'cierres'
   if (ruta.startsWith('/acuerdos')) return 'acuerdos'
   if (ruta.startsWith('/config/bonos')) return 'compensacion'
   if (ruta === '/menu-editor') return 'menu_sucursal'

@@ -1,0 +1,234 @@
+import { supabase } from '../supabase'
+
+/**
+ * CIERRES DE INDICADORES
+ * ----------------------
+ * El corte mensual de indicadores de un departamento para el pago del bono.
+ * La regla vive en la base (`cerrar_indicadores`, en `schema.sql`) porque es
+ * la que escribe la nota en `bonos_pago`; acá está la MISMA cuenta para
+ * previsualizarla mientras se declara, punto por punto.
+ *
+ * LA REGLA: cada indicador tiene un PESO (los del departamento suman 100) y
+ * un OBJETIVO; un punto APRUEBA cuando el % declarado llega a su objetivo, y
+ * la NOTA es la suma de los PESOS de los aprobados.
+ */
+
+/** Una fila del catálogo de indicadores de un departamento. */
+export interface CierreIndicador {
+  id: string
+  departamento: string
+  /** Clave corta y estable: es la que usa la pantalla para cruzar valores. */
+  clave: string
+  nombre: string
+  /** De dónde sale el número: una evaluación del período o una importación. */
+  fuente: 'EVALUACION' | 'CSV'
+  /** Peso del punto en la nota (los del departamento suman 100). */
+  peso: number
+  /** % mínimo que hay que declarar para que apruebe. */
+  objetivo: number
+  orden: number
+  activo: boolean
+}
+
+/** El corte de un período y departamento. */
+export interface Cierre {
+  id: string
+  /** `2026-11`, el mismo formato que `bonos_pago.periodo`. */
+  periodo: string
+  departamento: string
+  estado: 'ABIERTO' | 'CERRADO'
+  /** La nota con la que se cerró (null mientras está abierto). */
+  nota: number | null
+  cerrado_en: string | null
+}
+
+/** Lo que dice la pantalla mientras se declara. */
+export interface NotaCierre {
+  /** Suma de los pesos de los puntos aprobados (0 a 100). */
+  nota: number
+  aprobados: number
+  /** Indicadores activos que todavía no tienen porcentaje. */
+  faltantes: number
+  /** Suma de los pesos: tiene que dar 100 para que la nota tenga sentido. */
+  pesosTotal: number
+}
+
+/**
+ * LA REGLA, en el cliente: suma de los PESOS de los puntos cuyo porcentaje
+ * declarado llega a su objetivo. Es la misma que corre la base al cerrar —
+ * si alguna vez difieren, manda la base, que es la que escribe la nota.
+ */
+export function notaDeCierre(
+  indicadores: readonly CierreIndicador[],
+  valores: Record<string, number>
+): NotaCierre {
+  const activos = indicadores.filter((i) => i.activo)
+  let nota = 0
+  let aprobados = 0
+  let faltantes = 0
+  for (const i of activos) {
+    // La clave es el ID del indicador: es la misma con la que la pantalla
+    // guarda los valores (viene de `cierre_valor.indicador_id`).
+    const valor = valores[i.id]
+    // Vacío o inválido = SIN DECLARAR, no "declaró cero": un campo en blanco
+    // no puede aprobar ni desaprobar un punto por accidente.
+    if (valor === undefined || valor === null || Number.isNaN(valor)) {
+      faltantes += 1
+      continue
+    }
+    if (valor >= i.objetivo) {
+      nota += Number(i.peso) || 0
+      aprobados += 1
+    }
+  }
+  return {
+    nota: Math.round(nota * 100) / 100,
+    aprobados,
+    faltantes,
+    pesosTotal: Math.round(activos.reduce((s, i) => s + (Number(i.peso) || 0), 0) * 100) / 100
+  }
+}
+
+/** Los departamentos que tienen indicadores cargados (para el selector). */
+export async function listarDepartamentosCierre(): Promise<string[]> {
+  const { data, error } = await supabase
+    .from('cierre_indicador')
+    .select('departamento')
+    .eq('activo', true)
+    .order('departamento')
+  if (error) throw error
+  return [...new Set((data ?? []).map((f) => (f as { departamento: string }).departamento))]
+}
+
+/** El catálogo de un departamento, en su orden. */
+export async function listarIndicadores(departamento: string): Promise<CierreIndicador[]> {
+  const { data, error } = await supabase
+    .from('cierre_indicador')
+    .select('id, departamento, clave, nombre, fuente, peso, objetivo, orden, activo')
+    .eq('departamento', departamento)
+    .eq('activo', true)
+    .order('orden')
+  if (error) throw error
+  return (data ?? []) as CierreIndicador[]
+}
+
+/**
+ * Peso y objetivo de un punto: lo edita sólo el Líder (RLS
+ * `cierre_indicador_gestion`), desde la pantalla de Cierres.
+ */
+export async function guardarPesoObjetivo(
+  indicador: Pick<CierreIndicador, 'id' | 'peso' | 'objetivo'>
+): Promise<void> {
+  const { error } = await supabase
+    .from('cierre_indicador')
+    .update({ peso: indicador.peso, objetivo: indicador.objetivo, updated_at: new Date().toISOString() })
+    .eq('id', indicador.id)
+  if (error) throw error
+}
+
+/**
+ * El cierre de un período y departamento: la cabecera con sus valores.
+ * `cierre` null = todavía no se abrió ese corte.
+ */
+export async function listarCierre(
+  periodo: string,
+  departamento: string
+): Promise<{ cierre: Cierre | null; valores: Record<string, number> }> {
+  const { data, error } = await supabase
+    .from('cierre')
+    .select('*, valores:cierre_valor(indicador_id, porcentaje)')
+    .eq('periodo', periodo)
+    .eq('departamento', departamento)
+    .maybeSingle()
+  if (error) throw error
+  if (!data) return { cierre: null, valores: {} }
+  const fila = data as Cierre & { valores: { indicador_id: string; porcentaje: number }[] | null }
+  const valores: Record<string, number> = {}
+  for (const v of fila.valores ?? []) valores[v.indicador_id] = Number(v.porcentaje)
+  const cierre: Cierre = {
+    id: fila.id,
+    periodo: fila.periodo,
+    departamento: fila.departamento,
+    estado: fila.estado,
+    nota: fila.nota,
+    cerrado_en: fila.cerrado_en
+  }
+  return { cierre, valores }
+}
+
+/** Abre el corte de un período y departamento (una fila por pareja). */
+export async function abrirCierre(periodo: string, departamento: string): Promise<Cierre> {
+  const { data, error } = await supabase
+    .from('cierre')
+    .upsert({ periodo, departamento }, { onConflict: 'periodo,departamento' })
+    .select()
+    .single()
+  if (error) throw error
+  return data as Cierre
+}
+
+/**
+ * El % declarado de un punto. `null` lo borra (vuelve a «sin declarar»).
+ * Un cierre CERRADO no deja escribir: lo corta el trigger `cierre_cerrado`.
+ */
+export async function guardarValor(
+  cierreId: string,
+  indicadorId: string,
+  porcentaje: number | null
+): Promise<void> {
+  if (porcentaje === null) {
+    const { error } = await supabase
+      .from('cierre_valor')
+      .delete()
+      .eq('cierre_id', cierreId)
+      .eq('indicador_id', indicadorId)
+    if (error) throw error
+    return
+  }
+  const { error } = await supabase
+    .from('cierre_valor')
+    .upsert(
+      { cierre_id: cierreId, indicador_id: indicadorId, porcentaje, updated_at: new Date().toISOString() },
+      { onConflict: 'cierre_id,indicador_id' }
+    )
+  if (error) throw error
+}
+
+/**
+ * Cuántos pagos PENDIENTES de ese período y departamento recibirían la nota.
+ * Se pregunta ANTES de cerrar para poder avisar; va por RPC porque la RLS de
+ * bonos (`puede_bonos`) no deja leer esa tabla a un EVALUADOR, que sí cierra.
+ */
+export async function pagosPendientesDe(periodo: string, departamento: string): Promise<number> {
+  const { data, error } = await supabase.rpc('cierre_pagos_pendientes', {
+    p_periodo: periodo,
+    p_departamento: departamento
+  })
+  if (error) throw error
+  return Number(data ?? 0)
+}
+
+/**
+ * EL CIERRE: calcula la nota en la base, la escribe en los pagos PENDIENTES
+ * de ese período y departamento y recién ahí marca la fila como CERRADA —
+ * todo en una transacción. Si falta un indicador o no hay pagos, la base
+ * tira el error y no se cierra nada.
+ */
+export async function cerrarCierre(
+  periodo: string,
+  departamento: string
+): Promise<{ nota: number; pagos: number }> {
+  const { data, error } = await supabase.rpc('cerrar_indicadores', {
+    p_periodo: periodo,
+    p_departamento: departamento
+  })
+  if (error) throw new Error(mensajeDeError(error.message))
+  const r = (data ?? {}) as { nota?: number; pagos?: number }
+  return { nota: Number(r.nota ?? 0), pagos: Number(r.pagos ?? 0) }
+}
+
+/** El mensaje de la base, sin el prefijo técnico que a veces trae PostgREST. */
+function mensajeDeError(mensaje: string): string {
+  const limpio = mensaje.replace(/^[^\s]+\([^)]*\):\s*/, '').trim()
+  return limpio || 'No se pudo cerrar el cierre.'
+}
