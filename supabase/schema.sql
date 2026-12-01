@@ -6132,12 +6132,16 @@ update public.cierre_indicador
 -- vacío o «No aplica» no entra, así una tienda con dos evaluaciones donde una
 -- está en blanco cuenta UNA, no dos.
 --
--- PASO 2 (por sucursal): el promedio de las evaluaciones de cada tienda.
+-- PASO 2 (por sucursal): el promedio de las evaluaciones de cada tienda y LOS
+-- SKU SUMADOS en sus cinco cubetas —conciliados, faltantes, sobrantes, sin
+-- datos y No Match (`desgloseSku` de la app), que entre todas suman lo
+-- escaneado—. Los conteos SÍ se suman; los porcentajes no.
 --
 -- PASO 3 (el del período): EL PROMEDIO DE ESA LISTA DE SUCURSALES, que es el
 -- número que muestra la pantalla y el que va a la nota —cada tienda pesa lo
--- mismo, aunque una tenga una evaluación y otra cinco—. Todo redondeado a 2
--- decimales; si no hay ninguna tienda con datos, el promedio sale en null.
+-- mismo, aunque una tenga una evaluación y otra cinco—, y la SUMA de los SKU
+-- de todas las tiendas. Todo redondeado a 2 decimales; si no hay ninguna
+-- tienda con datos, el promedio sale en null.
 --
 -- `security definer` a propósito: la RLS de evaluaciones deja a un EVALUADOR
 -- viendo sólo las de sus módulos asignados, y el promedio tiene que ser el
@@ -6152,6 +6156,7 @@ declare
   v_evals int := 0;
   v_promedio numeric := null;
   v_sucursales jsonb := '[]'::jsonb;
+  v_sku jsonb := '{}'::jsonb;
 begin
   if not (public.es_lider() or public.es_evaluador()) then
     raise exception 'No tenés permiso para leer los indicadores.';
@@ -6180,7 +6185,14 @@ begin
 
     if v_items = 0 then
       v_resultado := v_resultado || jsonb_build_object(
-        v_ind.clave, jsonb_build_object('promedio', null, 'items', 0, 'evaluaciones', 0, 'sucursales', '[]'::jsonb)
+        v_ind.clave, jsonb_build_object(
+          'promedio', null, 'items', 0, 'evaluaciones', 0,
+          'sku', jsonb_build_object(
+            'escaneados', 0, 'conciliados', 0, 'faltantes', 0,
+            'sobrantes', 0, 'sinDatos', 0, 'noMatch', 0
+          ),
+          'sucursales', '[]'::jsonb
+        )
       );
       continue;
     end if;
@@ -6219,7 +6231,32 @@ begin
                  and jsonb_typeof(p.pro -> 'teorica') = 'number'
                  and jsonb_typeof(p.pro -> 'fisica') = 'number'
                  and (p.pro ->> 'fisica')::numeric = (p.pro ->> 'teorica')::numeric
-             ) as ok
+             ) as ok,
+             -- LAS CINCO CUBETAS DEL DESGLOSE (`desgloseSku` de la app), con la
+             -- MISMA regla: «sin hablador» va a su cubeta y no se compara; sin
+             -- los dos números es «sin datos»; con los dos números, física
+             -- menor = falta, mayor = sobra, igual = concilia. Entre todas
+             -- suman TODO lo escaneado.
+             count(*) filter (
+               where coalesce((p.pro ->> 'sinHablador')::boolean, false) = false
+                 and jsonb_typeof(p.pro -> 'teorica') = 'number'
+                 and jsonb_typeof(p.pro -> 'fisica') = 'number'
+                 and (p.pro ->> 'fisica')::numeric < (p.pro ->> 'teorica')::numeric
+             ) as faltantes,
+             count(*) filter (
+               where coalesce((p.pro ->> 'sinHablador')::boolean, false) = false
+                 and jsonb_typeof(p.pro -> 'teorica') = 'number'
+                 and jsonb_typeof(p.pro -> 'fisica') = 'number'
+                 and (p.pro ->> 'fisica')::numeric > (p.pro ->> 'teorica')::numeric
+             ) as sobrantes,
+             count(*) filter (
+               where coalesce((p.pro ->> 'sinHablador')::boolean, false) = false
+                 and not (jsonb_typeof(p.pro -> 'teorica') = 'number'
+                      and jsonb_typeof(p.pro -> 'fisica') = 'number')
+             ) as sin_datos,
+             count(*) filter (
+               where coalesce((p.pro ->> 'sinHablador')::boolean, false) = true
+             ) as no_match
         from productos p
         join public.evaluaciones e on e.id = p.evaluacion_id
        group by p.evaluacion_id, e.sucursal_id
@@ -6234,12 +6271,19 @@ begin
               ) > 0
     ),
     -- POR SUCURSAL: el promedio de cada tienda con su cantidad de
-    -- evaluaciones. Una evaluación de departamento (sin sucursal) entra como
+    -- evaluaciones y LOS SKU SUMADOS (los conteos sí se suman, no se
+    -- promedian). Una evaluación de departamento (sin sucursal) entra como
     -- «Departamento», para que el listado cuente todas.
     por_sucursal as (
       select sucursal_id,
              round(avg(ok::numeric / nullif(total, 0) * 100), 2) as promedio,
-             count(*)::int as evaluaciones
+             count(*)::int as evaluaciones,
+             sum(total)::int as escaneados,
+             sum(ok)::int as conciliados,
+             sum(faltantes)::int as faltantes,
+             sum(sobrantes)::int as sobrantes,
+             sum(sin_datos)::int as sin_datos,
+             sum(no_match)::int as no_match
         from por_evaluacion
        where total > 0
        group by sucursal_id
@@ -6247,28 +6291,51 @@ begin
     -- EL PERÍODO: el PROMEDIO DE ESA LISTA —cada tienda pesa lo mismo—, que
     -- es el número que muestra el punto y el que va a la nota. NO es el
     -- promedio de todas las evaluaciones individuales: si una tienda tiene
-    -- una sola evaluación, pesa lo mismo que otra con cinco.
+    -- una sola evaluación, pesa lo mismo que otra con cinco. Los SKU, en
+    -- cambio, son la SUMA de las tiendas.
     del_periodo as (
       select round(avg(promedio), 2) as promedio,
-             sum(evaluaciones)::int as evaluaciones
+             sum(evaluaciones)::int as evaluaciones,
+             sum(escaneados)::int as escaneados,
+             sum(conciliados)::int as conciliados,
+             sum(faltantes)::int as faltantes,
+             sum(sobrantes)::int as sobrantes,
+             sum(sin_datos)::int as sin_datos,
+             sum(no_match)::int as no_match
         from por_sucursal
     )
     select d.promedio,
            d.evaluaciones,
+           jsonb_build_object(
+             'escaneados', coalesce(d.escaneados, 0),
+             'conciliados', coalesce(d.conciliados, 0),
+             'faltantes', coalesce(d.faltantes, 0),
+             'sobrantes', coalesce(d.sobrantes, 0),
+             'sinDatos', coalesce(d.sin_datos, 0),
+             'noMatch', coalesce(d.no_match, 0)
+           ),
            coalesce((
              select jsonb_agg(
                       jsonb_build_object(
                         'id', ps.sucursal_id,
                         'sucursal', coalesce(s.nombre, 'Departamento centralizado'),
                         'promedio', ps.promedio,
-                        'evaluaciones', ps.evaluaciones
+                        'evaluaciones', ps.evaluaciones,
+                        'sku', jsonb_build_object(
+                          'escaneados', ps.escaneados,
+                          'conciliados', ps.conciliados,
+                          'faltantes', ps.faltantes,
+                          'sobrantes', ps.sobrantes,
+                          'sinDatos', ps.sin_datos,
+                          'noMatch', ps.no_match
+                        )
                       )
                       order by ps.promedio desc nulls last, ps.evaluaciones desc
                     )
                from por_sucursal ps
                left join public.sucursales s on s.id = ps.sucursal_id
            ), '[]'::jsonb)
-      into v_promedio, v_evals, v_sucursales
+      into v_promedio, v_evals, v_sku, v_sucursales
       from del_periodo d;
 
     v_resultado := v_resultado || jsonb_build_object(
@@ -6276,12 +6343,14 @@ begin
         'promedio', v_promedio,
         'items', v_items,
         'evaluaciones', coalesce(v_evals, 0),
+        'sku', v_sku,
         'sucursales', v_sucursales
       )
     );
     v_items := 0;
     v_evals := 0;
     v_promedio := null;
+    v_sku := '{}'::jsonb;
     v_sucursales := '[]'::jsonb;
   end loop;
 

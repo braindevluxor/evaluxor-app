@@ -37,6 +37,26 @@ export interface CierreIndicador {
   activo: boolean
 }
 
+/**
+ * Los SKU de un punto de conciliación, en las CINCO cubetas de
+ * `desgloseSku` (`scoring.ts`): entre todas suman TODO lo escaneado, así el
+ * número que muestra la pantalla y el de la base son el mismo.
+ */
+export interface SkuConciliacion {
+  /** Todo lo escaneado (en el período o en la tienda). */
+  escaneados: number
+  /** Cuadran: física = teórica. */
+  conciliados: number
+  /** Física por debajo de la teórica. */
+  faltantes: number
+  /** Física por encima de la teórica. */
+  sobrantes: number
+  /** Teórica o física sin número (no se pueden comparar). */
+  sinDatos: number
+  /** Marcado «sin hablador»: no hay precio en la góndola que comparar. */
+  noMatch: number
+}
+
 /** El promedio de un punto con origen automático en un período. */
 export interface PromedioAutomatico {
   /** (Match / Total SKU) × 100 por tienda y, en total, el PROMEDIO SIMPLE de
@@ -48,6 +68,8 @@ export interface PromedioAutomatico {
    *  marcadas «No aplica» no cuentan (una tienda con dos evaluaciones y una
    *  sola con datos cuenta UNA). */
   evaluaciones: number
+  /** Los SKU SUMADOS de todas las tiendas (los conteos sí se suman). */
+  sku: SkuConciliacion
   /**
    * EL MISMO promedio, desarmado POR SUCURSAL: es lo que despliega la
    * pantalla para ver quién jala y quién no. Las evaluaciones de departamento
@@ -59,6 +81,8 @@ export interface PromedioAutomatico {
     sucursal: string
     promedio: number | null
     evaluaciones: number
+    /** Los SKU de ESA tienda, en las cinco cubetas. */
+    sku: SkuConciliacion
   }[]
 }
 

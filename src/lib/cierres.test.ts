@@ -162,6 +162,15 @@ describe('cierres · dónde vive', () => {
     expect(sql).toContain("'sucursales', v_sucursales")
     expect(sql).toContain('por_sucursal as (')
     expect(datos).toContain('sucursales: {')
+    // El desglose por tienda trae LOS SKU en sus cinco cubetas (la MISMA
+    // regla que `desgloseSku` de la app) y la pantalla los pinta.
+    expect(sql).toContain("'conciliados', ps.conciliados")
+    expect(sql).toContain("'sku', v_sku")
+    expect(pagina).toContain('SKU escaneados')
+    expect(pagina).toContain('Conciliados')
+    expect(pagina).toContain('Sobrantes')
+    expect(pagina).toContain('Faltantes')
+    expect(pagina).toContain('celdaSku')
     // Y aclara el criterio: el total es el PROMEDIO SIMPLE de la lista de
     // tiendas (cada una pesa lo mismo) — así lo calcula la RPC.
     expect(pagina).toContain('Total del período')

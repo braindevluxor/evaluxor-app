@@ -31,6 +31,19 @@ function leerPorcentaje(texto: string): number | null {
 }
 
 /**
+ * Una celda de conteo de SKU en el desglose por sucursal.
+ *
+ * `undefined` = la RPC todavía no trae ese desglose (bloque viejo sin
+ * aplicar): se muestra «—» en vez de inventar un cero que haría pensar que
+ * no se escaneó nada.
+ */
+function celdaSku(n: number | undefined) {
+  return (
+    <td className="py-1.5 pr-4 text-right font-semibold tabular-nums text-slate-700">{n ?? '—'}</td>
+  )
+}
+
+/**
  * CIERRES DE INDICADORES
  * ----------------------
  * El corte MENSUAL de indicadores de un departamento para el pago del bono:
@@ -561,75 +574,90 @@ export function CierresPage() {
                                 Sin evaluaciones con datos del ítem en el período.
                               </p>
                             ) : (
-                              <table className="w-full text-xs">
-                                <thead>
-                                  <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
-                                    <th className="py-1 pr-4">Sucursal</th>
-                                    <th className="py-1 pr-4 text-right">Evaluaciones con datos</th>
-                                    <th className="py-1 pr-4 text-right">Conciliación</th>
-                                    <th className="py-1 text-right">Resultado</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {/* EL TOTAL DEL PERÍODO, primero y con el
-                                      MISMO número que muestra el punto: es el
-                                      PROMEDIO SIMPLE de la lista de abajo
-                                      —cada sucursal pesa lo mismo, aunque
-                                      tenga una evaluación o cinco—, que es lo
-                                      que pide el cierre. */}
-                                  <tr className="border-b-2 border-slate-300">
-                                    <td className="py-1.5 pr-4 font-black text-slate-900">Total del período</td>
-                                    <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
-                                      {prom?.evaluaciones ?? 0}
-                                    </td>
-                                    <td className="py-1.5 pr-4 text-right font-black tabular-nums text-slate-900">
-                                      {prom?.promedio ?? '—'}%
-                                    </td>
-                                    <td className="py-1.5 text-right">
-                                      {prom?.promedio == null ? (
-                                        <Badge color={0}>Sin datos</Badge>
-                                      ) : prom.promedio >= i.objetivo ? (
-                                        <Badge color={2}>Aprueba</Badge>
-                                      ) : (
-                                        <Badge color={4}>No aprueba</Badge>
-                                      )}
-                                    </td>
-                                  </tr>
-                                  {sucursalesDelPeriodo.map((s) => {
-                                    const pct = s.promedio
-                                    const apruebaDeLaSucursal = pct !== null && pct >= i.objetivo
-                                    return (
-                                      <tr key={s.id ?? s.sucursal} className="border-t border-slate-100">
-                                        <td className="py-1.5 pr-4 font-semibold text-slate-700">{s.sucursal}</td>
-                                        <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
-                                          {s.evaluaciones}
-                                        </td>
-                                        <td
-                                          className={cn(
-                                            'py-1.5 pr-4 text-right font-bold tabular-nums',
-                                            pct === null
-                                              ? 'text-slate-400'
-                                              : apruebaDeLaSucursal
-                                                ? 'text-emerald-600'
-                                                : 'text-red-600'
-                                          )}
-                                        >
-                                          {pct === null ? '—' : `${pct}%`}
-                                        </td>
-                                        <td className="py-1.5 text-right">
-                                          {pct === null ? (
-                                            <Badge color={0}>Sin datos</Badge>
-                                          ) : apruebaDeLaSucursal ? (
-                                            <Badge color={2}>Aprueba</Badge>
-                                          ) : (
-                                            <Badge color={4}>No aprueba</Badge>
-                                          )}
-                                        </td>
-                                      </tr>
-                                    )
-                                  })}
-                                </tbody>
-                              </table>
+                              <div className="-mx-1 overflow-x-auto px-1">
+                                <table className="w-full min-w-[700px] text-xs">
+                                  <thead>
+                                    <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+                                      <th className="py-1 pr-4">Sucursal</th>
+                                      <th className="py-1 pr-4 text-right">Evaluaciones con datos</th>
+                                      <th className="py-1 pr-4 text-right">SKU escaneados</th>
+                                      <th className="py-1 pr-4 text-right">Conciliados</th>
+                                      <th className="py-1 pr-4 text-right">Sobrantes</th>
+                                      <th className="py-1 pr-4 text-right">Faltantes</th>
+                                      <th className="py-1 pr-4 text-right">Conciliación</th>
+                                      <th className="py-1 text-right">Resultado</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {/* EL TOTAL DEL PERÍODO, primero y con el
+                                        MISMO número que muestra el punto: es el
+                                        PROMEDIO SIMPLE de la lista de abajo
+                                        —cada sucursal pesa lo mismo, aunque
+                                        tenga una evaluación o cinco—, que es lo
+                                        que pide el cierre. Los SKU, en cambio,
+                                        son la SUMA de las tiendas. */}
+                                    <tr className="border-b-2 border-slate-300">
+                                      <td className="py-1.5 pr-4 font-black text-slate-900">Total del período</td>
+                                      <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                        {prom?.evaluaciones ?? 0}
+                                      </td>
+                                      {celdaSku(prom?.sku?.escaneados)}
+                                      {celdaSku(prom?.sku?.conciliados)}
+                                      {celdaSku(prom?.sku?.sobrantes)}
+                                      {celdaSku(prom?.sku?.faltantes)}
+                                      <td className="py-1.5 pr-4 text-right font-black tabular-nums text-slate-900">
+                                        {prom?.promedio ?? '—'}%
+                                      </td>
+                                      <td className="py-1.5 text-right">
+                                        {prom?.promedio == null ? (
+                                          <Badge color={0}>Sin datos</Badge>
+                                        ) : prom.promedio >= i.objetivo ? (
+                                          <Badge color={2}>Aprueba</Badge>
+                                        ) : (
+                                          <Badge color={4}>No aprueba</Badge>
+                                        )}
+                                      </td>
+                                    </tr>
+                                    {sucursalesDelPeriodo.map((s) => {
+                                      const pct = s.promedio
+                                      const apruebaDeLaSucursal = pct !== null && pct >= i.objetivo
+                                      return (
+                                        <tr key={s.id ?? s.sucursal} className="border-t border-slate-100">
+                                          <td className="py-1.5 pr-4 font-semibold text-slate-700">{s.sucursal}</td>
+                                          <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                            {s.evaluaciones}
+                                          </td>
+                                          {celdaSku(s.sku?.escaneados)}
+                                          {celdaSku(s.sku?.conciliados)}
+                                          {celdaSku(s.sku?.sobrantes)}
+                                          {celdaSku(s.sku?.faltantes)}
+                                          <td
+                                            className={cn(
+                                              'py-1.5 pr-4 text-right font-bold tabular-nums',
+                                              pct === null
+                                                ? 'text-slate-400'
+                                                : apruebaDeLaSucursal
+                                                  ? 'text-emerald-600'
+                                                  : 'text-red-600'
+                                            )}
+                                          >
+                                            {pct === null ? '—' : `${pct}%`}
+                                          </td>
+                                          <td className="py-1.5 text-right">
+                                            {pct === null ? (
+                                              <Badge color={0}>Sin datos</Badge>
+                                            ) : apruebaDeLaSucursal ? (
+                                              <Badge color={2}>Aprueba</Badge>
+                                            ) : (
+                                              <Badge color={4}>No aprueba</Badge>
+                                            )}
+                                          </td>
+                                        </tr>
+                                      )
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
                             )}
                             <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
                               El total es el <b>promedio simple</b> de esta lista: cada sucursal pesa lo
@@ -637,6 +665,12 @@ export function CierresPage() {
                               <b>sin información</b> del ítem —en blanco o marcadas «No aplica»— no entran:
                               si una tienda tiene dos evaluaciones y sólo una tiene datos, cuenta{' '}
                               <b>una</b>.
+                            </p>
+                            <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                              Los SKU se <b>suman</b> entre tiendas (no se promedian). Conciliados +
+                              sobrantes + faltantes puede dar menos que los escaneados: quedan los{' '}
+                              <b>sin datos</b> (sin número cargado) y los <b>No Match</b> (sin hablador),
+                              que no se pueden comparar.
                             </p>
                           </div>
                         </td>

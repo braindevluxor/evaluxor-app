@@ -499,11 +499,33 @@ describe('cierres-indicadores.sql · los promedios', () => {
         // Las evaluaciones CON INFORMACIÓN de todo el período: 2 de Central
         // (las otras dos están en blanco / «No aplica») + 1 de Norte.
         evaluaciones: 3,
+        // Los SKU, en cambio, se SUMAN entre tiendas: 4 + 2 escaneados,
+        // 3 + 1 conciliados, 1 faltante, 1 No Match (el «sin hablador»).
+        sku: {
+          escaneados: 6,
+          conciliados: 4,
+          faltantes: 1,
+          sobrantes: 0,
+          sinDatos: 0,
+          noMatch: 1
+        },
         // …y el mismo promedio, desarmado por tienda (el que despliega la
         // pantalla), de la que más concilió a la que menos.
         sucursales: [
-          { id: SUC_A, sucursal: 'Luxor Central', promedio: 75, evaluaciones: 2 },
-          { id: SUC_B, sucursal: 'Luxor Norte', promedio: 50, evaluaciones: 1 }
+          {
+            id: SUC_A,
+            sucursal: 'Luxor Central',
+            promedio: 75,
+            evaluaciones: 2,
+            sku: { escaneados: 4, conciliados: 3, faltantes: 1, sobrantes: 0, sinDatos: 0, noMatch: 0 }
+          },
+          {
+            id: SUC_B,
+            sucursal: 'Luxor Norte',
+            promedio: 50,
+            evaluaciones: 1,
+            sku: { escaneados: 2, conciliados: 1, faltantes: 0, sobrantes: 0, sinDatos: 0, noMatch: 1 }
+          }
         ]
       })
     })
@@ -555,6 +577,7 @@ describe('cierres-indicadores.sql · los promedios', () => {
         promedio: null,
         items: 0,
         evaluaciones: 0,
+        sku: { escaneados: 0, conciliados: 0, faltantes: 0, sobrantes: 0, sinDatos: 0, noMatch: 0 },
         sucursales: []
       })
     })
