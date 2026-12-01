@@ -20,12 +20,23 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router-dom'
 import { DetalleProveedor } from './DetalleProveedor'
 import { hoyISO } from '../../lib/acuerdos'
+import { descargarRelacionPendientes } from '../../lib/pdf/acuerdos'
 import type {
   AcuerdoConRelacion,
   CobroConAcuerdo,
   Proveedor,
   SucursalAcuerdo
 } from '../../lib/data/acuerdos'
+
+/**
+ * El módulo de los PDF se mockea COMPLETO: el real hace `pdf.save()`, que
+ * sin navegador escribe el archivo en el disco de trabajo — de hecho le
+ * coló un `relacion-pendientes-*.pdf` a la raíz del repo una vez. Acá sólo
+ * se mira qué se le pasó.
+ */
+vi.mock('../../lib/pdf/acuerdos', () => ({
+  descargarRelacionPendientes: vi.fn()
+}))
 
 const NOMBRE = '100% HECHO EN VENEZUELA'
 
@@ -236,6 +247,8 @@ describe('detalle del proveedor · las tarjetas abren el modal de pendientes', (
   })
 
   it('la relación se puede descargar desde el modal, con lo que se está mirando', async () => {
+    const spy = vi.mocked(descargarRelacionPendientes)
+    spy.mockClear()
     await montar()
     await apretar(tarjeta('Ver el detalle de lo exigible: atrasado y lo que vence hoy'))
 
@@ -244,7 +257,15 @@ describe('detalle del proveedor · las tarjetas abren el modal de pendientes', (
     ) as HTMLButtonElement
     expect(descargar).toBeTruthy()
     await apretar(descargar)
-    // El modal sigue abierto (el PDF se baja por separado, no navega).
+
+    // Baja lo que se está mirando (todas las exigibles) con sus totales.
+    expect(spy).toHaveBeenCalledTimes(1)
+    const datos = spy.mock.calls[0][0]
+    expect(datos.alcance).toBe('todas')
+    expect(datos.totales.exigibleCuotas).toBe(datos.filas.length)
+    expect(datos.totales.exigibleCuotas).toBeGreaterThanOrEqual(3)
+    expect(datos.proveedor.nombre).toBe(NOMBRE)
+    // El modal sigue abierto (el PDF se baja por aparte, no navega).
     expect(cuerpo()).toContain('Pendientes por cobrar ·')
     await desmontar()
   })
