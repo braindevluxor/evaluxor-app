@@ -6,7 +6,7 @@ import type {
   CobroConAcuerdo,
   SucursalAcuerdo
 } from '../../lib/data/acuerdos'
-import { Paperclip, Pencil, Trash2, X } from 'lucide-react'
+import { FileDown, Paperclip, Pencil, Trash2, X } from 'lucide-react'
 
 /**
  * EL HISTORIAL DE RENTAS — Y LA GESTIÓN DE LOS ACUERDOS
@@ -37,7 +37,8 @@ export function HistorialAcuerdos({
   onBajar,
   onEliminar,
   onCobrar,
-  onVerContrato
+  onVerContrato,
+  onDescargarContrato
 }: {
   acuerdos: AcuerdoConRelacion[]
   cobros: CobroConAcuerdo[]
@@ -57,6 +58,8 @@ export function HistorialAcuerdos({
   onCobrar: (a: AcuerdoConRelacion) => void
   /** Abre el contrato adjunto en otra pestaña (URL firmada: el bucket es privado). */
   onVerContrato: (ruta: string) => void
+  /** Genera y baja el contrato PDF de ese acuerdo (lo arma el padre, que tiene los datos). */
+  onDescargarContrato: (a: AcuerdoConRelacion) => void
 }) {
   const [sucursal, setSucursal] = useState('')
   const [proveedor, setProveedor] = useState('')
@@ -169,9 +172,9 @@ export function HistorialAcuerdos({
               <th className="px-4 py-3 text-right">Monto</th>
               <th className="px-4 py-3">Cumplimiento</th>
               <th className="px-4 py-3">Estado</th>
-              {puedeGestionar || puedeCobrar || acuerdos.some((a) => a.contrato) ? (
-                <th className="px-4 py-3 text-right">Acciones</th>
-              ) : null}
+              {/* Siempre: la columna también lleva el botón de descargar el
+                  contrato, que no depende de ningún permiso. */}
+              <th className="px-4 py-3 text-right">Acciones</th>
             </tr>
           </thead>
           <tbody>
@@ -225,64 +228,72 @@ export function HistorialAcuerdos({
                   <td className="px-4 py-3">
                     <Badge color={est === 'Vigente' ? 2 : est === 'Vencido' ? 4 : 0}>{est}</Badge>
                   </td>
-                  {puedeGestionar || puedeCobrar || a.contrato ? (
-                    <td className="px-4 py-3 text-right">
-                      <span className="inline-flex gap-1">
-                        {/* COBRAR: la otra puerta del Auditor, además del
-                            calendario; registra con la misma función y la
-                            misma RLS. */}
-                        {pendientes.length ? (
-                          <button
-                            type="button"
-                            onClick={() => onCobrar(a)}
-                            title={`Cobrar (${pendientes.length} ${pendientes.length === 1 ? 'cuota' : 'cuotas'} sin pagar)`}
-                            aria-label={`Cobrar cuotas de ${a.proveedor?.nombre ?? ''}`}
-                            className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white hover:bg-primary-700 cursor-pointer"
-                          >
-                            Cobrar
-                          </button>
-                        ) : null}
-                        {contrato ? (
+                  <td className="px-4 py-3 text-right">
+                    <span className="inline-flex gap-1">
+                      {/* EL CONTRATO SE GENERA: el PDF sale de los datos del
+                          propio acuerdo, sin esperar el documento escaneado.
+                          Lo puede bajar cualquiera que vea el módulo. */}
+                      <ButtonIcon
+                        onClick={() => onDescargarContrato(a)}
+                        title="Descargar contrato (PDF)"
+                        aria-label={`Descargar el contrato de ${a.proveedor?.nombre ?? ''}`}
+                      >
+                        <FileDown className="h-3.5 w-3.5" />
+                      </ButtonIcon>
+                      {/* COBRAR: la otra puerta del Auditor, además del
+                          calendario; registra con la misma función y la
+                          misma RLS. */}
+                      {pendientes.length ? (
+                        <button
+                          type="button"
+                          onClick={() => onCobrar(a)}
+                          title={`Cobrar (${pendientes.length} ${pendientes.length === 1 ? 'cuota' : 'cuotas'} sin pagar)`}
+                          aria-label={`Cobrar cuotas de ${a.proveedor?.nombre ?? ''}`}
+                          className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white hover:bg-primary-700 cursor-pointer"
+                        >
+                          Cobrar
+                        </button>
+                      ) : null}
+                      {contrato ? (
+                        <ButtonIcon
+                          onClick={() => onVerContrato(contrato)}
+                          title="Ver contrato adjunto"
+                          aria-label={`Ver el contrato de ${a.proveedor?.nombre ?? ''}`}
+                        >
+                          <Paperclip className="h-3.5 w-3.5" />
+                        </ButtonIcon>
+                      ) : null}
+                      {puedeGestionar ? (
+                        <>
                           <ButtonIcon
-                            onClick={() => onVerContrato(contrato)}
-                            title="Ver contrato adjunto"
-                            aria-label={`Ver el contrato de ${a.proveedor?.nombre ?? ''}`}
+                            onClick={() => onEditar(a)}
+                            title="Editar acuerdo"
+                            aria-label={`Editar acuerdo de ${a.proveedor?.nombre ?? ''}`}
                           >
-                            <Paperclip className="h-3.5 w-3.5" />
+                            <Pencil className="h-4 w-4" />
                           </ButtonIcon>
-                        ) : null}
-                        {puedeGestionar ? (
-                          <>
-                            <ButtonIcon
-                              onClick={() => onEditar(a)}
-                              title="Editar acuerdo"
-                              aria-label={`Editar acuerdo de ${a.proveedor?.nombre ?? ''}`}
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </ButtonIcon>
-                            {a.activo ? (
-                              <ButtonIcon
-                                variant="dangerGhost"
-                                onClick={() => onBajar(a)}
-                                title="Dar de baja (queda en el historial)"
-                                aria-label={`Dar de baja el acuerdo de ${a.proveedor?.nombre ?? ''}`}
-                              >
-                                <X className="h-4 w-4" />
-                              </ButtonIcon>
-                            ) : null}
+                          {a.activo ? (
                             <ButtonIcon
                               variant="dangerGhost"
-                              onClick={() => onEliminar(a)}
-                              title="Eliminar definitivamente (con sus cobros)"
-                              aria-label={`Eliminar el acuerdo de ${a.proveedor?.nombre ?? ''}`}
+                              onClick={() => onBajar(a)}
+                              title="Dar de baja (queda en el historial)"
+                              aria-label={`Dar de baja el acuerdo de ${a.proveedor?.nombre ?? ''}`}
                             >
-                              <Trash2 className="h-4 w-4" />
+                              <X className="h-4 w-4" />
                             </ButtonIcon>
-                          </>
-                        ) : null}
+                          ) : null}
+                          <ButtonIcon
+                            variant="dangerGhost"
+                            onClick={() => onEliminar(a)}
+                            title="Eliminar definitivamente (con sus cobros)"
+                            aria-label={`Eliminar el acuerdo de ${a.proveedor?.nombre ?? ''}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </ButtonIcon>
+                        </>
+                      ) : null}
                       </span>
                     </td>
-                  ) : null}
                 </tr>
               )
             })}

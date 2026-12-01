@@ -8,7 +8,7 @@ import type {
   Proveedor,
   SucursalAcuerdo
 } from '../../lib/data/acuerdos'
-import { ArrowLeft, Paperclip } from 'lucide-react'
+import { ArrowLeft, FileDown, Paperclip } from 'lucide-react'
 import { MedidorMes, type AnilloMedidor } from './MedidorMes'
 import { PendientesProveedor } from './PendientesProveedor'
 
@@ -59,7 +59,8 @@ export function DetalleProveedor({
   tipoDe,
   puedeCobrar,
   onCobrar,
-  onVerArchivo
+  onVerArchivo,
+  onDescargarContrato
 }: {
   proveedor: Proveedor
   /** TODOS los acuerdos del módulo: el componente acota a este proveedor. */
@@ -73,6 +74,8 @@ export function DetalleProveedor({
   onCobrar: (acuerdo: AcuerdoConRelacion, fecha: string) => void
   /** Abre un archivo del bucket (contrato o comprobante) en otra pestaña: URL firmada. */
   onVerArchivo: (ruta: string) => void
+  /** Genera y baja el contrato PDF de ese acuerdo (lo arma el padre, que tiene los datos). */
+  onDescargarContrato: (acuerdo: AcuerdoConRelacion) => void
 }) {
   const hoy = hoyISO()
   /**
@@ -501,17 +504,28 @@ export function DetalleProveedor({
                       <Badge color={est === 'Vigente' ? 2 : est === 'Vencido' ? 4 : 0}>{est}</Badge>
                     </td>
                     <td className="px-3 py-2 text-right">
-                      {contrato ? (
+                      <span className="inline-flex gap-1">
+                        {/* EL CONTRATO SE GENERA: el PDF sale de los datos del
+                            propio acuerdo, sin esperar el documento escaneado. */}
                         <ButtonIcon
-                          onClick={() => onVerArchivo(contrato)}
-                          title="Ver contrato adjunto"
-                          aria-label="Ver contrato adjunto"
+                          onClick={() => onDescargarContrato(a)}
+                          title="Descargar contrato (PDF)"
+                          aria-label={`Descargar el contrato de ${a.espacio?.codigo ?? ''}`}
                         >
-                          <Paperclip className="h-3.5 w-3.5" />
+                          <FileDown className="h-3.5 w-3.5" />
                         </ButtonIcon>
-                      ) : (
-                        <span className="text-xs text-slate-400">—</span>
-                      )}
+                        {contrato ? (
+                          <ButtonIcon
+                            onClick={() => onVerArchivo(contrato)}
+                            title="Ver contrato adjunto"
+                            aria-label="Ver contrato adjunto"
+                          >
+                            <Paperclip className="h-3.5 w-3.5" />
+                          </ButtonIcon>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </span>
                     </td>
                   </tr>
                 )
@@ -595,7 +609,7 @@ export function DetalleProveedor({
           key={pendientes}
           cuotas={exigibles}
           futuras={futuras}
-          nombreProveedor={proveedor.nombre}
+          proveedor={proveedor}
           puedeCobrar={puedeCobrar}
           iniciales={pendientes}
           onCerrar={() => setPendientes(null)}

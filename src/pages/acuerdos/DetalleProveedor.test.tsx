@@ -80,6 +80,7 @@ async function montar(puedeCobrar = true, onCobrar = vi.fn()) {
   const raiz = createRoot(div)
   container = div
   root = raiz
+  const onDescargarContrato = vi.fn()
   await act(async () => {
     raiz.render(
       <MemoryRouter>
@@ -92,11 +93,12 @@ async function montar(puedeCobrar = true, onCobrar = vi.fn()) {
           puedeCobrar={puedeCobrar}
           onCobrar={onCobrar}
           onVerArchivo={vi.fn()}
+          onDescargarContrato={onDescargarContrato}
         />
       </MemoryRouter>
     )
   })
-  return { onCobrar }
+  return { onCobrar, onDescargarContrato }
 }
 
 async function desmontar() {
@@ -154,9 +156,9 @@ describe('detalle del proveedor · las tarjetas abren el modal de pendientes', (
     // La cuota atrasada, con su espacio y su acuerdo.
     expect(cuerpo()).toContain('CM-010')
     expect(cuerpo()).toContain('Nota de crédito')
-    // Y el pie que dice qué queda afuera a propósito (hay un corte futuro).
+    // Y el pie que dice qué queda afuera a propósito (hay cortes futuros).
     expect(cuerpo()).toContain('Entra sólo lo exigible de acuerdos vivos')
-    expect(cuerpo()).toContain('cuota futura')
+    expect(cuerpo()).toMatch(/cuotas? futuras?/)
     // Nace en «Todas las exigibles»: el chip viene presionado.
     const chips = [...document.body.querySelectorAll('button')].filter((b) =>
       ['Todas las exigibles', 'Sólo atrasadas'].some((t) => b.textContent?.startsWith(t))
@@ -230,6 +232,32 @@ describe('detalle del proveedor · las tarjetas abren el modal de pendientes', (
 
     expect(cuerpo()).toContain('Pendientes por cobrar ·')
     expect([...document.body.querySelectorAll('button')].some((b) => b.textContent === 'Cobrar')).toBe(false)
+    await desmontar()
+  })
+
+  it('la relación se puede descargar desde el modal, con lo que se está mirando', async () => {
+    await montar()
+    await apretar(tarjeta('Ver el detalle de lo exigible: atrasado y lo que vence hoy'))
+
+    const descargar = [...document.body.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Descargar relación')
+    ) as HTMLButtonElement
+    expect(descargar).toBeTruthy()
+    await apretar(descargar)
+    // El modal sigue abierto (el PDF se baja por separado, no navega).
+    expect(cuerpo()).toContain('Pendientes por cobrar ·')
+    await desmontar()
+  })
+
+  it('cada acuerdo ofrece bajar SU contrato generado', async () => {
+    const { onDescargarContrato } = await montar()
+    const contratos = [...(container?.querySelectorAll('button') ?? [])].filter(
+      (b) => b.title === 'Descargar contrato (PDF)'
+    )
+    expect(contratos).toHaveLength(1)
+    await apretar(contratos[0])
+    expect(onDescargarContrato).toHaveBeenCalledTimes(1)
+    expect(onDescargarContrato.mock.calls[0][0].id).toBe('ac-1')
     await desmontar()
   })
 })

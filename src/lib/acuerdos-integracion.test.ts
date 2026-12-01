@@ -298,6 +298,40 @@ describe('acuerdos comerciales · el detalle del proveedor', () => {
   })
 })
 
+describe('acuerdos comerciales · los PDF que se descargan', () => {
+  const pagina = fuente('../pages/acuerdos/AcuerdosComerciales.tsx')
+  const historial = fuente('../pages/acuerdos/HistorialAcuerdos.tsx')
+  const detalle = fuente('../pages/acuerdos/DetalleProveedor.tsx')
+  const modal = fuente('../pages/acuerdos/PendientesProveedor.tsx')
+  const pdf = fuente('../lib/pdf/acuerdos.ts')
+
+  it('el contrato se arma solo y se baja desde el Historial y desde el detalle', () => {
+    // El padre arma los datos (él tiene proveedor, sucursal y tipo) y baja.
+    expect(pagina).toContain('datosDeContrato(')
+    expect(pagina).toContain('descargarContratoAcuerdo(')
+    // Las DOS ventanas de gestión lo ofrecen en su fila.
+    expect(historial).toContain('onDescargarContrato')
+    expect(historial).toContain('Descargar contrato (PDF)')
+    expect(detalle).toContain('onDescargarContrato')
+    expect(detalle).toContain('Descargar contrato (PDF)')
+    // Y el PDF se escribe con los mismos datos que la app.
+    expect(pdf).toContain('fechasDeCobro(')
+    expect(pdf).toContain('Contrato de arrendamiento de espacio comercial')
+    expect(pdf).toContain('SUPERMERCADOS LUXOR')
+    expect(pdf).toContain('4. CRONOGRAMA DE PAGOS.')
+    expect(pdf).toContain('(Firma)')
+  })
+
+  it('la relación de pendientes baja desde el modal, con el alcance que se está mirando', () => {
+    expect(modal).toContain('Descargar relación (PDF)')
+    expect(modal).toContain('descargarRelacionPendientes(')
+    // Si el filtro está en atrasadas, el papel baja atrasadas.
+    expect(modal).toContain("alcance: soloAtrasadas ? 'atrasadas' : 'todas'")
+    expect(pdf).toContain('Relacion de pendientes por cobrar')
+    expect(pdf).toContain('Total exigible')
+  })
+})
+
 describe('acuerdos comerciales · el bloque en el esquema', () => {
   it('existe, con sus tablas, sus tres funciones de permiso y el bucket', () => {
     const sql = bloqueSql('acuerdos-comerciales.sql')

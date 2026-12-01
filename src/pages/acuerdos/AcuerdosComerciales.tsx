@@ -44,6 +44,7 @@ import { CalendarioAcuerdos } from './CalendarioAcuerdos'
 import { DashboardAcuerdos } from './DashboardAcuerdos'
 import { DetalleProveedor } from './DetalleProveedor'
 import { HistorialAcuerdos } from './HistorialAcuerdos'
+import { datosDeContrato, descargarContratoAcuerdo } from '../../lib/pdf/acuerdos'
 import { SelectorRango } from './SelectorRango'
 import { Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
 
@@ -322,6 +323,24 @@ export function AcuerdosPage() {
     } catch (e) {
       avisar(e instanceof Error ? e.message : 'No se pudo abrir el archivo.', 'error')
     }
+  }
+
+  /**
+   * EL CONTRATO PDF: se arma en el momento con los datos del propio acuerdo
+   * —el cronograma sale del MISMO `fechasDeCobro` que todas las vistas— y se
+   * baja con el nombre del espacio y del proveedor. No espera el documento
+   * escaneado: ese sigue siendo el clip de al lado.
+   */
+  const descargarContratoDe = (a: AcuerdoConRelacion) => {
+    descargarContratoAcuerdo(
+      datosDeContrato({
+        acuerdo: a,
+        proveedor: proveedores.find((p) => p.id === a.proveedor_id),
+        sucursalNombre: sucursales.find((s) => s.id === a.espacio?.sucursal_id)?.nombre ?? '—',
+        tipoEspacio: a.espacio ? tipoDe(a.espacio.tipo_id) : 'Espacio'
+      })
+    )
+    avisar('Contrato descargado.')
   }
 
   const [formProveedor, setFormProveedor] = useState<typeof FORM_PROVEEDOR | null>(null)
@@ -747,6 +766,7 @@ export function AcuerdosPage() {
             puedeCobrar={puedeCobrar}
             onCobrar={(a, fecha) => abrirCobro(a, fecha)}
             onVerArchivo={(ruta) => void verArchivo(ruta)}
+            onDescargarContrato={descargarContratoDe}
           />
         ) : (
           <section className="space-y-4">
@@ -818,6 +838,7 @@ export function AcuerdosPage() {
           onEliminar={(a) => setAEliminar(a)}
           onCobrar={(a) => abrirCobro(a)}
           onVerContrato={(ruta) => void verArchivo(ruta)}
+          onDescargarContrato={descargarContratoDe}
         />
       ) : null}
 

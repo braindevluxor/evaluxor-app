@@ -1,7 +1,9 @@
 import { useState } from 'react'
-import { Badge, Modal } from '../../components/ui'
+import { Badge, Button, Modal } from '../../components/ui'
 import { enMora, hoyISO, usd, vencido } from '../../lib/acuerdos'
-import type { AcuerdoConRelacion } from '../../lib/data/acuerdos'
+import type { AcuerdoConRelacion, Proveedor } from '../../lib/data/acuerdos'
+import { descargarRelacionPendientes } from '../../lib/pdf/acuerdos'
+import { FileDown } from 'lucide-react'
 
 /** Una cuota EXIGIBLE: el acuerdo y la fecha de corte que ya toca cobrar. */
 export type CuotaExigible = { acuerdo: AcuerdoConRelacion; fecha: string }
@@ -30,7 +32,7 @@ export type Futuras = { cantidad: number; monto: number }
 export function PendientesProveedor({
   cuotas,
   futuras,
-  nombreProveedor,
+  proveedor,
   puedeCobrar,
   iniciales,
   onCerrar,
@@ -38,7 +40,7 @@ export function PendientesProveedor({
 }: {
   cuotas: CuotaExigible[]
   futuras: Futuras
-  nombreProveedor: string
+  proveedor: Proveedor
   puedeCobrar: boolean
   /** Con qué filtro arranca: «todos» desde la tarjeta de por cobrar, «atrasados» desde la de mora. */
   iniciales: 'todos' | 'atrasados'
@@ -64,8 +66,64 @@ export function PendientesProveedor({
   const montoHoy = monto(deHoy)
   const montoExigible = monto(cuotas)
 
+  /**
+   * LA RELACIÓN PARA EL PROVEEDOR: baja exactamente lo que se está mirando
+   * —si el filtro está en «Sólo atrasadas», sólo eso—, con los totales de
+   * ese mismo alcance, para que el papel y la pantalla digan lo mismo.
+   */
+  const descargar = () => {
+    const visiblesAtrasadas = lista.filter((c) => c.fecha < hoy)
+    const visiblesHoy = lista.filter((c) => c.fecha === hoy)
+    descargarRelacionPendientes({
+      proveedor: {
+        nombre: proveedor.nombre,
+        rif: proveedor.rif,
+        contacto: proveedor.contacto,
+        telefono: proveedor.telefono,
+        correo: proveedor.correo
+      },
+      fechaEmision: hoy,
+      alcance: soloAtrasadas ? 'atrasadas' : 'todas',
+      totales: {
+        atrasado: monto(visiblesAtrasadas),
+        atrasadoCuotas: visiblesAtrasadas.length,
+        hoy: monto(visiblesHoy),
+        hoyCuotas: visiblesHoy.length,
+        exigible: monto(lista),
+        exigibleCuotas: lista.length
+      },
+      futuras,
+      filas: lista.map((c) => ({
+        corte: c.fecha,
+        diasAtraso:
+          c.fecha < hoy
+            ? Math.round((Date.parse(`${hoy}T12:00:00`) - Date.parse(`${c.fecha}T12:00:00`)) / 86400000)
+            : null,
+        espacio: c.acuerdo.espacio?.codigo ?? '-',
+        acuerdo: { desde: c.acuerdo.fecha_inicio, hasta: c.acuerdo.fecha_fin },
+        tipoPago: c.acuerdo.tipo_pago,
+        monto: Number(c.acuerdo.monto_usd) || 0
+      }))
+    })
+  }
+
   return (
-    <Modal open onClose={onCerrar} title={`Pendientes por cobrar · ${nombreProveedor}`} wide>
+    <Modal
+      open
+      onClose={onCerrar}
+      title={`Pendientes por cobrar · ${proveedor.nombre}`}
+      wide
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button variant="ghost" onClick={onCerrar}>
+            Cerrar
+          </Button>
+          <Button onClick={descargar} title="Descargar la relación en PDF para el proveedor">
+            <FileDown className="h-4 w-4" /> Descargar relación (PDF)
+          </Button>
+        </div>
+      }
+    >
       {/* LAS TRES CIFRAS: lo atrasado, lo de hoy y lo exigible entre los dos. */}
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="rounded-xl border border-red-100 bg-red-50 p-3">
