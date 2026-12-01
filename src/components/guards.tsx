@@ -1,6 +1,7 @@
 import { Navigate, useLocation } from 'react-router-dom'
 import { useAuth, tieneRol } from '../context/AuthContext'
 import { homePorRol } from '../lib/roles'
+import { vistaDeRuta } from '../lib/data/accesos'
 import type { Rol } from '../lib/types'
 import { CargadorPantalla } from './ui'
 
@@ -26,8 +27,18 @@ export function RequireAuth({
 }
 
 export function RequireRol({ roles, children }: { roles: Rol[]; children: React.ReactNode }) {
-  const { profile } = useAuth()
-  if (!profile || !tieneRol(profile, roles)) {
+  const { profile, accesos } = useAuth()
+  const location = useLocation()
+
+  // La EXCEPCIÓN por persona manda sobre el rol, con la MISMA regla que el
+  // menú lateral y que la base (`puede_ver_vista`): sin fila sigue mandando
+  // el rol de siempre; con fila, lo que haya decidido el Líder. Así el
+  // enlace que pinta el menú y la ruta que acepta esta guarda no pueden
+  // discordarse — si el Líder habilitó una sección, se entra; si la vetó,
+  // no. Los datos igual los corta la RLS de cada tabla.
+  const excepcion = accesos[vistaDeRuta(location.pathname)]
+  const porRol = !!profile && tieneRol(profile, roles)
+  if (!(excepcion === true || (excepcion === undefined && porRol))) {
     return <Navigate to={profile ? homePorRol(profile.rol) : '/login'} replace />
   }
   return <>{children}</>

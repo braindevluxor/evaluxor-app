@@ -23,6 +23,18 @@ Vite + React 19 + TypeScript, Tailwind CSS (color primario azul oscuro `#0B2545`
 | `COOR_ACU` | Coordinador de Acuerdos: crea y gestiona los acuerdos comerciales —espacios del plano, proveedores, acuerdos y bajas—. Su consola es sólo Acuerdos Comerciales. |
 | `AUD_EX` | Auditor de Acuerdos: registra los cobros, sube los comprobantes (PDF o imagen) y marca la mora. Su consola es sólo Acuerdos Comerciales. |
 
+### Accesos por vista del menú (por persona)
+
+El rol sigue dando el **default** —la lista de quién ve qué vive en `ConsoleLayout`, como siempre— y el Líder lo puede cambiar **persona por persona** desde *Configuración → Usuarios* → botón «Accesos al menú»: cada sección queda en **Rol** (sin excepción), **Sí** o **No**.
+
+La decisión se aplica en los tres lugares que importan, todos con la misma regla (`coalesce(excepción, default)`):
+
+- **Menú**: la sección no se pinta y una sección que queda sin enlaces desaparece entera.
+- **Ruta**: `ConsoleLayout` manda a casa a quien tiene la vista vetada —es el único punto por donde pasan todas las rutas de la consola— y, si la casa también está vetada, a Configuración, que no es de ninguna sección (así no hay bucle). La otra puerta, `RequireRol` (la de los `roles` de `App.tsx`), mira la MISMA excepción, así que un enlace habilitado por el Líder no rebota en la ruta ni al revés.
+- **RLS**: las cuatro cerraduras con tabla detrás la llaman —`puede_ver_acuerdos` (Comercial), `puede_bonos` (Compensación), `puede_gran_cosecha` (Gran Cosecha) y `es_encargado_menu` (Menú de la sucursal)—, así que el veto alcanza los **datos** y no sólo el enlace. Resultados, Soporte y Gestión se quedan con su RLS actual, que ya es más fino (fila por fila): ahí el veto sólo quita menú y ruta.
+
+Los datos viven en `supabase/schema.sql`, bloque `accesos-vistas.sql` (tabla `usuario_vista`, la función `puede_ver_vista` y dos políticas: **leer** las suyas o todas siendo Líder, **escribir** sólo siendo Líder —nadie se habilita a sí mismo desde el cliente). Se pega en el SQL Editor y es idempotente.
+
 ### Flujo de creación de usuarios
 1. El **Líder** crea la cuenta desde `/config/usuarios` → **Crear usuario** (nombre opcional + correo + **usuario de acceso** + contraseña + rol + sucursal). La cuenta se crea en el acto: no hay enlace que la persona tenga que abrir.
 2. Al terminar, la pantalla muestra las **credenciales** (usuario, correo y contraseña) con su botón de copiar, para mandárselas a esa persona.

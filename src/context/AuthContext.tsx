@@ -3,6 +3,7 @@ import { isAuthRetryableFetchError, type Session } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
 import { avisar } from '../lib/aviso'
 import { emailPorUsuario, intentoLogin } from '../lib/data/usuarios'
+import { listarAccesos, type AccesosVista } from '../lib/data/accesos'
 import { factorsTotpActivos } from '../lib/mfa'
 import { guardarMfaCache, generacionMfa, leerMfaCache, limpiarMfaCache } from '../lib/mfaEstado'
 import type { Profile, Rol } from '../lib/types'
@@ -72,6 +73,13 @@ interface AuthContextValue {
   perfilListo: boolean
   totpPendiente: boolean
   /**
+   * Las EXCEPCIONES de acceso a las secciones del menú lateral que definió
+   * el Líder para ESTE usuario (`clave → permitido`). Vacío = manda el rol,
+   * que es la regla de siempre. El menú y la ruta la consultan con
+   * `accesoDe`.
+   */
+  accesos: AccesosVista
+  /**
    * Llegó un enlace de recuperación de contraseña (o se pidió uno): la pantalla
    * de acceso muestra el formulario para definir la contraseña nueva en vez
    * del login. Se limpia al guardarla.
@@ -111,6 +119,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [perfilListo, setPerfilListo] = useState(false)
   const [totpPendiente, setTotpPendiente] = useState(false)
   const [recuperando, setRecuperando] = useState(false)
+  /** Las excepciones de acceso a las vistas del menú (vacío = manda el rol). */
+  const [accesos, setAccesos] = useState<AccesosVista>({})
 
   /**
    * ¿Este navegador ya tiene con qué pintar sin tocar la red?
@@ -167,6 +177,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  /**
+   * Las excepciones de acceso a las vistas del menú de ESTE usuario. Se
+   * piden aparte del perfil y SIN esperarlas: si tardan —o la tabla todavía
+   * no existe porque `accesos-vistas.sql` no se aplicó— el menú pinta con las
+   * reglas del rol, que es justamente el default, y se reordena solo cuando
+   * lleguen. Un fallo acá no es un error del usuario: se queda en default.
+   */
+  const cargarAccesos = useCallback(async (userId: string): Promise<void> => {
+    try {
+      setAccesos(await listarAccesos(userId))
+    } catch {
+      setAccesos({})
+    }
+  }, [])
+
   const cargarPerfil = useCallback(async (userId: string): Promise<Profile | null> => {
     const res = await conTope(
       supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
@@ -197,8 +222,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     setProfile(p)
     guardarPerfil(p)
+    // Sin esperarla: el menú no se bloquea por este pedido (ver cargarAccesos).
+    void cargarAccesos(userId)
     return p
-  }, [])
+  }, [cargarAccesos])
 
   const procesarSesion = useCallback(async (s: Session | null) => {
     // La caché de MFA con la que este cálculo va a arrancar. Si mientras está
@@ -209,6 +236,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(s)
     if (!s) {
       setTotpPendiente(false)
+      // Las excepciones de acceso son de la cuenta que acaba de salir: no se
+      // heredan a la que entre después en este navegador.
+      setAccesos({})
       // Sin sesión no hay rol que averiguar ni TOTP que pedir: es el estado más
       // "listo" que hay. Poner `false` acá dejaba a `RequireAuth` clavado en el
       // skeleton para siempre, porque el `<Navigate to="/login">` está DESPUÉS
@@ -323,6 +353,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       perfilListo,
       totpPendiente,
+      accesos,
       recuperando,
       async signIn(usuario, password, recordar = true) {
         let intento: Awaited<ReturnType<typeof intentoLogin>>
@@ -376,6 +407,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // salir es una decisión del usuario y no debería depender de que una
         // promesa de red llegue a buen puerto.
         setTotpPendiente(false)
+        setAccesos({})
         setProfile(null)
         guardarPerfil(null)
         setSession(null)
@@ -436,7 +468,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return {}
       }
     }),
-    [session, profile, loading, perfilListo, totpPendiente, recuperando, cargarPerfil, requiereNivel2]
+    [session, profile, loading, perfilListo, totpPendiente, accesos, recuperando, cargarPerfil, requiereNivel2]
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

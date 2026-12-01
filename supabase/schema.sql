@@ -5318,6 +5318,98 @@ begin
   execute 'revoke select on public.alertas_cargo from anon';
 end $$;
 
+-- Archivo consolidado: accesos-vistas.sql
+-- ###########################################################################
+-- ============================================================================
+-- ACCESOS POR VISTA DEL MENÚ LATERAL, POR USUARIO
+--
+-- QUÉ RESUELVE
+-- -----------
+-- Hoy quién ve qué sección del menú lateral lo decide EL ROL, cortado a mano
+-- en `ConsoleLayout` (el `roles` de cada enlace) y repetido en la ruta
+-- (`RequireRol`). Este bloque agrega la EXCEPCIÓN por persona: el Líder puede
+-- habilitarle o vetarle una sección a un usuario concreto, y esa decisión se
+-- aplica en los TRES lugares que importan:
+--
+--   1. MENÚ: la sección no se pinta.
+--   2. RUTA: `ConsoleLayout` manda a casa a quien tiene la vista vetada.
+--   3. RLS: las CUATRO cerraduras que tienen tabla detrás la consultan
+--      (`puede_ver_acuerdos`, `puede_bonos`, `puede_gran_cosecha` y
+--      `es_encargado_menu`), así que el veto alcanza los datos y no sólo el
+--      enlace. Las demás secciones (Resultados, Soporte, Gestión) se quedan
+--      con su RLS actual, que ya es más fino —fila por fila—: ahí el veto
+--      sólo quita menú y ruta.
+--
+-- LA REGLA ES UN COALESCE: sin fila manda el ROL —que vive en la app, que es
+-- donde está la lista de quién ve qué— y con fila manda lo que diga el Líder,
+-- para arriba o para abajo. Por eso `puede_ver_vista` recibe el default: cada
+-- llamada le pasa la regla del rol que ya tenía.
+--
+-- QUIÉN ADMINISTRA: el Líder, desde Configuración → Usuarios. Escribir es sólo
+-- `es_lider()`: nadie se habilita a sí mismo una sección.
+--
+-- Va ANTES de `push-suscripciones` y de `bonos`: las cuatro cerraduras de
+-- más abajo la llaman al crearse, y una función `language sql` se resuelve al
+-- crearla — un `create or replace` que apunte a una función que todavía no
+-- existe tira el archivo entero en el SQL Editor.
+--
+-- Aplicar en el SQL Editor de Supabase. Es idempotente.
+-- ============================================================================
+create table if not exists public.usuario_vista (
+  usuario_id uuid not null references public.profiles (id) on delete cascade,
+  vista text not null check (vista in (
+    'resultados', 'gran_cosecha', 'soporte', 'acuerdos',
+    'gestion', 'compensacion', 'menu_sucursal'
+  )),
+  permitido boolean not null,
+  updated_by uuid references public.profiles (id) on delete set null,
+  updated_at timestamptz not null default now(),
+  primary key (usuario_id, vista)
+);
+
+-- La segunda mitad de la cerradura, igual que en el resto de los bloques: si
+-- un día el `grant all` de Supabase queda como única puerta, con el revoke la
+-- tabla sigue cerrada para `anon`.
+revoke all on public.usuario_vista from anon;
+grant select, insert, update, delete on public.usuario_vista to authenticated;
+
+alter table public.usuario_vista enable row level security;
+
+-- LEER: el Líder (es quien arma el editor) o cada quién lo suyo —la app le
+-- pide al usuario las SUYAS para poder filtrar su propio menú.
+drop policy if exists usuario_vista_select on public.usuario_vista;
+create policy usuario_vista_select on public.usuario_vista
+  for select to authenticated
+  using (public.es_lider() or usuario_id = auth.uid());
+
+-- ESCRIBIR: sólo el Líder. Van DOS políticas a propósito: la de arriba deja
+-- que cada cual LEA las suyas, y ésta no le da escritura a nadie más — así
+-- nadie se habilita a sí mismo una sección desde el cliente.
+drop policy if exists usuario_vista_gestion on public.usuario_vista;
+create policy usuario_vista_gestion on public.usuario_vista
+  for all to authenticated
+  using (public.es_lider())
+  with check (public.es_lider());
+
+-- ¿PUEDE ENTRAR A ESA VISTA? La fila del Líder manda, para arriba o para
+-- abajo; sin fila manda `p_defecto`, que es la regla del rol que le pasa el
+-- que llama. Así la misma pregunta se resuelve en el menú, en la ruta y en
+-- las políticas de más abajo sin repetir la lista de roles en tres lugares.
+create or replace function public.puede_ver_vista(p_vista text, p_defecto boolean default true)
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce(
+    (select v.permitido
+       from public.usuario_vista v
+      where v.usuario_id = auth.uid() and v.vista = p_vista),
+    p_defecto
+  );
+$$;
+
+-- Mismo cierre que los demás ayudantes de política: sólo con sesión.
+revoke execute on function public.puede_ver_vista(text, boolean) from public, anon;
+grant  execute on function public.puede_ver_vista(text, boolean) to authenticated;
+-- ###########################################################################
+
 -- Archivo consolidado: push-suscripciones.sql
 -- ###########################################################################
 -- ============================================================================
@@ -5607,13 +5699,15 @@ create index if not exists idx_bonos_pago_periodo on public.bonos_pago (periodo,
 create index if not exists idx_bonos_pago_sucursal on public.bonos_pago (sucursal_id, periodo);
 
 -- Quién gestiona bonos: el LÍDER y el GERENTE DE TALENTO HUMANO. Es la misma
--- pregunta que el menú y la ruta, así que se responde una sola vez.
+-- pregunta que el menú y la ruta, así que se responde una sola vez. El veto
+-- por persona (`usuario_vista`) manda sobre el rol: si el Líder le sacó la
+-- sección «Compensación» a alguien, éste no lee ni escribe un bono.
 create or replace function public.puede_bonos()
 returns boolean language sql stable security definer set search_path = public as $$
-  select exists (
+  select public.puede_ver_vista('compensacion', exists (
     select 1 from public.profiles p
      where p.id = auth.uid() and p.rol in ('LIDER', 'GERENTE_TH') and p.activo
-  );
+  ));
 $$;
 
 -- ROW LEVEL SECURITY: sólo quien gestiona bonos los ve ni los toca. A
@@ -6055,13 +6149,13 @@ create index if not exists idx_gran_cosecha_bitacora_proyecto
 -- Quién gestiona: los JUECES y el LÍDER. Es la misma pregunta que el menú y
 -- la ruta, así que se responde una sola vez. `security definer` para leer
 -- `profiles` sin que las políticas de esa tabla se interpongan, igual que
--- `puede_bonos`.
+-- `puede_bonos`. El veto por persona (`usuario_vista`) manda sobre el rol.
 create or replace function public.puede_gran_cosecha()
 returns boolean language sql stable security definer set search_path = public as $$
-  select exists (
+  select public.puede_ver_vista('gran_cosecha', exists (
     select 1 from public.profiles p
      where p.id = auth.uid() and p.rol in ('JUEZ','LIDER') and p.activo
-  );
+  ));
 $$;
 
 -- ROW LEVEL SECURITY
@@ -6713,13 +6807,15 @@ alter table public.menu_productos
 -- Quién puede con esta sucursal: su encargado (Gerente de Sucursal con esa
 -- sucursal en el perfil) o el Líder. `security definer` para leer `profiles`
 -- sin que sus políticas se interpongan, igual que `es_lider` y `puede_bonos`.
+-- El veto por persona (`usuario_vista`) manda sobre el rol: sin la sección
+-- «Menú de la sucursal», ni el Gerente ni el Líder tocan la carta.
 create or replace function public.es_encargado_menu(p_sucursal uuid)
 returns boolean language sql stable security definer set search_path = public as $$
-  select public.es_lider() or exists (
+  select public.puede_ver_vista('menu_sucursal', public.es_lider() or exists (
     select 1 from public.profiles p
      where p.id = auth.uid() and p.activo and p.rol = 'GERENTE_S'
        and p.sucursal_id = p_sucursal
-  );
+  ));
 $$;
 
 -- El mismo cierre que el resto de los ayudantes: sólo quien tiene sesión
@@ -7499,14 +7595,16 @@ returns boolean language sql stable security definer set search_path = public as
   );
 $$;
 
--- El que ve el módulo: los TRES roles (el Líder entra a mirar).
+-- El que ve el módulo: los TRES roles (el Líder entra a mirar). El veto por
+-- persona (`usuario_vista`) manda sobre el rol: si el Líder le sacó la sección
+-- «Comercial» a alguien, éste no lee ni escribe nada del módulo.
 create or replace function public.puede_ver_acuerdos()
 returns boolean language sql stable security definer set search_path = public as $$
-  select exists (
+  select public.puede_ver_vista('acuerdos', exists (
     select 1 from public.profiles p
      where p.id = auth.uid() and p.activo
        and p.rol in ('LIDER', 'COOR_ACU', 'AUD_EX')
-  );
+  ));
 $$;
 
 revoke execute on function public.es_coordinador_acu() from public, anon;

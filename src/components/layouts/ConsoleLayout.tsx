@@ -1,9 +1,11 @@
 import { Star, Sprout, Gauge, Globe, FolderOpen, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2, ChevronDown, BarChart3, Trophy, Wallet } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { DashboardFiltersProvider, useDashboardFilters } from '../../context/DashboardFiltersContext'
-import { puedeConfigurar } from '../../lib/roles'
+import { puedeConfigurar, homePorRol } from '../../lib/roles'
+import { accesoDe, vistaDeRuta } from '../../lib/data/accesos'
+import { avisar } from '../../lib/aviso'
 import { TemaInterruptor } from '../TemaInterruptor'
 import { SyncBanner } from './MobileLayout'
 import { BarraKpis } from '../dashboard/BarraKpis'
@@ -206,7 +208,7 @@ export function ConsoleLayout() {
 }
 
 function ConsoleLayoutInterna() {
-  const { profile, signOut } = useAuth()
+  const { profile, signOut, accesos } = useAuth()
   const { abierto: filtrosAbiertos, alternar: alternarFiltros } = useDashboardFilters()
   const { pathname } = useLocation()
   const tituloVista =
@@ -306,7 +308,15 @@ function ConsoleLayoutInterna() {
 
   // La inspección de vehículo no vive en la consola: se llena desde el
   // teléfono, en /evaluar, con su propia tarjeta en EvaluarHome.
+  //
+  // El menú pasa por DOS cortes: el ROL (de siempre, en `seccionesDe` y en
+  // `config`) y las EXCEPCIONES por persona que definió el Líder (`accesos`).
+  // `accesoDe` aplica el mismo coalesce que la base: si no hay excepción
+  // manda el rol. Una sección que queda sin enlaces no se pinta.
+  const estaVetado = (ruta: string) => !accesoDe(accesos, vistaDeRuta(ruta), true)
   const secciones: SeccionMenu[] = [...seccionesDe(profile?.rol), ...config]
+    .map((s) => ({ ...s, items: s.items.filter((i) => !estaVetado(i.to)) }))
+    .filter((s) => s.items.length > 0)
 
   // Submenú desplegable de cada sección que lo pide (`submenu`), por nombre
   // de sección. Vacío = decidir con la ruta: si el menú está parado en una
@@ -341,6 +351,25 @@ function ConsoleLayoutInterna() {
       window.removeEventListener('mousedown', afuera)
     }
   }, [cuentaAbierta])
+
+  /**
+   * LA VISTA VETADA: el Líder le sacó esta sección a esta persona. Se cierra
+   * ACÁ, en un solo lugar, porque por este layout pasan TODAS las rutas de la
+   * consola — es la misma regla que pinta el menú, así que el enlace no puede
+   * existir si la ruta está cerrada (ni al revés).
+   *
+   * Si la casa también está vetada se va a Configuración, que no es de
+   * ninguna sección: con eso no hay bucle posible.
+   */
+  const vistaVetada = accesos[vistaDeRuta(pathname)] === false
+  useEffect(() => {
+    if (vistaVetada) avisar('No tenés acceso a esa sección.', 'error')
+  }, [vistaVetada])
+
+  if (vistaVetada) {
+    const casa = homePorRol(profile?.rol ?? 'SIN_ROL')
+    return <Navigate to={accesos[vistaDeRuta(casa)] === false ? '/perfil' : casa} replace />
+  }
 
   function mostrarTip(label: string, el: HTMLElement) {
     const r = el.getBoundingClientRect()

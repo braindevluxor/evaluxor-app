@@ -77,6 +77,15 @@ const DDL = `
     id uuid primary key default gen_random_uuid(),
     nombre text not null
   );
+
+  -- La función puede_ver_vista vive en el bloque accesos-vistas.sql y este
+  -- bloque la llama (el veto por persona de cada sección). Espejo mínimo:
+  -- sin filas de acceso devuelve SIEMPRE el default, que es la regla del rol
+  -- — que es exactamente lo que este test espera del módulo.
+  create or replace function public.puede_ver_vista(p_vista text, p_defecto boolean default true)
+  returns boolean language sql stable security definer set search_path = public as $$
+    select p_defecto;
+  $$;
 `
 
 const LIDER = '00000000-0000-0000-0000-000000000a01'

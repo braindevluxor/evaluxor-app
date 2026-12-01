@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { crearUsuario, actualizarUsuario, reiniciarContrasena, listarAsignacionesModulosAdmin, asignarModulo, desasignarModulo, listarAsignacionasAdmin, asignarEvaluador, desasignarEvaluador, type CredencialesCreadas, type ProfileVista } from '../../lib/data/usuarios'
 import { listarModulosAdmin } from '../../lib/data/catalog'
+import { guardarAcceso, listarAccesos, VISTAS_MENU, type AccesosVista } from '../../lib/data/accesos'
 import { supabase } from '../../lib/supabase'
 import { ETIQUETAS_ROL, ROLES_EDITABLES } from '../../lib/roles'
 import { avisar } from '../../lib/aviso'
 import type { Modulo, Rol, Sucursal } from '../../lib/types'
 import { Badge, Button, ButtonIcon, Confirmar, Field, Input, Modal, Select, Skeleton, SkeletonFilas, cn } from '../../components/ui'
 import { UltimaSync } from '../../components/UltimaSync'
-import { Copy, FolderOpen, KeyRound, Pencil, Snowflake } from 'lucide-react'
+import { Copy, FolderOpen, KeyRound, ListChecks, Pencil, Snowflake } from 'lucide-react'
 
 export function UsuariosPage() {
   const [usuarios, setUsuarios] = useState<ProfileVista[]>([])
@@ -31,6 +32,11 @@ export function UsuariosPage() {
   const [asignando, setAsignando] = useState<ProfileVista | null>(null)
   const [cargandoMod, setCargandoMod] = useState(false)
   const [guardandoMod, setGuardandoMod] = useState<string | null>(null)
+  /** El usuario al que se le están definiendo los accesos al menú. */
+  const [accesando, setAccesando] = useState<ProfileVista | null>(null)
+  /** Las excepciones de ESA persona (`clave → permitido`); vacío = su rol. */
+  const [accesos, setAccesos] = useState<AccesosVista>({})
+  const [guardandoAcceso, setGuardandoAcceso] = useState<string | null>(null)
 
   const cargar = useCallback(async () => {
     setErr(null)
@@ -83,6 +89,41 @@ export function UsuariosPage() {
   function abrirAsignacion(u: ProfileVista) {
     setAsignando(u)
     void cargarModulos()
+  }
+
+  /** Abre el editor de accesos del menú y carga las excepciones que ya tiene. */
+  function abrirAccesos(u: ProfileVista) {
+    setAccesando(u)
+    setAccesos({})
+    void listarAccesos(u.id)
+      .then(setAccesos)
+      .catch((e) => avisar(e instanceof Error ? e.message : 'No se pudieron leer los accesos.', 'error'))
+  }
+
+  /**
+   * Cambia una sección: `true` la habilita, `false` la veta y `null` la
+   * devuelve al default del rol (borra la fila — no es un "no" disfrazado).
+   * El cambio se pinta ya y se reviene si la base lo rechaza: escribir acá
+   * es sólo del Líder (RLS `usuario_vista_gestion`).
+   */
+  async function cambiarAcceso(vista: string, permitido: boolean | null) {
+    if (!accesando) return
+    const anterior = accesos
+    setAccesos((a) => {
+      const mapa = { ...a }
+      if (permitido === null) delete mapa[vista]
+      else mapa[vista] = permitido
+      return mapa
+    })
+    setGuardandoAcceso(vista)
+    try {
+      await guardarAcceso(accesando.id, vista, permitido)
+    } catch (e) {
+      setAccesos(anterior)
+      avisar(e instanceof Error ? e.message : 'No se pudo guardar el acceso.', 'error')
+    } finally {
+      setGuardandoAcceso(null)
+    }
   }
 
   async function toggleModulo(moduloId: string) {
@@ -232,6 +273,16 @@ export function UsuariosPage() {
                           <FolderOpen className="h-5 w-5" />
                         </ButtonIcon>
                       ) : null}
+                      {/* Accesos al menú: habilitar o vetar SECCIONES a esta
+                          persona. Es una excepción al rol, no un rol nuevo. */}
+                      <ButtonIcon
+                        variant="neutral"
+                        onClick={() => abrirAccesos(u)}
+                        title="Accesos al menú"
+                        aria-label={`Accesos al menú de ${u.nombre || u.usuario}`}
+                      >
+                        <ListChecks className="h-5 w-5" />
+                      </ButtonIcon>
                       <ButtonIcon variant="primary" onClick={() => setEditando(u)} title="Editar" aria-label="Editar">
                         <Pencil className="h-5 w-5" />
                       </ButtonIcon>
@@ -476,6 +527,69 @@ export function UsuariosPage() {
         <p className="mt-4 rounded-xl bg-primary-50 px-3 py-2 text-[11px] leading-relaxed text-primary-700">
             Los módulos etiquetados «Compartido» pueden tener varios evaluadores asignados a la vez y ven el avance del otro en vivo. En los módulos no compartidos, un módulo solo puede estar asignado a un evaluador a la vez; si muestra «Otra persona · X», ya está en uso por ese evaluador.
           </p>
+      </Modal>
+
+      {/* ACCESOS AL MENÚ: la excepción al rol, por sección. Tres estados —
+          «Rol» (sin fila, manda el rol), «Sí» y «No»— porque el default no
+          es un "no" disfrazado: es no tener fila. */}
+      <Modal
+        open={!!accesando}
+        onClose={() => setAccesando(null)}
+        title={`Accesos al menú de ${accesando?.nombre || accesando?.usuario || ''}`}
+        wide
+        footer={
+          <Button onClick={() => setAccesando(null)} className="w-full">
+            Listo
+          </Button>
+        }
+      >
+        <p className="mb-3 text-xs leading-relaxed text-slate-500">
+          Cada sección puede quedar <b>como la da su rol</b> («Rol», sin excepción), <b>habilitada</b> o{' '}
+          <b>deshabilitada</b>. Lo que se cambia acá manda en el menú, en la ruta y —en las secciones que
+          tienen tabla detrás— también en los datos.
+        </p>
+        <ul className="divide-y divide-slate-100">
+          {VISTAS_MENU.map((v) => {
+            const actual = accesos[v.clave] ?? null
+            return (
+              <li key={v.clave} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-800">{v.nombre}</p>
+                  <p className="text-[11px] text-slate-500">{v.detalle}</p>
+                </div>
+                <div
+                  className="flex shrink-0 gap-1 rounded-full border border-slate-200 p-1"
+                  role="group"
+                  aria-label={`Acceso a ${v.nombre}`}
+                >
+                  {([null, true, false] as const).map((valor) => {
+                    const activo = actual === valor
+                    const etiqueta = valor === null ? 'Rol' : valor ? 'Sí' : 'No'
+                    return (
+                      <button
+                        key={etiqueta}
+                        type="button"
+                        disabled={guardandoAcceso === v.clave}
+                        onClick={() => void cambiarAcceso(v.clave, valor)}
+                        aria-pressed={activo}
+                        className={cn(
+                          'rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors disabled:opacity-50',
+                          activo ? 'bg-primary text-white' : 'text-slate-500 hover:bg-slate-100'
+                        )}
+                      >
+                        {etiqueta}
+                      </button>
+                    )
+                  })}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+        <p className="mt-3 rounded-xl bg-primary-50 px-3 py-2 text-[11px] leading-relaxed text-primary-800">
+          «Rol» es lo que su rol da hoy: no hay fila guardada y el menú sigue la regla de siempre. Pasarlo a
+          «Sí» o «No» guarda una excepción para ESTA persona, que se borra volviendo a «Rol».
+        </p>
       </Modal>
     </div>
   )
