@@ -46,15 +46,13 @@ const enlaces: SeccionMenu[] = [
   { seccion: 'Resultados', items: [
     { to: '/dashboard', label: 'Dashboard', end: true, icon: <Gauge className="h-5 w-5" /> },
     { to: '/dashboard/responsables', label: 'Seguimiento por cargo', icon: <Users className="h-5 w-5" /> },
-    { to: '/dashboard/historial', label: 'Historial', icon: <History className="h-5 w-5" /> }
+    { to: '/dashboard/historial', label: 'Historial', icon: <History className="h-5 w-5" /> },
+    // EL CORTE MENSUAL de un departamento para el pago del bono: venía en su
+    // propia sección «Cierres» (que era un solo enlace) y se muda acá como un
+    // hijo más de Resultados, con el nombre nuevo. Van los MISMOS dos roles
+    // que la RLS (`es_lider() or es_evaluador()`) y el RequireRol de la ruta.
+    { to: '/cierres', label: 'Cierre de KPI', icon: <ClipboardCheck className="h-5 w-5" />, roles: ['LIDER', 'EVALUADOR'] }
   ], submenu: { label: 'Resultados', icon: <BarChart3 className="h-5 w-5" /> } },
-  // CIERRES DE INDICADORES: el corte mensual de un departamento para el pago
-  // del bono. Van los MISMOS dos roles que la RLS (`es_lider() or
-  // es_evaluador()`), y es un solo enlace, así que va como sección plana —
-  // sin submenú, igual que Soporte.
-  { seccion: 'Cierres', items: [
-    { to: '/cierres', label: 'Indicadores', icon: <ClipboardCheck className="h-5 w-5" />, roles: ['LIDER', 'EVALUADOR'] }
-  ]},
   // Gran Cosecha va en SU sección y no dentro de «Resultados»: es un concurso
   // al que entra toda la empresa (presentan los trabajadores, dan seguimiento
   // los jueces), no una pantalla de indicadores.

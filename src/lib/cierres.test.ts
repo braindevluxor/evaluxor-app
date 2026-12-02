@@ -71,10 +71,16 @@ describe('cierres · la regla de la nota', () => {
 })
 
 describe('cierres · dónde vive', () => {
-  it('tiene sección en el menú, ruta propia y se puede vetar por persona', () => {
+  it('tiene entrada en el menú (dentro de Resultados), ruta propia y se puede vetar por persona', () => {
     expect(consola).toContain("to: '/cierres'")
     expect(consola).toContain("roles: ['LIDER', 'EVALUADOR']")
     expect(consola).toContain("'/cierres': {")
+    // El enlace es un HIJO de Resultados con el nombre nuevo; la sección
+    // «Cierres» (que era un solo enlace) ya no existe en el menú.
+    expect(consola).toContain("label: 'Cierre de KPI'")
+    expect(consola).toMatch(/seccion: 'Resultados', items: \[[\s\S]{0,700}to: '\/cierres'/)
+    expect(consola).not.toContain("seccion: 'Cierres'")
+    expect(consola).not.toContain("label: 'Indicadores', icon: <ClipboardCheck")
     expect(app).toContain('path="/cierres"')
     // Los MISMOS dos roles que la RLS del bloque.
     expect(app).toMatch(/path="\/cierres"[\s\S]{0,200}roles=\{\[\s*'LIDER',\s*'EVALUADOR'\s*\]/)
