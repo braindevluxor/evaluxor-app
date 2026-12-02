@@ -21,8 +21,9 @@ export interface CierreIndicador {
   /** Clave corta y estable: es la que usa la pantalla para cruzar valores. */
   clave: string
   nombre: string
-  /** De dónde sale el número: una evaluación del período o una importación. */
-  fuente: 'EVALUACION' | 'CSV'
+  /** De dónde sale el número: una evaluación del período, una importación
+   *  de CSV o tecleado a mano (los puntos con banda, como Rentabilidad). */
+  fuente: 'EVALUACION' | 'CSV' | 'MANUAL'
   /**
    * ORIGEN AUTOMÁTICO: con `modulo` + `item` cargados, el % de este punto NO
    * se declara a mano — sale del promedio de la conciliación de ese ítem en
@@ -34,6 +35,15 @@ export interface CierreIndicador {
   peso: number
   /** % mínimo que hay que declarar para que apruebe. */
   objetivo: number
+  /**
+   * BANDA DEL %: si los DOS extremos están cargados, el punto aprueba cuando
+   * el % declarado CAE DENTRO del rango, en vez de por el objetivo. Con uno
+   * sólo —o con ninguno— manda `objetivo`, así que un punto sin banda no
+   * cambia de regla. La MISMA regla vive en `cerrar_indicadores`.
+   * Van con el mismo nombre que en la base: el listado no mapea columnas.
+   */
+  banda_min: number | null
+  banda_max: number | null
   /**
    * PUNTO PROPORCIONAL: en vez de aportar su peso COMPLETO al llegar al
    * objetivo, aporta peso × %/100 —un peso 9 con 85% aporta 7,65—, y sólo
@@ -130,6 +140,26 @@ export interface NotaCierre {
  * declarado llega a su objetivo. Es la misma que corre la base al cerrar —
  * si alguna vez difieren, manda la base, que es la que escribe la nota.
  */
+/**
+ * ¿El % declarado APRUEBA el punto?
+ *
+ * Una sola regla para los dos lados (la pantalla y `cerrar_indicadores`):
+ *
+ *  - CON BANDA —los dos extremos cargados—: aprueba si el % CAE DENTRO del
+ *    rango (Rentabilidad de Importados: ni el mínimo ni el máximo se salen).
+ *  - SIN BANDA —o con un extremo sólo—: aprueba si llega al OBJETIVO, la
+ *    regla de siempre. Un extremo solo no es banda, para que un dato a
+ *    medias no deje al punto sin forma de aprobar.
+ */
+export function alcanzaElPunto(
+  indicador: Pick<CierreIndicador, 'objetivo' | 'banda_min' | 'banda_max'>,
+  porcentaje: number
+): boolean {
+  const { banda_min: min, banda_max: max } = indicador
+  if (min === null || max === null) return porcentaje >= indicador.objetivo
+  return porcentaje >= min && porcentaje <= max
+}
+
 export function notaDeCierre(
   indicadores: readonly CierreIndicador[],
   valores: Record<string, number>
@@ -148,10 +178,10 @@ export function notaDeCierre(
       faltantes += 1
       continue
     }
-    if (valor >= i.objetivo) {
+    if (alcanzaElPunto(i, valor)) {
       // Los puntos PROPORCIONALES aportan peso × %/100 en vez del peso
-      // completo: un punto de peso 9 que saca 85% aporta 7,65. Si no llega
-      // al objetivo, 0 —igual que el resto.
+      // completo: un punto de peso 9 que saca 85% aporta 7,65. Si no aprueba,
+      // 0 —igual que el resto.
       nota += i.proporcional ? ((Number(i.peso) || 0) * valor) / 100 : Number(i.peso) || 0
       aprobados += 1
     }
@@ -179,7 +209,7 @@ export async function listarDepartamentosCierre(): Promise<string[]> {
 export async function listarIndicadores(departamento: string): Promise<CierreIndicador[]> {
   const { data, error } = await supabase
     .from('cierre_indicador')
-    .select('id, departamento, clave, nombre, fuente, modulo, item, peso, objetivo, proporcional, orden, activo')
+    .select('id, departamento, clave, nombre, fuente, modulo, item, peso, objetivo, banda_min, banda_max, proporcional, orden, activo')
     .eq('departamento', departamento)
     .eq('activo', true)
     .order('orden')
@@ -279,11 +309,17 @@ export async function promediosDe(
  * `cierre_indicador_gestion`), desde la pantalla de Cierres.
  */
 export async function guardarPesoObjetivo(
-  indicador: Pick<CierreIndicador, 'id' | 'peso' | 'objetivo'>
+  indicador: Pick<CierreIndicador, 'id' | 'peso' | 'objetivo' | 'banda_min' | 'banda_max'>
 ): Promise<void> {
   const { error } = await supabase
     .from('cierre_indicador')
-    .update({ peso: indicador.peso, objetivo: indicador.objetivo, updated_at: new Date().toISOString() })
+    .update({
+      peso: indicador.peso,
+      objetivo: indicador.objetivo,
+      banda_min: indicador.banda_min,
+      banda_max: indicador.banda_max,
+      updated_at: new Date().toISOString()
+    })
     .eq('id', indicador.id)
   if (error) throw error
 }

@@ -17,6 +17,7 @@ import {
 } from '../lib/cierresCsv'
 import { etiquetaPeriodo, periodosRecientes, periodoDe } from '../lib/data/bonos'
 import {
+  alcanzaElPunto,
   abrirCierre,
   cerrarCierre,
   descargarCsvCierros,
@@ -448,16 +449,47 @@ export function CierresPage() {
   }
 
   /** Peso y objetivo de un punto: sólo el Líder, y sólo mientras edita. */
-  const guardarPeso = async (indicador: CierreIndicador, campo: 'peso' | 'objetivo', texto: string) => {
-    const numero = Number(texto.replace(',', '.'))
+  const guardarPeso = async (
+    indicador: CierreIndicador,
+    campo: 'peso' | 'objetivo' | 'banda_min' | 'banda_max',
+    texto: string
+  ) => {
+    const esBanda = campo === 'banda_min' || campo === 'banda_max'
+    const limpio = texto.replace(',', '.').trim()
+    // UNA BANDA VACÍA ES SIN BANDA: se borra (null) y no se guarda un cero
+    // que dejaría al punto sin forma de aprobar nunca.
+    if (esBanda && limpio === '') {
+      const sinBanda = { ...indicador, [campo]: null } as CierreIndicador
+      setIndicadores((lista) => lista.map((x) => (x.id === indicador.id ? sinBanda : x)))
+      try {
+        await guardarPesoObjetivo(sinBanda)
+      } catch (e) {
+        avisar(e instanceof Error ? e.message : 'No se pudo guardar la banda.', 'error')
+        await cargar(periodo, departamento)
+      }
+      return
+    }
+    const numero = Number(limpio)
+    const rotulo = esBanda ? 'La banda' : campo === 'peso' ? 'El peso' : 'El objetivo'
     if (!Number.isFinite(numero) || numero < 0 || numero > 100) {
-      avisar(`${campo === 'peso' ? 'El peso' : 'El objetivo'} va de 0 a 100.`, 'aviso')
+      avisar(`${rotulo} va de 0 a 100.`, 'aviso')
       await cargar(periodo, departamento)
       return
     }
     const redondeado = Math.round(numero * 100) / 100
     const siguiente = { ...indicador, [campo]: redondeado } as CierreIndicador
-    setIndicadores((lista) => lista.map((i) => (i.id === indicador.id ? siguiente : i)))
+    // LA BANDA VA DE MENOR A MAYOR: un extremo cruzado dejaría al punto
+    // sin forma de aprobar (nada cae entre 95 y 80 si está al revés).
+    if (esBanda) {
+      const min = campo === 'banda_min' ? redondeado : siguiente.banda_min
+      const max = campo === 'banda_max' ? redondeado : siguiente.banda_max
+      if (min !== null && max !== null && min > max) {
+        avisar(`La banda va de menor a mayor: ${min} – ${max}.`, 'aviso')
+        await cargar(periodo, departamento)
+        return
+      }
+    }
+    setIndicadores((lista) => lista.map((x) => (x.id === indicador.id ? siguiente : x)))
     try {
       await guardarPesoObjetivo(siguiente)
     } catch (e) {
@@ -643,7 +675,7 @@ export function CierresPage() {
                   <th className="px-4 py-3">Punto</th>
                   <th className="px-4 py-3">Fuente</th>
                   <th className="px-4 py-3 text-right">Peso</th>
-                  <th className="px-4 py-3 text-right">Objetivo</th>
+                  <th className="px-4 py-3 text-right">Objetivo o banda</th>
                   <th className="px-4 py-3 text-right">% declarado</th>
                   <th className="px-4 py-3">Resultado</th>
                 </tr>
@@ -652,7 +684,10 @@ export function CierresPage() {
                 {indicadores.map((i) => {
                   const crudo = valores[i.id] ?? ''
                   const numero = leerPorcentaje(crudo)
-                  const aprobado = numero !== null && numero >= i.objetivo
+                  // ¿Tiene BANDA cargada (los dos extremos)? Entonces aprueba
+                  // por dentro del rango y no por el objetivo.
+                  const conBanda = i.banda_min !== null && i.banda_max !== null
+                  const aprobado = numero !== null && alcanzaElPunto(i, numero)
                   const sinDeclarar = numero === null
                   // Estos puntos NO se teclean: su % queda pegado al
                   // resultado de la importación del CSV (ver `importarCsv`).
@@ -795,8 +830,12 @@ export function CierresPage() {
                             ) : null}
                           </div>
                         ) : (
-                          <Badge color={i.fuente === 'EVALUACION' ? 5 : 3}>
-                            {i.fuente === 'EVALUACION' ? 'Evaluación' : 'Importación CSV'}
+                          <Badge color={i.fuente === 'EVALUACION' ? 5 : i.fuente === 'MANUAL' ? 0 : 3}>
+                            {i.fuente === 'EVALUACION'
+                              ? 'Evaluación'
+                              : i.fuente === 'MANUAL'
+                                ? 'Declarado a mano'
+                                : 'Importación CSV'}
                           </Badge>
                         )}
                       </td>
@@ -818,18 +857,59 @@ export function CierresPage() {
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums">
                         {editandoPesos && puedeEditarPesos && !cerrado ? (
-                          <input
-                            type="number"
-                            min={0.5}
-                            max={100}
-                            step={0.5}
-                            defaultValue={i.objetivo}
-                            aria-label={`Objetivo de ${i.nombre}`}
-                            onBlur={(e) => void guardarPeso(i, 'objetivo', e.target.value)}
-                            className="w-20 rounded-lg border border-slate-200 px-2 py-1 text-right text-xs font-bold tabular-nums focus:border-primary focus:outline-none"
-                          />
+                          <span className="flex flex-col items-end gap-1">
+                            <input
+                              type="number"
+                              min={0.5}
+                              max={100}
+                              step={0.5}
+                              defaultValue={i.objetivo}
+                              aria-label={`Objetivo de ${i.nombre}`}
+                              onBlur={(e) => void guardarPeso(i, 'objetivo', e.target.value)}
+                              className="w-20 rounded-lg border border-slate-200 px-2 py-1 text-right text-xs font-bold tabular-nums focus:border-primary focus:outline-none"
+                            />
+                            {/* LA BANDA: sólo los puntos declarados a mano
+                                (Rentabilidad). Los dos extremos juntos; uno
+                                vacío = sin banda, manda el objetivo. */}
+                            {i.fuente === 'MANUAL' ? (
+                              <span className="flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={100}
+                                  step={0.5}
+                                  defaultValue={i.banda_min ?? ''}
+                                  placeholder="mín"
+                                  aria-label={`Banda mínima de ${i.nombre}`}
+                                  onBlur={(e) => void guardarPeso(i, 'banda_min', e.target.value)}
+                                  className="w-16 rounded-lg border border-slate-200 px-2 py-1 text-right text-[11px] font-bold tabular-nums focus:border-primary focus:outline-none"
+                                />
+                                <span className="text-slate-400">–</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={100}
+                                  step={0.5}
+                                  defaultValue={i.banda_max ?? ''}
+                                  placeholder="máx"
+                                  aria-label={`Banda máxima de ${i.nombre}`}
+                                  onBlur={(e) => void guardarPeso(i, 'banda_max', e.target.value)}
+                                  className="w-16 rounded-lg border border-slate-200 px-2 py-1 text-right text-[11px] font-bold tabular-nums focus:border-primary focus:outline-none"
+                                />
+                              </span>
+                            ) : null}
+                          </span>
                         ) : (
-                          <span className="text-slate-600">{i.objetivo}%</span>
+                          <span
+                            className="text-slate-600"
+                            title={
+                              conBanda
+                                ? 'Aprueba si el % declarado cae dentro de la banda.'
+                                : '% mínimo para aprobar.'
+                            }
+                          >
+                            {conBanda ? `${i.banda_min}–${i.banda_max}%` : `${i.objetivo}%`}
+                          </span>
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">

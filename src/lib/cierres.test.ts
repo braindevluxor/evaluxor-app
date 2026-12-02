@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { notaDeCierre, type CierreIndicador } from './data/cierres'
+import { alcanzaElPunto, notaDeCierre, type CierreIndicador } from './data/cierres'
 import { VISTAS_MENU, vistaDeRuta } from './data/accesos'
 
 function fuente(rel: string): string {
@@ -16,9 +16,9 @@ const sql = fuente('../../supabase/schema.sql')
 
 /** Tres puntos de mentira: 25 + 15 + 60 = 100. El primero es automático. */
 const indicadores: CierreIndicador[] = [
-  { id: 'i1', departamento: 'Inventario', clave: 'conciliacion', nombre: 'Conciliación', fuente: 'EVALUACION', modulo: 'Movimientos del Inventario en sucursal', item: 'Muestra de conciliación', peso: 25, objetivo: 95, proporcional: false, orden: 1, activo: true },
-  { id: 'i2', departamento: 'Inventario', clave: 'saldos', nombre: 'Saldos negativos', fuente: 'CSV', modulo: null, item: null, peso: 15, objetivo: 100, proporcional: false, orden: 2, activo: true },
-  { id: 'i3', departamento: 'Inventario', clave: 'botes', nombre: 'Botes', fuente: 'EVALUACION', modulo: null, item: null, peso: 60, objetivo: 95, proporcional: false, orden: 3, activo: true }
+  { id: 'i1', departamento: 'Inventario', clave: 'conciliacion', nombre: 'Conciliación', fuente: 'EVALUACION', modulo: 'Movimientos del Inventario en sucursal', item: 'Muestra de conciliación', peso: 25, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, orden: 1, activo: true },
+  { id: 'i2', departamento: 'Inventario', clave: 'saldos', nombre: 'Saldos negativos', fuente: 'CSV', modulo: null, item: null, peso: 15, objetivo: 100, proporcional: false, banda_min: null, banda_max: null, orden: 2, activo: true },
+  { id: 'i3', departamento: 'Inventario', clave: 'botes', nombre: 'Botes', fuente: 'EVALUACION', modulo: null, item: null, peso: 60, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, orden: 3, activo: true }
 ]
 
 /** Los valores declarados, por CLAVE (que es como los guarda la pantalla). */
@@ -86,6 +86,44 @@ describe('cierres · la regla de la nota', () => {
     // peso 60 que llega aporta 60, no 60 × %/100.
     const mixto = gestor.map((i) => (i.clave === 'conciliacion' ? i : i))
     expect(notaDeCierre(mixto, { [mixto[0].id]: 100, [mixto[2].id]: 85 }).nota).toBe(25 + 7.65)
+  })
+
+  it('un punto con BANDA aprueba por DENTRO del rango, no por el objetivo', () => {
+    // Rentabilidad de Importados: banda 80–95 (el objetivo 95 queda de
+    // referencia, pero con banda no se usa).
+    const conBanda = indicadores.map((i) =>
+      i.clave === 'conciliacion' ? { ...i, banda_min: 80, banda_max: 95 } : i
+    )
+    const declarar = (v: number) => notaDeCierre(conBanda, { [conBanda[0].id]: v })
+
+    // Dentro de la banda (y en los dos extremos) → aprueba: 25.
+    expect(declarar(85)).toMatchObject({ nota: 25, aprobados: 1 })
+    expect(declarar(80)).toMatchObject({ nota: 25 })
+    expect(declarar(95)).toMatchObject({ nota: 25 })
+    // FUERA de la banda → 0, aunque el objetivo (95) lo habría aprobado.
+    expect(declarar(96)).toMatchObject({ nota: 0, aprobados: 0 })
+    expect(declarar(79)).toMatchObject({ nota: 0, aprobados: 0 })
+  })
+
+  it('un extremo sólo de BANDA no es banda: manda el objetivo', () => {
+    const unExtremo = indicadores.map((i) =>
+      i.clave === 'conciliacion' ? { ...i, banda_min: 80, banda_max: null } : i
+    )
+    // Con la mitad de la banda cargada sigue la regla de siempre (95).
+    expect(notaDeCierre(unExtremo, { [unExtremo[0].id]: 96 })).toMatchObject({ nota: 25 })
+    expect(notaDeCierre(unExtremo, { [unExtremo[0].id]: 90 })).toMatchObject({ nota: 0 })
+  })
+
+  it('alcanzaElPunto: la banda manda sólo con LOS DOS extremos', () => {
+    expect(alcanzaElPunto({ objetivo: 95, banda_min: 80, banda_max: 95 }, 85)).toBe(true)
+    expect(alcanzaElPunto({ objetivo: 95, banda_min: 80, banda_max: 95 }, 96)).toBe(false)
+    // Un extremo sólo no es banda: manda el objetivo (95), así que 90 no
+    // llega — un dato a medias no puede dejar al punto sin forma de aprobar.
+    expect(alcanzaElPunto({ objetivo: 95, banda_min: 80, banda_max: null }, 90)).toBe(false)
+    expect(alcanzaElPunto({ objetivo: 95, banda_min: null, banda_max: 95 }, 90)).toBe(false)
+    // Sin banda: la regla de siempre.
+    expect(alcanzaElPunto({ objetivo: 95, banda_min: null, banda_max: null }, 95)).toBe(true)
+    expect(alcanzaElPunto({ objetivo: 95, banda_min: null, banda_max: null }, 94)).toBe(false)
   })
 })
 
@@ -303,5 +341,25 @@ describe('cierres · dónde vive', () => {
     // La línea de la fila y la tabla cuentan TRANSFERENCIAS, no renglones.
     expect(pagina).toContain('{imp.r.transferencias ?? imp.r.filas}')
     expect(pagina).toContain('{s.transferencias ?? s.filas}')
+  })
+
+  it('la BANDA vive en la base y en la MISMA función que cierra', () => {
+    // Las columnas: el alter es idempotente, como el resto del bloque.
+    expect(sql).toContain('add column if not exists banda_min numeric(5,2)')
+    expect(sql).toContain('add column if not exists banda_max numeric(5,2)')
+    // La regla, DENTRO de `cerrar_indicadores`: con los dos extremos, el %
+    // tiene que caer dentro del rango; sin banda, el objetivo de siempre.
+    const desde = sql.indexOf('create or replace function public.cerrar_indicadores')
+    const cerrar = sql.slice(desde, sql.indexOf('$$;', desde))
+    expect(cerrar).toContain('i.banda_min is not null and i.banda_max is not null')
+    expect(cerrar).toContain('v.porcentaje >= i.banda_min and v.porcentaje <= i.banda_max')
+    expect(cerrar).toContain('v.porcentaje >= i.objetivo')
+    // Los puntos que se teclean tienen su propia fuente, y la pantalla usa
+    // la MISMA función en vez de repetir la regla.
+    expect(sql).toContain("check (fuente in ('EVALUACION', 'CSV', 'MANUAL'))")
+    expect(pagina).toContain('alcanzaElPunto(i, numero)')
+    expect(pagina).toContain("i.fuente === 'MANUAL'")
+    // La columna se llama igual en la base y en el tipo: el listado no mapea.
+    expect(sql).toContain('add column if not exists banda_min numeric(5,2)')
   })
 })

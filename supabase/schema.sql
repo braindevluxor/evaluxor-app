@@ -5977,6 +5977,21 @@ alter table public.cierre_indicador add column if not exists item text;
 -- 7,65). Lo usa `cerrar_indicadores` y la misma regla en `notaDeCierre`;
 -- sólo lo marcan los puntos que lo necesan, el resto sigue como siempre.
 alter table public.cierre_indicador add column if not exists proporcional boolean not null default false;
+-- BANDAS DEL %: para puntos que se aprueban por caer DENTRO de un rango y no
+-- por llegar a un objetivo mínimo (Rentabilidad de Importados). Sólo aplican
+-- si están cargados LOS DOS extremos; con uno sólo —o con ninguno— manda el
+-- `objetivo` de siempre, así que un punto sin banda no cambia de regla.
+alter table public.cierre_indicador add column if not exists banda_min numeric(5,2)
+  check (banda_min is null or (banda_min >= 0 and banda_min <= 100));
+alter table public.cierre_indicador add column if not exists banda_max numeric(5,2)
+  check (banda_max is null or (banda_max >= 0 and banda_max <= 100));
+-- DE DÓNDE SALE EL NÚMERO. `MANUAL` es el punto que se declara tecleando el
+-- % —sin CSV ni evaluación detrás—, como Rentabilidad de Importados. El
+-- `check` de la columna no lo toca `create table if not exists` en una tabla
+-- ya creada, así que se rehace con drop + add (el patrón de siempre).
+alter table public.cierre_indicador drop constraint if exists cierre_indicador_fuente_check;
+alter table public.cierre_indicador add constraint cierre_indicador_fuente_check
+  check (fuente in ('EVALUACION', 'CSV', 'MANUAL'));
 
 create table if not exists public.cierre (
   id uuid primary key default gen_random_uuid(),
@@ -6144,10 +6159,12 @@ begin
     raise exception 'Faltan % indicador(es) por declarar.', v_faltantes;
   end if;
 
-  -- LA NOTA: suma de los PESOS de los puntos aprobados (declarado >= objetivo).
-  -- Los marcados como PROPORCIONALES aportan peso × %/100 en vez del peso
-  -- completo —un punto de peso 9 que saca 85% aporta 7,65—, y sólo si llegan
-  -- a su objetivo: por debajo, 0, igual que el resto.
+  -- LA NOTA: suma de los PESOS de los puntos aprobados. Un punto aprueba si
+  -- su % declarado CAE DENTRO DE SU BANDA (cuando los dos extremos están
+  -- cargados) o —sin banda— si llega a su objetivo, como siempre. Los
+  -- marcados como PROPORCIONALES aportan peso × %/100 en vez del peso
+  -- completo —un punto de peso 9 que saca 85% aporta 7,65—, y sólo si
+  -- aprueban: por debajo, 0.
   select round(coalesce(sum(
            case when i.proporcional then i.peso * v.porcentaje / 100
                 else i.peso end), 0), 2) into v_nota
@@ -6155,7 +6172,13 @@ begin
     join public.cierre_valor v on v.cierre_id = v_cierre_id and v.indicador_id = i.id
    where i.departamento = p_departamento
      and i.activo
-     and v.porcentaje >= i.objetivo;
+     and (
+       case
+         when i.banda_min is not null and i.banda_max is not null
+           then v.porcentaje >= i.banda_min and v.porcentaje <= i.banda_max
+         else v.porcentaje >= i.objetivo
+       end
+     );
 
   -- La nota a los pagos PENDIENTES de ese período y departamento, con la
   -- MISMA regla que usa la app (`montoACobrar`): por debajo de la nota
@@ -6301,6 +6324,17 @@ update public.cierre_indicador
  where departamento = 'Importados'
    and clave = 'exhibiciones'
    and modulo is null;
+
+-- RENTABILIDAD NO SE IMPORTA: se declara a mano el % del mes y aprueba si
+-- cae DENTRO DE LA BANDA del departamento (los dos extremos se cargan desde
+-- «Pesos y objetivos»). El `where` sólo lo toca si todavía está en CSV, así
+-- que la corrida no pisa lo que ya se haya cambiado a mano.
+update public.cierre_indicador
+   set fuente = 'MANUAL',
+       updated_at = now()
+ where departamento = 'Importados'
+   and clave = 'rentabilidad'
+   and fuente = 'CSV';
 
 -- LOS PROMEDIOS DEL PERÍODO: para cada indicador que tenga módulo e ítem
 -- cargados, por qué sucursal y en total.
