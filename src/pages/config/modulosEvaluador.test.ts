@@ -61,6 +61,19 @@ describe('módulos · el evaluador entra a consultar y a descargar la explicaci�
     expect(pagina).toContain('Aún no hay módulos configurados.')
   })
 
+  it('el botón de «Ítems» también sale para quien tenga habilitada esa sección', () => {
+    const pagina = fuente('./Modulos.tsx')
+    // La excepción por persona manda sobre el rol, con la MISMA regla que la
+    // ruta y que la RLS: sin eso, el que sólo tiene `config_items` ve la fila
+    // del módulo pero no tiene por dónde entrar a sus puntos.
+    expect(pagina).toContain("accesos['config_items'] === true")
+    expect(pagina).toContain('const puedeEditarItems = !soloLectura ||')
+    // Y las acciones del MÓDULO (editar, eliminar, nuevo) siguen sólo del
+    // Líder: el acceso habilita los puntos, no el catálogo.
+    expect(pagina).toContain('{!soloLectura ? (')
+    expect(pagina).toContain('title="Editar"')
+  })
+
   it('la vista es de FILAS en escritorio y de TARJETAS en el móvil', () => {
     const pagina = fuente('./Modulos.tsx')
 

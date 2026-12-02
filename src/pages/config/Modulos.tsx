@@ -11,15 +11,25 @@ import { useAuth } from '../../context/AuthContext'
 import { puedeConfigurar } from '../../lib/roles'
 
 export function ModulosPage() {
-  const { profile } = useAuth()
+  const { profile, accesos } = useAuth()
   /**
    * Modo consulta: el EVALUADOR entra sólo para mirar los módulos y bajar su
    * explicación (PDF de metodología), por eso la ruta ya no es de Líder. Acá
-   * se esconden las acciones de escritura —nuevo, editar, eliminar, ver
-   * ítems— que sólo tendrían sentido para Líder, y que de todos modos el RLS
-   * (`modulos_lider` / `items_lider`) rechazaría en el servidor.
+   * se esconden las acciones de escritura —nuevo, editar, eliminar— que sólo
+   * tendrían sentido para Líder, y que de todos modos el RLS
+   * (`modulos_lider`) rechazaría en el servidor.
    */
   const soloLectura = !puedeConfigurar(profile?.rol ?? 'SIN_ROL')
+  /**
+   * QUIÉN VE EL BOTÓN DE «ÍTEMS» EN LA FILA DEL MÓDULO.
+   *
+   * Es distinto de `soloLectura`: quien tenga habilitada la sección
+   * «Ítems de los módulos» (`config_items`) entra a los PUNTOS del módulo
+   * aunque no pueda tocar el módulo en sí — es su puerta de entrada desde
+   * acá, y la RLS de `items` es la que después decide qué puede escribir.
+   * Editar y eliminar el módulo siguen siendo sólo del Líder.
+   */
+  const puedeEditarItems = !soloLectura || accesos['config_items'] === true
   const [modulos, setModulos] = useState<(Modulo & { _items: Item[] })[]>([])
   const [cargando, setCargando] = useState(true)
   const [modal, setModal] = useState(false)
@@ -41,7 +51,9 @@ export function ModulosPage() {
       <div className="flex items-center justify-between">
         {soloLectura ? (
           <p className="text-sm text-slate-500">
-            Consulta los módulos de evaluación y descarga la explicación de cada uno: metodología e ítems que lo componen.
+            {puedeEditarItems
+              ? 'Consulta los módulos de evaluación, descarga la explicación de cada uno y entra a sus ítems.'
+              : 'Consulta los módulos de evaluación y descarga la explicación de cada uno: metodología e ítems que lo componen.'}
           </p>
         ) : (
           <Button onClick={() => { setEditando(null); setModal(true) }}>+ Nuevo módulo</Button>
@@ -102,6 +114,7 @@ export function ModulosPage() {
                         <AccionesModulo
                           modulo={m}
                           soloLectura={soloLectura}
+                          puedeEditarItems={puedeEditarItems}
                           onDescargar={() =>
                             void descargarExplicacionModulo({
                               moduloNombre: m.nombre,
@@ -144,6 +157,7 @@ export function ModulosPage() {
                   <AccionesModulo
                     modulo={m}
                     soloLectura={soloLectura}
+                    puedeEditarItems={puedeEditarItems}
                     onDescargar={() =>
                       void descargarExplicacionModulo({
                         moduloNombre: m.nombre,
@@ -225,12 +239,15 @@ export function ModulosPage() {
 function AccionesModulo({
   modulo,
   soloLectura,
+  puedeEditarItems,
   onDescargar,
   onEditar,
   onBorrar
 }: {
   modulo: Modulo & { _items: Item[] }
   soloLectura: boolean
+  /** ¿Puede entrar a los puntos del módulo? (Líder o `config_items` habilitado) */
+  puedeEditarItems: boolean
   onDescargar: () => void
   onEditar: () => void
   onBorrar: () => void
@@ -247,16 +264,23 @@ function AccionesModulo({
       >
         <FileDown className="h-5 w-5" />
       </ButtonIcon>
+      {/* EL BOTÓN DE «ÍTEMS»: sale para el Líder y también para quien tenga
+          habilitada esa sección (`config_items`), aunque no pueda tocar el
+          módulo en sí — es su puerta de entrada desde la fila. La RLS de
+          `items` es la que después decide qué puede escribir adentro. */}
+      {puedeEditarItems ? (
+        <Link
+          to={`/config/items?modulo=${modulo.id}`}
+          title="Ver ítems"
+          aria-label="Ver ítems"
+          className={claseBotonIcono('primary')}
+        >
+          <List className="h-5 w-5" />
+        </Link>
+      ) : null}
+      {/* Editar y eliminar el MÓDULO siguen siendo sólo del Líder. */}
       {!soloLectura ? (
         <>
-          <Link
-            to={`/config/items?modulo=${modulo.id}`}
-            title="Ver ítems"
-            aria-label="Ver ítems"
-            className={claseBotonIcono('primary')}
-          >
-            <List className="h-5 w-5" />
-          </Link>
           <ButtonIcon variant="primary" onClick={onEditar} title="Editar" aria-label="Editar">
             <Pencil className="h-5 w-5" />
           </ButtonIcon>
