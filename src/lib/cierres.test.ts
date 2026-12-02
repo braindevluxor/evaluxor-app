@@ -343,6 +343,24 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('{s.transferencias ?? s.filas}')
   })
 
+  it('Rotación del inventario se importa de su CSV: stock de más de 90 días = falta', () => {
+    // Mismo reporte que Saldos, OTRA regla: sólo `Cantidad en Mano` > 0 y su
+    // `Ult. Cant. Recibida` no puede pasar de 90 días hasta el corte.
+    const csv = fuente('./cierresCsv.ts')
+    expect(csv).toContain('export function rotacionDelCsv')
+    expect(csv).toContain("'Cantidad en Mano'")
+    expect(csv).toContain("'Ult. Cant. Recibida'")
+    expect(csv).toContain('diasEntre(iso, corte) > 90')
+    expect(csv).toContain('vencidos === 0 ? 100 : 0')
+    // Sin stock no se mira; con stock y sin fecha queda fuera del cálculo.
+    expect(csv).toContain('if (!(numeroDe(c[colStock] ?? \'\') > 0)) continue')
+    // La pantalla lo importa, lo resume y lo despliega por localización.
+    expect(pagina).toContain("'rotacion_importados'")
+    expect(pagina).toContain('rotacionDelCsv(')
+    expect(pagina).toContain("imp.tipo === 'rotacion'")
+    expect(pagina).toContain('Por localización')
+  })
+
   it('la BANDA vive en la base y en la MISMA función que cierra', () => {
     // Las columnas: el alter es idempotente, como el resto del bloque.
     expect(sql).toContain('add column if not exists banda_min numeric(5,2)')

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   devoluciones25DelCsv,
   finDePeriodo,
+  rotacionDelCsv,
   saldosNegativosDelCsv,
   textoDeCsv,
   transferenciasAbiertasDelCsv
@@ -160,6 +161,89 @@ describe('saldosNegativosDelCsv', () => {
     expect(() =>
       saldosNegativosDelCsv('Localización;Cantidad en Mano\n001;-10', HOY)
     ).toThrow(/no tiene la columna «Ult. Cant. Recibida»/)
+  })
+})
+
+describe('rotacionDelCsv', () => {
+  /** La cabecera REAL del reporte (30 columnas, el mismo de Saldos). */
+  const CABECERA =
+    'Localización;Proveedor;Artículo;Descripción;Estatus;Empaque;Cantidad en Mano;Inventario Neto;Cant. Tránsito;Cant. Reservada;Cant. Dev.;Cant. no Disponible;Cant. Recibida;Ult. Cant. Recibida;Departamento;Categoría;Subcategoría;Ult. Cant. Vendida;Fecha últ. venta;Fecha últ. Despacho;Costo Unitario;Costo Promedio;Costo Total;Costo Bruto;IVA;Ubicación;PVP con IVA;Precio Sin Iva;Tasa;Consignación'
+  /** El corte de Noviembre 2026. */
+  const CORTE = '2026-11-30'
+  const ACACIAS = '001 Supermercados Luxor C.A. (Acacias)'
+  const NAGUANAGUA = '017 Supermercados Luxor C.A. (Naguanagua)'
+
+  /** Una fila completa: stock en la 7ª columna y la recepción en la 14ª. */
+  function fila(stock: string, recepcion: string, localizacion = ACACIAS): string {
+    const c = new Array<string>(30).fill('0')
+    c[0] = localizacion
+    c[6] = stock
+    c[13] = recepcion
+    c[14] = 'IMPORTADOS'
+    return c.join(';')
+  }
+
+  it('SÓLO cuenta con stock y falla si la recepción pasó de 90 días', () => {
+    const texto = [
+      CABECERA,
+      fila('10', '01/10/2026'), // 60 días: cumple
+      fila('5', '31/08/2026'), // 91 días: NO cumple
+      fila('0', '01/01/2020'), // sin stock: no se mira (aunque la fecha sea vieja)
+      fila('3', '') // con stock y sin fecha: fuera del cálculo
+    ].join('\n')
+    const r = rotacionDelCsv(texto, CORTE)
+    expect(r).toEqual({
+      filas: 4,
+      conStock: 3,
+      conFecha: 2,
+      sinFecha: 1,
+      vencidos: 1,
+      porcentaje: 0,
+      localizaciones: [{ localizacion: ACACIAS, conStock: 3, conFecha: 2, sinFecha: 1, vencidos: 1 }]
+    })
+  })
+
+  it('90 días exactos CUMPLE: el tope no se sale (es > 90, no >=)', () => {
+    // 01/09/2026 → 30/11/2026 = 90 días.
+    const r = rotacionDelCsv([CABECERA, fila('10', '01/09/2026')].join('\n'), CORTE)
+    expect(r).toMatchObject({ conFecha: 1, vencidos: 0, porcentaje: 100 })
+  })
+
+  it('ninguno pasa de 90 días → 100 %', () => {
+    const texto = [CABECERA, fila('10', '01/10/2026'), fila('2', '15/11/2026', NAGUANAGUA)].join('\n')
+    const r = rotacionDelCsv(texto, CORTE)
+    expect(r).toMatchObject({ conStock: 2, conFecha: 2, vencidos: 0, porcentaje: 100 })
+    expect(r.localizaciones).toHaveLength(2)
+  })
+
+  it('sin stock con fecha no hay de dónde calcular → null', () => {
+    // Ningún renglón entra al cálculo: el punto no se declara.
+    expect(rotacionDelCsv([CABECERA, fila('0', '01/10/2026')].join('\n'), CORTE).porcentaje).toBeNull()
+    expect(rotacionDelCsv([CABECERA, fila('5', '')].join('\n'), CORTE).porcentaje).toBeNull()
+    expect(rotacionDelCsv(CABECERA, CORTE).porcentaje).toBeNull()
+  })
+
+  it('desglosa por localización, de la que más stock viejo tiene', () => {
+    const texto = [
+      CABECERA,
+      fila('10', '31/08/2026', ACACIAS), // vencida
+      fila('4', '01/10/2026', ACACIAS), // cumple
+      fila('7', '01/09/2026', NAGUANAGUA) // 90 días exactos: cumple
+    ].join('\n')
+    const r = rotacionDelCsv(texto, CORTE)
+    expect(r.localizaciones).toEqual([
+      // Acacias va primero: tiene la única vencida.
+      { localizacion: ACACIAS, conStock: 2, conFecha: 2, sinFecha: 0, vencidos: 1 },
+      { localizacion: NAGUANAGUA, conStock: 1, conFecha: 1, sinFecha: 0, vencidos: 0 }
+    ])
+  })
+
+  it('si el archivo no es el esperado, falla con mensaje claro', () => {
+    expect(() => rotacionDelCsv('', CORTE)).toThrow(/vacío/)
+    expect(() => rotacionDelCsv('Localización;Proveedor\nX;Y', CORTE)).toThrow(/no tiene la columna «Cantidad en Mano»/)
+    expect(() => rotacionDelCsv('Localización;Cantidad en Mano\nX;1', CORTE)).toThrow(
+      /no tiene la columna «Ult. Cant. Recibida»/
+    )
   })
 })
 

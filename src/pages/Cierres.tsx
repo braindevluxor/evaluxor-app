@@ -8,10 +8,12 @@ import { puedeEvaluar } from '../lib/roles'
 import {
   devoluciones25DelCsv,
   finDePeriodo,
+  rotacionDelCsv,
   saldosNegativosDelCsv,
   textoDeCsv,
   transferenciasAbiertasDelCsv,
   type ResultadoDevoluciones25,
+  type ResultadoRotacion,
   type ResultadoSaldosNegativos,
   type ResultadoTransferencias
 } from '../lib/cierresCsv'
@@ -59,7 +61,12 @@ function nUnidades(n: number): string {
 }
 
 /** Los puntos que se declaran IMPORTANDO su CSV (y no tecleando). */
-const CLAVES_IMPORTABLES = ['saldos_negativos', 'devoluciones_25_dias', 'transferencias_abiertas'] as const
+const CLAVES_IMPORTABLES = [
+  'saldos_negativos',
+  'devoluciones_25_dias',
+  'transferencias_abiertas',
+  'rotacion_importados'
+] as const
 
 /**
  * Un CSV importado, con SU regla: cada punto tiene su parser y —los que
@@ -70,6 +77,7 @@ type Importado =
   | { tipo: 'saldos'; r: ResultadoSaldosNegativos; nombre: string; ruta: string; creado: string }
   | { tipo: 'devoluciones'; r: ResultadoDevoluciones25; nombre: string; ruta: string; creado: string }
   | { tipo: 'transferencias'; r: ResultadoTransferencias; nombre: string; ruta: string; creado: string }
+  | { tipo: 'rotacion'; r: ResultadoRotacion; nombre: string; ruta: string; creado: string }
 
 /** El aviso de la importación, con la cuenta de SU punto. */
 function resumenDeImportacion(imp: Importado): string {
@@ -80,6 +88,10 @@ function resumenDeImportacion(imp: Importado): string {
   if (imp.tipo === 'devoluciones') {
     const d = imp.r.vencidas === 0 ? 'ninguna pasó de 25 días' : `${imp.r.vencidas} pasaron de 25 días`
     return `CSV importado: ${imp.r.devoluciones} devoluciones · ${d} → ${imp.r.porcentaje} %.`
+  }
+  if (imp.tipo === 'rotacion') {
+    const d = imp.r.vencidos === 0 ? 'ninguno pasa de 90 días' : `${imp.r.vencidos} pasan de 90 días`
+    return `CSV importado: ${imp.r.conStock} con stock · ${imp.r.conFecha} con fecha (${imp.r.sinFecha} sin fecha, fuera del cálculo) · ${d} → ${imp.r.porcentaje} %.`
   }
   return `CSV importado: ${imp.r.transferencias ?? imp.r.filas} transferencias · ${imp.r.faltas} abiertas → ${imp.r.porcentaje} %.`
 }
@@ -196,6 +208,14 @@ export function CierresPage() {
               imp = {
                 tipo: 'transferencias',
                 r: transferenciasAbiertasDelCsv(archivo.texto),
+                nombre: archivo.nombre,
+                ruta: archivo.ruta,
+                creado
+              }
+            } else if (clave === 'rotacion_importados') {
+              imp = {
+                tipo: 'rotacion',
+                r: rotacionDelCsv(archivo.texto, finDePeriodo(periodo)),
                 nombre: archivo.nombre,
                 ruta: archivo.ruta,
                 creado
@@ -358,6 +378,16 @@ export function CierresPage() {
           return
         }
         imp = { tipo: 'transferencias', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
+      } else if (indicador.clave === 'rotacion_importados') {
+        const r = rotacionDelCsv(texto, finDePeriodo(periodo))
+        if (r.porcentaje === null) {
+          avisar(
+            'El archivo no trae stock con fecha de última recepción: no hay de dónde calcular el punto.',
+            'aviso'
+          )
+          return
+        }
+        imp = { tipo: 'rotacion', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
       } else {
         const r = saldosNegativosDelCsv(texto, hoyISO())
         if (r.porcentaje === null) {
@@ -723,14 +753,20 @@ export function CierresPage() {
                             type="button"
                             onClick={() => setDesplegado((d) => (d === i.clave ? null : i.clave))}
                             aria-expanded={desplegado === i.clave}
-                            aria-label={`Ver ${i.nombre} por ${imp.tipo === 'saldos' ? 'localización' : 'sucursal'}`}
-                            title={`Ver el desglose por ${imp.tipo === 'saldos' ? 'localización' : 'sucursal'}`}
+                            aria-label={`Ver ${i.nombre} por ${
+                              imp.tipo === 'saldos' || imp.tipo === 'rotacion' ? 'localización' : 'sucursal'
+                            }`}
+                            title={`Ver el desglose por ${
+                              imp.tipo === 'saldos' || imp.tipo === 'rotacion' ? 'localización' : 'sucursal'
+                            }`}
                             className="mt-1 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-primary-700 transition-colors hover:bg-primary-100"
                           >
                             <ChevronDown
                               className={cn('h-3.5 w-3.5 transition-transform', desplegado === i.clave && 'rotate-180')}
                             />
-                            {imp.tipo === 'saldos' ? 'Por localización' : 'Por sucursal'}
+                            {imp.tipo === 'saldos' || imp.tipo === 'rotacion'
+                              ? 'Por localización'
+                              : 'Por sucursal'}
                           </button>
                         ) : null}
                         {esAutomatico(i) ? (
@@ -818,6 +854,11 @@ export function CierresPage() {
                                   <>
                                     <b className="font-bold text-slate-700">{imp.r.vencidas}</b> de{' '}
                                     {imp.r.devoluciones} devoluciones pasan de 25 días · {fechaCorta(imp.creado)}
+                                  </>
+                                ) : imp.tipo === 'rotacion' ? (
+                                  <>
+                                    <b className="font-bold text-slate-700">{imp.r.vencidos}</b> de{' '}
+                                    {imp.r.conFecha} con stock de más de 90 días · {fechaCorta(imp.creado)}
                                   </>
                                 ) : (
                                   <>
@@ -1110,7 +1151,7 @@ export function CierresPage() {
                         <td colSpan={6} className="px-4 py-3">
                           <div className="rounded-xl border border-slate-200 bg-white p-3">
                             <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                              {imp.tipo === 'saldos'
+                              {imp.tipo === 'saldos' || imp.tipo === 'rotacion'
                                 ? `Desglose por localización · ${fechaCorta(imp.creado)}`
                                 : `Desglose por sucursal · ${fechaCorta(imp.creado)}`}
                             </p>
@@ -1297,6 +1338,95 @@ export function CierresPage() {
                                   <b>último día del período</b>. El punto es <b>binario</b>: 100 % sólo si en
                                   el total no hay ninguna vencida. Las sucursales van de la que más vencidas
                                   tiene a la que menos.
+                                </p>
+                              </>
+                            ) : imp.tipo === 'rotacion' ? (
+                              <>
+                                <div className="-mx-1 overflow-x-auto px-1">
+                                  <table className="w-full min-w-[640px] text-xs">
+                                    <thead>
+                                      <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+                                        <th className="py-1 pr-4">Localización</th>
+                                        <th className="py-1 pr-4 text-right">Con stock</th>
+                                        <th className="py-1 pr-4 text-right">Con fecha</th>
+                                        <th className="py-1 pr-4 text-right">Más de 90 días</th>
+                                        <th className="py-1 pr-4 text-right">Sin fecha</th>
+                                        <th className="py-1 text-right">Resultado</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {/* EL TOTAL: los MISMOS números que muestra
+                                          la línea de la fila. */}
+                                      <tr className="border-b-2 border-slate-300">
+                                        <td className="py-1.5 pr-4 font-black text-slate-900">
+                                          Total del período
+                                        </td>
+                                        <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                          {imp.r.conStock}
+                                        </td>
+                                        <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                          {imp.r.conFecha}
+                                        </td>
+                                        <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                          {imp.r.vencidos}
+                                        </td>
+                                        <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                          {imp.r.sinFecha}
+                                        </td>
+                                        <td className="py-1.5 text-right">
+                                          {imp.r.porcentaje === null ? (
+                                            <Badge color={0}>Sin datos</Badge>
+                                          ) : imp.r.porcentaje >= i.objetivo ? (
+                                            <Badge color={2}>Aprueba</Badge>
+                                          ) : (
+                                            <Badge color={4}>No aprueba</Badge>
+                                          )}
+                                        </td>
+                                      </tr>
+                                      {imp.r.localizaciones.map((l) => (
+                                        <tr key={l.localizacion} className="border-t border-slate-100">
+                                          <td className="py-1.5 pr-4 font-semibold text-slate-700">
+                                            {l.localizacion}
+                                          </td>
+                                          <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                            {l.conStock}
+                                          </td>
+                                          <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                            {l.conFecha}
+                                          </td>
+                                          <td
+                                            className={cn(
+                                              'py-1.5 pr-4 text-right font-bold tabular-nums',
+                                              l.vencidos === 0 ? 'text-emerald-600' : 'text-red-600'
+                                            )}
+                                          >
+                                            {l.vencidos}
+                                          </td>
+                                          <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                            {l.sinFecha}
+                                          </td>
+                                          <td className="py-1.5 text-right">
+                                            {l.conFecha === 0 ? (
+                                              <Badge color={0}>Sin datos</Badge>
+                                            ) : l.vencidos === 0 ? (
+                                              <Badge color={2}>Aprueba</Badge>
+                                            ) : (
+                                              <Badge color={4}>No aprueba</Badge>
+                                            )}
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                                <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                                  Sólo se miran los renglones con <b>Cantidad en Mano &gt; 0</b>: sin stock
+                                  no hay rotación que medir. Su <b>Últ. Cant. Recibida</b> —la fecha de la
+                                  última recepción— no puede tener <b>más de 90 días</b> hasta el{' '}
+                                  <b>último día del período</b>; los que tienen stock pero <b>sin fecha</b>{' '}
+                                  quedan fuera del cálculo. El punto es <b>binario</b>: 100 % sólo si
+                                  ninguno pasa de 90 días. Las localizaciones van de la que más stock
+                                  viejo tiene a la que menos.
                                 </p>
                               </>
                             ) : (

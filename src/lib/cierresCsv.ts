@@ -443,3 +443,117 @@ export function transferenciasAbiertasDelCsv(texto: string): ResultadoTransferen
     sucursales
   }
 }
+
+/* --- ROTACIÓN DEL INVENTARIO ---------------------------------------------- */
+
+/** Lo que se calcula del reporte de disponibilidad para Rotación. */
+export interface ResultadoRotacion {
+  /** Renglones completos del reporte. */
+  filas: number
+  /** Con `Cantidad en Mano` > 0: los que tienen stock. */
+  conStock: number
+  /** De esos, con fecha de última recepción: los únicos que entran al %. */
+  conFecha: number
+  /** Con stock y SIN fecha: fuera del cálculo (no se puede medir su edad). */
+  sinFecha: number
+  /** Con stock y con fecha de hace MÁS de 90 días: los que NO cumplen. */
+  vencidos: number
+  /** 100 si no hay vencidos, 0 si hay al menos uno; null = sin datos. */
+  porcentaje: number | null
+  /** El MISMO conteo partido por localización, de la que más stock viejo. */
+  localizaciones: LocalizacionRotacion[]
+}
+
+/** El stock de una localización del reporte. */
+export interface LocalizacionRotacion {
+  localizacion: string
+  conStock: number
+  conFecha: number
+  sinFecha: number
+  vencidos: number
+}
+
+/**
+ * EL PUNTO, del *Reporte de disponibilidad de inventario* (`;`, el mismo
+ * archivo que Saldos Negativos pero con OTRA regla).
+ *
+ * LA REGLA: sólo se miran los renglones con **`Cantidad en Mano` > 0** —si no
+ * hay stock no hay rotación que medir— y su **`Ult. Cant. Recibida`**, la
+ * fecha de la última recepción, **no puede tener MÁS de 90 días** hasta el
+ * corte: si la tiene, ese SKU NO cumple. El punto es **BINARIO**: 100 % sólo
+ * si NINGUNO pasa de 90 días; si hay al menos uno, 0 %.
+ *
+ * Los que tienen stock pero **sin fecha** quedan FUERA del cálculo (no se
+ * puede medir su edad) y se cuentan aparte para que se vean — el mismo
+ * criterio que Saldos Negativos.
+ *
+ * El corte es el ÚLTIMO DÍA DEL PERÍODO: el KPI mide el período y no el día
+ * en que se importa (idem Devoluciones con más de 25 días).
+ *
+ * Sólo se leen renglones completos (30 columnas): una línea partida por un
+ * campo multilínea no es un SKU.
+ */
+export function rotacionDelCsv(texto: string, corte: string): ResultadoRotacion {
+  const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
+  if (lineas.length === 0) {
+    throw new Error('El archivo está vacío: exportá el Reporte de disponibilidad de inventario.')
+  }
+  const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
+  const colStock = cabecera.findIndex((h) => h.includes('Cantidad en Mano'))
+  const colFecha = cabecera.findIndex((h) => h.includes('Ult. Cant. Recibida'))
+  if (colStock === -1 || colFecha === -1) {
+    const falta = colStock === -1 ? 'Cantidad en Mano' : 'Ult. Cant. Recibida'
+    throw new Error(`El archivo no tiene la columna «${falta}»: usá el Reporte de disponibilidad de inventario.`)
+  }
+  // El desglose es por ESTA columna; si el reporte no la trae, todo va a un
+  // solo grupo genérico en vez de romper la importación.
+  const colLocalizacion = cabecera.indexOf('Localización')
+
+  let filas = 0
+  let conStock = 0
+  let conFecha = 0
+  let sinFecha = 0
+  let vencidos = 0
+  const porLocalizacion = new Map<string, { conStock: number; conFecha: number; sinFecha: number; vencidos: number }>()
+
+  for (let i = 1; i < lineas.length; i++) {
+    const c = lineas[i].split(';')
+    if (c.length !== cabecera.length) continue
+    filas++
+    // Sin stock no hay rotación que medir.
+    if (!(numeroDe(c[colStock] ?? '') > 0)) continue
+    conStock++
+    const nombre =
+      (colLocalizacion === -1 ? '' : c[colLocalizacion] ?? '').trim().replace(/^"|"$/g, '') || 'Sin localización'
+    const grupo = porLocalizacion.get(nombre) ?? { conStock: 0, conFecha: 0, sinFecha: 0, vencidos: 0 }
+    grupo.conStock++
+    porLocalizacion.set(nombre, grupo)
+
+    const iso = isoDe(c[colFecha] ?? '')
+    if (!iso) {
+      sinFecha++
+      grupo.sinFecha++
+      continue
+    }
+    conFecha++
+    grupo.conFecha++
+    if (diasEntre(iso, corte) > 90) {
+      vencidos++
+      grupo.vencidos++
+    }
+  }
+
+  const localizaciones = [...porLocalizacion.entries()]
+    .map(([localizacion, g]) => ({ localizacion, ...g }))
+    .sort((a, b) => b.vencidos - a.vencidos || b.conStock - a.conStock)
+
+  return {
+    filas,
+    conStock,
+    conFecha,
+    sinFecha,
+    vencidos,
+    porcentaje: conFecha === 0 ? null : vencidos === 0 ? 100 : 0,
+    localizaciones
+  }
+}
