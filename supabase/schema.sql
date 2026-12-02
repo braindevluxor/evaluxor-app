@@ -5985,6 +5985,12 @@ alter table public.cierre_indicador add column if not exists banda_min numeric(5
   check (banda_min is null or (banda_min >= 0 and banda_min <= 100));
 alter table public.cierre_indicador add column if not exists banda_max numeric(5,2)
   check (banda_max is null or (banda_max >= 0 and banda_max <= 100));
+-- SKU DE QUÉ DEPARTAMENTO cuentan en la conciliación: si está cargado, la
+-- RPC sólo promedia los productos cuyo `departamento` coincida (la
+-- conciliación No Perecedero trae SKU de varios departamentos: COSMETICOS,
+-- COMESTIBLES, IMPORTADOS…). Vacío = todos los SKU, que es lo que hace el
+-- punto de Inventario.
+alter table public.cierre_indicador add column if not exists sku_departamento text;
 -- DE DÓNDE SALE EL NÚMERO. `MANUAL` es el punto que se declara tecleando el
 -- % —sin CSV ni evaluación detrás—, como Rentabilidad de Importados. El
 -- `check` de la columna no lo toca `create table if not exists` en una tabla
@@ -6325,6 +6331,24 @@ update public.cierre_indicador
    and clave = 'exhibiciones'
    and modulo is null;
 
+-- LA CONCILIACIÓN DE IMPORTADOS TAMBIÉN ES DE EVALUACIÓN, no de CSV: sale
+-- del MISMO ítem No Perecedero que la de Inventario, pero contando SÓLO los
+-- SKU del departamento IMPORTADOS (la conciliación trae SKU de varios
+-- departamentos: COSMETICOS, COMESTIBLES, LICORES…). El filtro va en la
+-- columna `sku_departamento` y lo aplica `cierre_promedios`.
+--
+-- Sólo se toca si todavía está en CSV, así que la corrida no pisa lo que ya
+-- se haya cambiado a mano.
+update public.cierre_indicador
+   set fuente = 'EVALUACION',
+       modulo = 'Movimientos del Inventario en sucursal',
+       item = 'Muestra de conciliación del inventario "No Perecedero"',
+       sku_departamento = 'IMPORTADOS',
+       updated_at = now()
+ where departamento = 'Importados'
+   and clave = 'conciliacion_importados'
+   and fuente = 'CSV';
+
 -- RENTABILIDAD NO SE IMPORTA: se declara a mano el % del mes y aprueba si
 -- cae DENTRO DE LA BANDA del departamento (los dos extremos se cargan desde
 -- «Pesos y objetivos»). El `where` sólo lo toca si todavía está en CSV, así
@@ -6375,6 +6399,7 @@ declare
   v_sucursales jsonb := '[]'::jsonb;
   v_sku jsonb := '{}'::jsonb;
   v_tipo text := null;
+  v_sku_depto text := null;
 begin
   if not (public.es_lider() or public.es_evaluador()) then
     raise exception 'No tenés permiso para leer los indicadores.';
@@ -6384,13 +6409,14 @@ begin
   v_desde := to_date(p_periodo || '-01', 'YYYY-MM-DD');
 
   for v_ind in
-    select clave, modulo, item
+    select clave, modulo, item, sku_departamento
       from public.cierre_indicador
      where departamento = p_departamento
        and activo
        and modulo is not null
        and item is not null
   loop
+    v_sku_depto := v_ind.sku_departamento;
     -- ¿DE QUÉ TIPO ES EL ÍTEM? La regla de cálculo cambia: la CONCILIACIÓN
     -- promedia (Match / Total SKU) y el CUMPLE/NO CUMPLE cuenta las
     -- evaluaciones donde el ítem cumple. Si el ítem no está, no hay de dónde
@@ -6498,6 +6524,11 @@ begin
              ) as no_match
         from productos p
         join public.evaluaciones e on e.id = p.evaluacion_id
+       -- SÓLO LOS SKU DEL DEPARTAMENTO que pidió el punto (si pidió uno): la
+       -- conciliación No Perecedero trae SKU de varios departamentos y cada
+       -- KPI cuenta los suyos. Sin filtro entra todo, como el de Inventario.
+       where v_sku_depto is null
+          or upper(coalesce(p.pro ->> 'departamento', '')) = upper(v_sku_depto)
        group by p.evaluacion_id, e.sucursal_id
        -- SÓLO las evaluaciones CON INFORMACIÓN: si el ítem quedó vacío o con
        -- productos sin números, no hay porcentaje que promediar —y aun así

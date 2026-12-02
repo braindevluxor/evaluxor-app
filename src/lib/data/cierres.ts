@@ -45,6 +45,13 @@ export interface CierreIndicador {
   banda_min: number | null
   banda_max: number | null
   /**
+   * SÓLO LOS SKU DE ESTE DEPARTAMENTO entran en la conciliación: la
+   * muestra No Perecedero trae SKU de varios departamentos (COSMETICOS,
+   * COMESTIBLES, IMPORTADOS…) y cada KPI cuenta los suyos. Vacío = todos.
+   * Lo aplica `cierre_promedios`.
+   */
+  sku_departamento: string | null
+  /**
    * PUNTO PROPORCIONAL: en vez de aportar su peso COMPLETO al llegar al
    * objetivo, aporta peso × %/100 —un peso 9 con 85% aporta 7,65—, y sólo
    * si llega al objetivo (si no, 0). La MISMA regla vive en
@@ -209,7 +216,9 @@ export async function listarDepartamentosCierre(): Promise<string[]> {
 export async function listarIndicadores(departamento: string): Promise<CierreIndicador[]> {
   const { data, error } = await supabase
     .from('cierre_indicador')
-    .select('id, departamento, clave, nombre, fuente, modulo, item, peso, objetivo, banda_min, banda_max, proporcional, orden, activo')
+    .select(
+      'id, departamento, clave, nombre, fuente, modulo, item, peso, objetivo, banda_min, banda_max, sku_departamento, proporcional, orden, activo'
+    )
     .eq('departamento', departamento)
     .eq('activo', true)
     .order('orden')

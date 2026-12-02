@@ -16,9 +16,9 @@ const sql = fuente('../../supabase/schema.sql')
 
 /** Tres puntos de mentira: 25 + 15 + 60 = 100. El primero es automático. */
 const indicadores: CierreIndicador[] = [
-  { id: 'i1', departamento: 'Inventario', clave: 'conciliacion', nombre: 'Conciliación', fuente: 'EVALUACION', modulo: 'Movimientos del Inventario en sucursal', item: 'Muestra de conciliación', peso: 25, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, orden: 1, activo: true },
-  { id: 'i2', departamento: 'Inventario', clave: 'saldos', nombre: 'Saldos negativos', fuente: 'CSV', modulo: null, item: null, peso: 15, objetivo: 100, proporcional: false, banda_min: null, banda_max: null, orden: 2, activo: true },
-  { id: 'i3', departamento: 'Inventario', clave: 'botes', nombre: 'Botes', fuente: 'EVALUACION', modulo: null, item: null, peso: 60, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, orden: 3, activo: true }
+  { id: 'i1', departamento: 'Inventario', clave: 'conciliacion', nombre: 'Conciliación', fuente: 'EVALUACION', modulo: 'Movimientos del Inventario en sucursal', item: 'Muestra de conciliación', peso: 25, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, orden: 1, activo: true },
+  { id: 'i2', departamento: 'Inventario', clave: 'saldos', nombre: 'Saldos negativos', fuente: 'CSV', modulo: null, item: null, peso: 15, objetivo: 100, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, orden: 2, activo: true },
+  { id: 'i3', departamento: 'Inventario', clave: 'botes', nombre: 'Botes', fuente: 'EVALUACION', modulo: null, item: null, peso: 60, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, orden: 3, activo: true }
 ]
 
 /** Los valores declarados, por CLAVE (que es como los guarda la pantalla). */
@@ -361,5 +361,21 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain("i.fuente === 'MANUAL'")
     // La columna se llama igual en la base y en el tipo: el listado no mapea.
     expect(sql).toContain('add column if not exists banda_min numeric(5,2)')
+  })
+
+  it('la conciliación puede filtrar por DEPARTAMENTO de SKU', () => {
+    // La muestra No Perecedero trae SKU de varios departamentos (COSMETICOS,
+    // COMESTIBLES, IMPORTADOS…) y cada KPI cuenta los suyos.
+    expect(sql).toContain('add column if not exists sku_departamento text')
+    // El filtro vive en `cierre_promedios`, antes de agrupar por evaluación.
+    const desde = sql.indexOf('create or replace function public.cierre_promedios')
+    const fn = sql.slice(desde, sql.indexOf('$$;', desde))
+    expect(fn).toContain('select clave, modulo, item, sku_departamento')
+    expect(fn).toContain('v_sku_depto is null')
+    expect(fn).toContain("upper(coalesce(p.pro ->> 'departamento', '')) = upper(v_sku_depto)")
+    // La semilla apunta la conciliación de Importados al MISMO ítem que la
+    // de Inventario, filtrando sólo los SKU de IMPORTADOS.
+    expect(sql).toContain("sku_departamento = 'IMPORTADOS'")
+    expect(sql).toContain("item = 'Muestra de conciliación del inventario \"No Perecedero\"'")
   })
 })

@@ -717,6 +717,49 @@ describe('cierres-indicadores.sql · los promedios', () => {
     })
   })
 
+  it('el filtro de DEPARTAMENTO cuenta sólo los SKU de ese departamento', async () => {
+    // La muestra No Perecedero trae SKU de varios departamentos y cada KPI
+    // cuenta los suyos: `sku_departamento` los separa.
+    const ITEM_FILTRO = '00000000-0000-0000-0000-00000000f004'
+    await db.query(
+      `insert into public.items (id, modulo_id, tipo, texto)
+       values ($1, $2, 'CONCILIACION', 'Filtro por departamento')`,
+      [ITEM_FILTRO, MODULO]
+    )
+    // Dos indicadores sobre el MISMO ítem: uno filtrando a IMPORTADOS y otro
+    // sin filtro, para ver la diferencia con los mismos datos. OJO: el campo
+    // `modulo` guarda el NOMBRE del módulo, no su id (así lo empareja la RPC).
+    await conRol(LIDER, async () => {
+      await db.query(
+        `insert into public.cierre_indicador
+           (departamento, clave, nombre, fuente, peso, objetivo, orden, modulo, item, sku_departamento)
+         values ('Inventario', 'filtrada', 'Filtrada', 'EVALUACION', 1, 95, 9,
+                 'Movimientos del Inventario en sucursal', 'Filtro por departamento', 'IMPORTADOS'),
+                ('Inventario', 'sin_filtro', 'Sin filtro', 'EVALUACION', 1, 95, 10,
+                 'Movimientos del Inventario en sucursal', 'Filtro por departamento', null)`
+      )
+    })
+    // DOS SKU de IMPORTADOS que cuadran y uno de COSMETICOS que no.
+    await db.query(
+      `insert into public.respuestas (evaluacion_id, item_id, valor)
+       values ($1, $2,
+ '{"productos":[{"teorica":4,"fisica":4,"departamento":"IMPORTADOS"},{"teorica":4,"fisica":4,"departamento":"IMPORTADOS"},{"teorica":4,"fisica":2,"departamento":"COSMETICOS"}]}')`,
+      [EV_NOV_1, ITEM_FILTRO]
+    )
+
+    await conRol(EVALUADOR, async () => {
+      const r = await db.query<{
+        r: Record<string, { promedio: number | null; evaluaciones: number; sku: Record<string, number> }>
+      }>(`select public.cierre_promedios($1, $2) as r`, [PERIODO, DEPTO])
+      // Filtrado: sólo los 2 SKU de IMPORTADOS, los dos cuadran → 100 %.
+      expect(r.rows[0].r.filtrada).toMatchObject({ promedio: 100, evaluaciones: 1 })
+      expect(r.rows[0].r.filtrada.sku).toMatchObject({ escaneados: 2, conciliados: 2 })
+      // Sin filtro: los 3 SKU (el de COSMETICOS no cuadra) → 2 de 3 = 66,67.
+      expect(r.rows[0].r.sin_filtro).toMatchObject({ promedio: 66.67, evaluaciones: 1 })
+      expect(r.rows[0].r.sin_filtro.sku).toMatchObject({ escaneados: 3, conciliados: 2 })
+    })
+  })
+
   it('el promedio es el mismo para cualquiera que lo pida (RLS de evaluaciones aparte)', async () => {
     // La RPC es `security definer`: el promedio es del PERÍODO y no de lo
     // que cada uno pueda ver, así que un Evaluador sin módulos asignados
