@@ -99,6 +99,17 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('puedeEvaluar(rol)')
   })
 
+  it('el corte (período, departamento y la acción) vive en la BARRA, no en la página', () => {
+    // Los dos selectores y el botón del cierre se cuelgan por portal del
+    // header de la consola: la página queda sólo con los indicadores.
+    expect(pagina).toContain('<PortalCabecera>')
+    expect(pagina).toContain("from '../components/PortalCabecera'")
+    expect(pagina).toContain('aria-label="Período del cierre"')
+    expect(pagina).toContain('aria-label="Departamento del cierre"')
+    // La tarjeta superior de la página ya no existe.
+    expect(pagina).not.toContain('EL CORTE: período y departamento')
+  })
+
   it('el SQL trae el bloque, los seis de Inventario y la RPC que escribe la nota', () => {
     expect(sql).toContain('Archivo consolidado: cierres-indicadores.sql')
     // La regla vive en la base, no sólo en la pantalla.

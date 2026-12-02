@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ChangeEvent } from 'react'
 import { CalendarCheck, ChevronDown, Download, Lock, Pencil, Upload } from 'lucide-react'
+import { PortalCabecera } from '../components/PortalCabecera'
 import { avisar } from '../lib/aviso'
 import { useAuth } from '../context/AuthContext'
 import { hoyISO } from '../lib/acuerdos'
@@ -481,55 +482,75 @@ export function CierresPage() {
 
   return (
     <div className="space-y-4">
-      {/* EL CORTE: período y departamento. Con eso se decide QUÉ cierre se pinta. */}
-      <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <label className="block">
-          <span className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-400">Período</span>
-          <Select value={periodo} onChange={(e) => setPeriodo(e.target.value)} aria-label="Período del cierre">
-            {periodos.map((p) => (
-              <option key={p} value={p}>
-                {etiquetaPeriodo(p)}
-              </option>
-            ))}
-          </Select>
-        </label>
-        <label className="block">
-          <span className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-400">Departamento</span>
-          <Select
-            value={departamento}
-            onChange={(e) => setDepartamento(e.target.value)}
-            aria-label="Departamento del cierre"
+      {/* EL CORTE — período, departamento y la acción del cierre: se cuelga
+          de la BARRA DE NAVEGACIÓN por portal (no vive en la página): es el
+          selector de QUÉ cierre se pinta y convive con el título. */}
+      <PortalCabecera>
+        <div className="flex flex-wrap items-center gap-2">
+          <label
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-700"
+            title="Período del cierre"
           >
-            {departamentos.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </Select>
-        </label>
+            <span className="hidden text-[11px] font-bold uppercase tracking-wide text-slate-400 sm:inline">
+              Período
+            </span>
+            <Select
+              value={periodo}
+              onChange={(e) => setPeriodo(e.target.value)}
+              aria-label="Período del cierre"
+              className="w-auto min-h-0 border-0 bg-transparent px-0 py-0 text-xs font-bold text-slate-800 focus:ring-0"
+            >
+              {periodos.map((p) => (
+                <option key={p} value={p}>
+                  {etiquetaPeriodo(p)}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <label
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-700"
+            title="Departamento del cierre"
+          >
+            <span className="hidden text-[11px] font-bold uppercase tracking-wide text-slate-400 sm:inline">
+              Depto.
+            </span>
+            <Select
+              value={departamento}
+              onChange={(e) => setDepartamento(e.target.value)}
+              aria-label="Departamento del cierre"
+              className="w-auto min-h-0 border-0 bg-transparent px-0 py-0 text-xs font-bold text-slate-800 focus:ring-0"
+            >
+              {departamentos.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </Select>
+          </label>
 
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {cierre ? (
-            <>
-              <Badge color={cerrado ? 2 : 1}>{cerrado ? 'Cerrado' : 'Abierto'}</Badge>
-              {cerrado && cierre.cerrado_en ? (
-                <span className="text-xs text-slate-500">
-                  {fechaCorta(cierre.cerrado_en.slice(0, 10))} · nota {cierre.nota ?? '—'}
-                </span>
-              ) : null}
-              {!cerrado && puedeCerrar ? (
-                <Button onClick={() => void pedirCierre()}>
-                  <Lock className="h-4 w-4" /> Cerrar y aplicar al bono
-                </Button>
-              ) : null}
-            </>
-          ) : puedeCerrar ? (
-            <Button onClick={() => void abrir()} disabled={abriendo || !departamento}>
-              <CalendarCheck className="h-4 w-4" /> Abrir cierre de {etiquetaPeriodo(periodo)}
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {cierre ? (
+              <>
+                <Badge color={cerrado ? 2 : 1}>{cerrado ? 'Cerrado' : 'Abierto'}</Badge>
+                {cerrado && cierre.cerrado_en ? (
+                  <span className="hidden text-xs text-slate-500 lg:inline">
+                    {fechaCorta(cierre.cerrado_en.slice(0, 10))} · nota {cierre.nota ?? '—'}
+                  </span>
+                ) : null}
+                {!cerrado && puedeCerrar ? (
+                  <Button onClick={() => void pedirCierre()}>
+                    <Lock className="h-4 w-4" /> Cerrar y aplicar al bono
+                  </Button>
+                ) : null}
+              </>
+            ) : puedeCerrar ? (
+              <Button onClick={() => void abrir()} disabled={abriendo || !departamento}>
+                <CalendarCheck className="h-4 w-4" /> Abrir cierre de {etiquetaPeriodo(periodo)}
+              </Button>
+            ) : null}
+          </div>
         </div>
-      </div>
+      </PortalCabecera>
 
       {error ? (
         <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{error}</div>
