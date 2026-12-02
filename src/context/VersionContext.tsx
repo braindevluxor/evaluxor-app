@@ -9,6 +9,7 @@ import {
   consultarVersionRemota,
   esBuildDistinta,
   esPantallaDeTrabajo,
+  pedirActualizacionDelSw,
   versionCorta,
   type VersionBuild
 } from '../lib/version'
@@ -48,6 +49,12 @@ export function VersionProvider({ children }: { children: ReactNode }) {
   const [descartada, setDescartada] = useState(false)
 
   const chequear = useCallback(async () => {
+    // JUNTO con la versión, se le pide al navegador que revalide el `sw.js`:
+    // el worker es el que sirve el `index.html` desde su precaché, y si no se
+    // actualiza la pantalla queda en la build vieja aunque el servidor ya
+    // tenga la nueva —y el único salto que lo pisa es el hard reload. Sale en
+    // cada chequeo: al abrir, al volver a la pestaña y cada 10 minutos.
+    pedirActualizacionDelSw()
     const v = await consultarVersionRemota()
     if (v) setVersionRemota(v)
   }, [])

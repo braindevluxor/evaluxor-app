@@ -116,3 +116,58 @@ export function alActivarseElSwNuevo(cb: (() => void) | null): void {
 export function swNuevoListo(): void {
   alActivarseElSw?.()
 }
+
+/**
+ * Le pide al navegador que revalide el `sw.js` AHORA, sin esperar a la próxima
+ * navegación (o a las 24 h que el navegador se guarda la comprobación).
+ *
+ * POR QUÉ EXISTE
+ * -------------
+ * El service worker sirve el `index.html` desde SU precaché
+ * (`navigateFallback`): mientras él no se actualice, la pantalla queda en la
+ * build vieja aunque el servidor ya tenga la nueva —y el único salto que lo
+ * pisa es el hard reload (Ctrl+Shift+R), que justamente es lo que la gente
+ * termina haciendo a cada rato.
+ *
+ * Con esta llamada la comprobación sale en cada chequeo de versión: al abrir
+ * la app, al volver a la pestaña y cada 10 minutos. Si hay una build nueva,
+ * el worker la baja, toma el control y la recarga la decide `VersionContext`
+ * con sus reglas habituales (nada subiendo y no en plena evaluación).
+ *
+ * Nunca lanza: sin service worker o sin red, la app sigue con lo que tiene.
+ */
+export function pedirActualizacionDelSw(): void {
+  if (!('serviceWorker' in navigator)) return
+  try {
+    void navigator.serviceWorker
+      .getRegistrations?.()
+      .then((regs) => Promise.all(regs.map((r) => r.update().catch(() => undefined))))
+      .catch(() => undefined)
+  } catch {
+    // Sin service worker no hay nada que actualizar.
+  }
+}
+
+/**
+ * Desregistra cualquier service worker del origen y tira sus cachés.
+ *
+ * SOLO EN DESARROLLO: `vite-plugin-pwa` está apagado en dev (no genera
+ * `sw.js`), así que el único worker que puede haber en el origen es uno
+ * VIEJO — de una corrida anterior o de un `vite preview`—. Ése sirve su
+ * precaché y deja la pantalla en una build que ya no existe, y como el hard
+ * reload es lo único que lo salta, hay que darle Ctrl+Shift+R a cada rato.
+ * Borramos el origen de ese problema en vez de convivir con él.
+ */
+export async function borrarServiceWorkersViejos(): Promise<void> {
+  if (!('serviceWorker' in navigator)) return
+  try {
+    const regs = await navigator.serviceWorker.getRegistrations()
+    await Promise.all(regs.map((r) => r.unregister()))
+    if (typeof caches !== 'undefined') {
+      const nombres = await caches.keys()
+      await Promise.all(nombres.map((k) => caches.delete(k)))
+    }
+  } catch {
+    // No había nada que borrar.
+  }
+}

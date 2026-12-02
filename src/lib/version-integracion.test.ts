@@ -87,6 +87,42 @@ describe('actualización de versión', () => {
     expect(versionCtx).toContain("document.addEventListener('visibilitychange', alVolver)")
   })
 
+  it('en cada chequeo le pide al navegador que revalide el service worker', () => {
+    // EL ARREGLO del «tengo que dar Ctrl+Shift+R a cada rato»: el worker sirve
+    // el index.html desde SU precaché, así que mientras no se actualice la
+    // pantalla queda en la build vieja — y el único salto que lo pisa es el
+    // hard reload. La validación sale en cada chequeo de versión (al abrir,
+    // al volver a la pestaña y cada 10 minutos) en vez de esperar a la
+    // próxima navegación o a las 24 h que el navegador se guarda la comprobación.
+    expect(version).toContain('export function pedirActualizacionDelSw')
+    expect(version).toContain('r.update()')
+    expect(versionCtx).toContain('pedirActualizacionDelSw()')
+    // Corre en el MISMO effect que la versión: abrir, visibilitychange e intervalo.
+    expect(versionCtx).toMatch(/const chequear = useCallback\(async \(\) => \{[\s\S]{0,600}pedirActualizacionDelSw\(\)/)
+  })
+
+  it('en desarrollo no registra ningún service worker y borra el que haya viejo', () => {
+    // `vite-plugin-pwa` está apagado en dev (no genera sw.js): el único
+    // worker en el origen es uno VIEJO y ése sirve su precaché, dejando la
+    // pantalla en una build que ya no existe hasta el hard reload.
+    expect(main).toContain('import.meta.env.DEV')
+    expect(version).toContain('export async function borrarServiceWorkersViejos')
+    expect(version).toContain('r.unregister()')
+    expect(main).toContain('borrarServiceWorkersViejos()')
+    // En producción sigue registrándose el de siempre, con el aviso a la app.
+    expect(main).toContain('registerSW({ immediate: true, onNeedReload: swNuevoListo })')
+  })
+
+  it('el HTML, el sw.js y version.json nunca se guardan en caché (FTP a cPanel)', () => {
+    // El otro camino de despliegue no manda headers: sin esto el navegador
+    // aplica su heurística y se queda con el index.html viejo.
+    const htaccess = fuente('../../public/.htaccess')
+    expect(htaccess).toContain('^(index\\.html|sw\\.js|version\\.json|manifest\\.webmanifest)$')
+    expect(htaccess).toContain('no-cache, no-store, must-revalidate')
+    // Y los archivos con hash en el nombre sí se guardan (no rompen updates).
+    expect(htaccess).toContain('public, max-age=604800')
+  })
+
   it('el plugin PWA no recarga por su cuenta: avisa y decide VersionContext', () => {
     // En modo autoUpdate el plugin recarga SOLO y sin mirar nada (ni la
     // evaluación en curso ni la cola); con onNeedReload sólo AVISA y la
