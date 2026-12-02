@@ -6312,9 +6312,11 @@ values
   ('Importados', 'exhibiciones', 'Exhibiciones', 'EVALUACION', 15, 95, 5)
 on conflict (departamento, clave) do nothing;
 
--- LOS DOS DE EVALUACIÓN NO SE DECLARAN A MANO: apuntan a los ítems del
--- módulo «Importados» (los dos existen y son Cumple/No cumple). Sólo se
--- llena si sigue vacío, por si algún día se apunta a mano.
+-- LOS DOS DE EVALUACIÓN NO SE DECLARAN A MANO: apuntan a los ítems de sus
+-- módulos. «Evaluación del CENDIS» sale del módulo Importados (Cumple/No
+-- cumple) y «Exhibiciones» del ítem IMPORTADOS del módulo Operaciones de
+-- sucursal (un CHECKLIST: la RPC promedia sus puntos marcados). Sólo se
+-- llena si el puntero anterior sigue siendo el de la semilla.
 update public.cierre_indicador
    set modulo = 'Importados',
        item = 'Evaluación del CENDIS',
@@ -6324,12 +6326,12 @@ update public.cierre_indicador
    and modulo is null;
 
 update public.cierre_indicador
-   set modulo = 'Importados',
-       item = 'Exhibiciones',
+   set modulo = 'Operaciones de sucursal',
+       item = 'IMPORTADOS',
        updated_at = now()
  where departamento = 'Importados'
    and clave = 'exhibiciones'
-   and modulo is null;
+   and (modulo is null or modulo = 'Importados');
 
 -- LA CONCILIACIÓN DE IMPORTADOS TAMBIÉN ES DE EVALUACIÓN, no de CSV: sale
 -- del MISMO ítem No Perecedero que la de Inventario, pero contando SÓLO los
@@ -6426,7 +6428,7 @@ begin
       join public.modulos m on m.id = i.modulo_id
      where m.nombre = v_ind.modulo
        and i.texto = v_ind.item
-       and i.tipo in ('CONCILIACION', 'CUMPLE_NO_CUMPLE')
+       and i.tipo in ('CONCILIACION', 'CUMPLE_NO_CUMPLE', 'CHECKLIST')
        and i.activo;
 
     if v_items = 0 then
@@ -6486,6 +6488,80 @@ begin
          and b.instancia_id is null
          and jsonb_typeof(b.valor -> 'value') = 'boolean'
          and not coalesce((b.valor ->> 'informativo')::boolean, false)
+    ),
+    -- CHECKLIST: un renglón por evaluación con la PROPORCIÓN de puntos
+    -- marcados —la MISMA regla que `proporcionChecklist` de la app—: se
+    -- excluyen las opciones «no aplica» (informativos); si alguna relevante
+    -- no tiene `puntos > 0` o no hay ninguna marcada, no hay respuesta que
+    -- promediar y la evaluación queda afuera.
+    checklist as (
+      select x.evaluacion_id,
+             x.sucursal_id,
+             case
+               when x.total_puntos > 0 and x.sin_puntos = 0 and x.hay_marca
+                 then least(1, x.obtenido / x.total_puntos)
+             end as proporcion
+        from (
+          select r.evaluacion_id,
+                 e.sucursal_id,
+                 -- Puntos de las opciones relevantes (sin los «no aplica»).
+                 (select coalesce(sum((o->>'puntos')::numeric), 0)
+                    from jsonb_array_elements(coalesce(i.opciones, '[]'::jsonb)) o
+                   where not exists (
+                     select 1 from jsonb_array_elements(coalesce(r.valor->'informativos', '[]'::jsonb)) x
+                      where x #>> '{}' = o->>'id')) as total_puntos,
+                 -- Cuántas relevantes no tienen `puntos > 0` (con una sola
+                 -- el ítem no es puntuable y la app lo excluye).
+                 (select count(*)
+                    from jsonb_array_elements(coalesce(i.opciones, '[]'::jsonb)) o
+                   where not exists (
+                     select 1 from jsonb_array_elements(coalesce(r.valor->'informativos', '[]'::jsonb)) x
+                      where x #>> '{}' = o->>'id')
+                     and not (jsonb_typeof(o->'puntos') = 'number' and (o->>'puntos')::numeric > 0)) as sin_puntos,
+                 -- Puntos de las opciones MARCADAS y cumplidas (`checkMarcado`
+                 -- + `opcionCumplida`: el permiso vencido no cumple y en RANGO
+                 -- hace falta llegar al mínimo).
+                 (select coalesce(sum((o->>'puntos')::numeric), 0)
+                    from jsonb_array_elements(coalesce(i.opciones, '[]'::jsonb)) o
+                   where not exists (
+                     select 1 from jsonb_array_elements(coalesce(r.valor->'informativos', '[]'::jsonb)) x
+                      where x #>> '{}' = o->>'id')
+                     and exists (
+                       select 1 from jsonb_array_elements(coalesce(r.valor->'selected', '[]'::jsonb)) y
+                        where y #>> '{}' = o->>'id')
+                     and (jsonb_typeof(coalesce(r.valor->'existe', 'null'::jsonb)) is distinct from 'array'
+                          or exists (
+                            select 1 from jsonb_array_elements(r.valor->'existe') z
+                             where z #>> '{}' = o->>'id'))
+                     and coalesce(o->>'estado_permiso', '') <> 'VENCIDO'
+                     and (
+                       (o->>'tipo_respuesta') is distinct from 'RANGO'
+                       or (jsonb_typeof(r.valor->'valores'->(o->>'id')) = 'number'
+                           and jsonb_typeof(o->'minimo') = 'number'
+                           and (r.valor->'valores'->>(o->>'id'))::numeric >= (o->>'minimo')::numeric)
+                     )
+                 ) as obtenido,
+                 -- ¿Hay al menos una marcada? Sin marca no hay respuesta.
+                 exists (
+                   select 1 from jsonb_array_elements(coalesce(i.opciones, '[]'::jsonb)) o
+                  where not exists (
+                    select 1 from jsonb_array_elements(coalesce(r.valor->'informativos', '[]'::jsonb)) x
+                     where x #>> '{}' = o->>'id')
+                    and exists (
+                      select 1 from jsonb_array_elements(coalesce(r.valor->'selected', '[]'::jsonb)) y
+                       where y #>> '{}' = o->>'id')) as hay_marca
+            from public.respuestas r
+            join public.evaluaciones e on e.id = r.evaluacion_id
+            join public.items i on i.id = r.item_id
+           where v_tipo = 'CHECKLIST'
+             and r.item_id in (select id from its)
+             and r.evaluacion_id in (select id from evs)
+             and r.instancia_id is null
+             and not coalesce((r.valor ->> 'informativo')::boolean, false)
+        ) x
+       where x.total_puntos > 0
+         and x.sin_puntos = 0
+         and x.hay_marca
     ),
     por_evaluacion as (
       select p.evaluacion_id,
@@ -6553,6 +6629,20 @@ begin
              0 as sin_datos,
              0 as no_match
         from binarias b
+      union all
+      -- CHECKLIST: una fila por evaluación, con `total` = 1 y `ok` = la
+      -- proporción de puntos marcados (0..1), así que el promedio de la
+      -- tienda es el % medio de SUS evaluaciones. Las cubetas de SKU quedan
+      -- en cero: no hay SKU que contar en un checklist.
+      select c.evaluacion_id,
+             c.sucursal_id,
+             1 as total,
+             c.proporcion as ok,
+             0 as faltantes,
+             0 as sobrantes,
+             0 as sin_datos,
+             0 as no_match
+        from checklist c
     ),
     -- POR SUCURSAL: el promedio de cada tienda con su cantidad de
     -- evaluaciones y LOS SKU SUMADOS (los conteos sí se suman, no se

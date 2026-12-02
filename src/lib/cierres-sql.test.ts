@@ -117,6 +117,9 @@ const DDL = `
     modulo_id uuid not null references public.modulos(id) on delete cascade,
     tipo text not null,
     texto text not null,
+    -- Las opciones del CHECKLIST: la RPC de promedios las lee para armar la
+    -- proporción de puntos marcados.
+    opciones jsonb not null default '[]'::jsonb,
     activo boolean not null default true
   );
 
@@ -714,6 +717,63 @@ describe('cierres-indicadores.sql · los promedios', () => {
           { id: SUC_B, sucursal: 'Luxor Norte', promedio: 0, evaluaciones: 1 }
         ]
       })
+    })
+  })
+
+  it('un CHECKLIST promedia sus PUNTOS MARCADOS por evaluación', async () => {
+    // «Exhibiciones» de Importados es el ítem IMPORTADOS del módulo
+    // Operaciones de sucursal: un CHECKLIST con puntos en cada opción.
+    const ITEM_CHK = '00000000-0000-0000-0000-00000000f005'
+    const OPCIONES = '[{"id":"a","puntos":1},{"id":"b","puntos":1},{"id":"c","puntos":1}]'
+    await db.query(
+      `insert into public.items (id, modulo_id, tipo, texto, opciones)
+       values ($1, $2, 'CHECKLIST', 'Exhibición de prueba', $3)`,
+      [ITEM_CHK, MODULO, OPCIONES]
+    )
+    // Una evaluación marca 1 de 3 (33,33 %) y otra 2 de 3 (66,67 %).
+    await db.query(
+      `insert into public.respuestas (evaluacion_id, item_id, valor) values
+         ($1, $2, '{"selected":["a"]}'),
+         ($3, $2, '{"selected":["a","b"]}')`,
+      [EV_NOV_1, ITEM_CHK, EV_NOV_2]
+    )
+    await conRol(LIDER, async () => {
+      await db.query(
+        `insert into public.cierre_indicador
+           (departamento, clave, nombre, fuente, peso, objetivo, orden, modulo, item)
+         values ('Inventario', 'checklist_prueba', 'Checklist', 'EVALUACION', 1, 95, 11,
+                 'Movimientos del Inventario en sucursal', 'Exhibición de prueba')`
+      )
+    })
+
+    await conRol(EVALUADOR, async () => {
+      const r = await db.query<{
+        r: Record<
+          string,
+          {
+            promedio: number | null
+            items: number
+            evaluaciones: number
+            tipo_item: string | null
+            sku: unknown
+            sucursales: { sucursal: string; promedio: number }[]
+          }
+        >
+      }>(`select public.cierre_promedios($1, $2) as r`, [PERIODO, DEPTO])
+      expect(r.rows[0].r.checklist_prueba).toMatchObject({
+        // (33,33 + 66,67) / 2 = 50: el PROMEDIO DE LA LISTA, como siempre.
+        promedio: 50,
+        items: 1,
+        evaluaciones: 2,
+        tipo_item: 'CHECKLIST',
+        // Sin SKU que desglosar en un checklist.
+        sku: null
+      })
+      // De la que más cumplió a la que menos.
+      expect(r.rows[0].r.checklist_prueba.sucursales).toMatchObject([
+        { sucursal: 'Luxor Norte', promedio: 66.67 },
+        { sucursal: 'Luxor Central', promedio: 33.33 }
+      ])
     })
   })
 
