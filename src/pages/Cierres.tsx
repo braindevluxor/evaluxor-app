@@ -573,13 +573,13 @@ export function CierresPage() {
                   const totalUnidades = csvImportado
                     ? Math.round(csvImportado.r.localizaciones.reduce((s, l) => s + l.unidades, 0) * 100) / 100
                     : 0
-                  // Se devuelven DOS filas: la del punto y, si está desplegado,
-                  // la del detalle por sucursal (React acepta arreglos con key).
+                  // Se devuelven UNA o TRES filas: la del punto y, si está
+                  // desplegado, la del detalle (por sucursal o por
+                  // localización) — React acepta arreglos con key.
                   return [
                     <tr key={i.id} className="border-t border-slate-100">
                       <td className="px-4 py-3">
                         <span className="block font-semibold text-slate-800">{i.nombre}</span>
-                        <span className="block text-[11px] text-slate-400">{i.clave}</span>
                         {/* DEPLEGABLE del desglose: el mismo modelo del
                             «Por sucursal» de las conciliaciones — un botón
                             en la fila y la tabla debajo. */}
@@ -606,7 +606,6 @@ export function CierresPage() {
                             >
                               Automático
                             </span>
-                            <span className="mt-1 block text-[11px] text-slate-500">{detalleAutomatico(i)}</span>
                             {/* DESPLEGAR: el promedio del período, desarmado
                                 por sucursal —es el mismo número, partido por
                                 tienda— para ver quién jala y quién no. */}
