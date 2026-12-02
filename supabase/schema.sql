@@ -5969,10 +5969,16 @@ alter table public.cierre_indicador enable row level security;
 alter table public.cierre enable row level security;
 alter table public.cierre_valor enable row level security;
 
+-- LEER: el Líder, el Evaluador… y QUIEN PUEDA EDITAR ÍTEMS. No es un regalo:
+-- la pantalla de Configuración → Ítems necesita MARCAR qué punto alimenta un
+-- cálculo automático del cierre, para que nadie le cambie el nombre ni el
+-- tipo y deje el indicador sin encontrarlo (la RPC empareja por nombre de
+-- módulo + texto del ítem). Sólo LECTURA del catálogo: escribir sigue siendo
+-- del Líder.
 drop policy if exists cierre_indicador_select on public.cierre_indicador;
 create policy cierre_indicador_select on public.cierre_indicador
   for select to authenticated
-  using (public.es_lider() or public.es_evaluador());
+  using (public.es_lider() or public.es_evaluador() or public.puede_editar_items());
 
 drop policy if exists cierre_indicador_gestion on public.cierre_indicador;
 create policy cierre_indicador_gestion on public.cierre_indicador

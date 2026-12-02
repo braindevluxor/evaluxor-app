@@ -4,6 +4,7 @@ import { FolderOpen, GripVertical, Pencil, Plus, Copy, Trash2, X, Check, Chevron
 import { useCatalog } from '../../context/CatalogContext'
 import { avisar } from '../../lib/aviso'
 import { listarModulosAdmin, guardarItem, eliminarItem, subirFotoReferencial, quitarFotoReferencial } from '../../lib/data/catalog'
+import { usosEnCierreKpi, claveItemEnCierre, type UsosCierreKpi, type UsoEnCierreKpi } from '../../lib/data/cierres'
 import { agruparPorDepartamento, listarResponsables, type ResponsableCatalogo } from '../../lib/data/responsables'
 import { etiquetaTipo, ETIQUETAS_TIPO, ETIQUETAS_CONTRA_DATO, pesoItem, redondear3, responsablesDeOpcion, valorPorResponsable, detallePorResponsable, type ContraDatoConciliacion } from '../../lib/scoring'
 import { itemsEnOrdenJerarquico, hijosDe } from '../../lib/hierarchy'
@@ -64,7 +65,24 @@ export function ItemsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modulos.length])
 
+  /**
+   * QUÉ ÍTEM ALIMENTA UN CÁLCULO AUTOMÁTICO DEL CIERRE DE KPI.
+   *
+   * La base apunta al ítem por nombre de módulo + texto exacto, así que
+   * cambiarle el nombre o el tipo lo deja de encontrar y el cierre sale mal
+   * sin que nadie se entere. Se marca en la lista y se avisa al editar
+   * (ver `usosEnCierreKpi`); vacío si no hay permiso o si todavía no existe.
+   */
+  const [usosKpi, setUsosKpi] = useState<UsosCierreKpi>(new Map())
+  useEffect(() => {
+    void usosEnCierreKpi().then(setUsosKpi)
+  }, [])
+
   const actual = useMemo(() => modulos.find((m) => m.id === moduloId), [modulos, moduloId])
+
+  /** Los indicadores automáticos que apuntan a ESTE ítem del módulo actual. */
+  const usosDe = (it: Item): UsoEnCierreKpi[] =>
+    usosKpi.get(claveItemEnCierre(actual?.nombre ?? '', it.texto)) ?? []
   const items = useMemo(() => itemsEnOrdenJerarquico(actual?._items ?? []), [actual])
   const secciones = useMemo(() => items.filter((i) => i.tipo === 'CONTENEDOR'), [items])
   const sumaModulo = useMemo(() => items.filter((i) => i.tipo === 'CONTENEDOR' || !i.padre_id).reduce((a, i) => a + pesoItem(i), 0), [items])
@@ -257,6 +275,7 @@ export function ItemsPage() {
             const esSeccion = it.tipo === 'CONTENEDOR'
             const esHijo = !!it.padre_id
             const nHijos = hijosDe(items, it.id).length
+            const usos = usosDe(it)
             return (
               <Fragment key={it.id}>
                 {insertAt === idx ? (
@@ -324,6 +343,16 @@ export function ItemsPage() {
                       ) : null}
                       {!it.activo ? <Badge color={4}>Inactivo</Badge> : null}
                       {pesoItem(it) > 0 ? <Badge color={2}>{pesoItem(it)} pts</Badge> : <Badge color={4}>Sin puntos</Badge>}
+                      {/* LA SEÑAL DE QUE NO SE LE CAMBIE EL NOMBRE NI EL TIPO:
+                          la base apunta a este ítem por módulo + texto y la
+                          RPC deja de encontrarlo en silencio. */}
+                      {usos.length ? (
+                        <span
+                          title={`Alimenta el cierre de KPI: ${usos.map((u) => u.nombre).join(' · ')}. No cambies su nombre ni su tipo: el cierre lo busca por el nombre del módulo y por su texto exacto.`}
+                        >
+                          <Badge color={3}>Cierre de KPI</Badge>
+                        </span>
+                      ) : null}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1">
@@ -372,6 +401,23 @@ export function ItemsPage() {
         wide
         footer={<Button type="submit" form="form-item" className="w-full" disabled={!itemValido}>Guardar ítem</Button>}
       >
+        {/* EL AVISO ANTES DE TOCAR EL NOMBRE O EL TIPO: si este ítem es el
+            que alimenta un cálculo automático del cierre, la base lo busca
+            por el nombre del módulo y por su texto exacto — un cambio de
+            nombre o de tipo lo deja afuera y el punto sale mal sin aviso. */}
+        {editando && usosDe(editando).length ? (
+          <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3">
+            <p className="text-xs font-bold text-amber-900">
+              Este ítem alimenta un cálculo automático del cierre de KPI
+            </p>
+            <p className="mt-1 text-[11px] leading-relaxed text-amber-800">
+              Lo buscan como <b>{actual?.nombre}</b> + <b>«{editando.texto}»</b> para calcular{' '}
+              {usosDe(editando).map((u) => u.nombre).join(', ')}. <b>No le cambies el nombre ni el
+              tipo</b>: dejaría de encontrarlo y el punto se sale mal, sin aviso. El resto —peso,
+              opciones, descripción, responsables— se puede editar con normalidad.
+            </p>
+          </div>
+        ) : null}
         <FormItem
           moduloId={moduloId}
           modulos={modulos}

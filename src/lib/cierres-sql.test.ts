@@ -94,6 +94,16 @@ const DDL = `
     select exists (select 1 from public.profiles p where p.id = auth.uid() and p.rol = 'EVALUADOR' and p.activo);
   $$;
 
+  -- La quinta cerradura de los accesos («Ítems de los módulos») vive en el
+  -- bloque de accesos-vistas, que va DESPUÉS en el archivo; acá se espeja
+  -- para que la política de cierre_indicador se pueda crear. Trae la MISMA
+  -- regla por defecto de allá —sin fila manda el rol— y en este espejo no
+  -- hay filas, así que el corte de quién lee sigue siendo el de siempre.
+  create or replace function public.puede_editar_items()
+  returns boolean language sql stable security definer set search_path = public as $$
+    select public.es_lider();
+  $$;
+
   -- Espejos de lo que lee la RPC de promedios: el bloque no las crea (son
   -- del bloque raíz), pero la función las necesita para promediar.
   create table public.modulos (

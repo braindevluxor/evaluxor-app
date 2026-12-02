@@ -170,6 +170,66 @@ export async function listarIndicadores(departamento: string): Promise<CierreInd
 }
 
 /**
+ * Los indicadores con origen AUTOMÁTICO que apuntan a un ítem, por el mismo
+ * nombre de módulo + texto con el que los empareja la base.
+ */
+export interface UsoEnCierreKpi {
+  departamento: string
+  clave: string
+  nombre: string
+}
+
+/** `claveItemEnCierre(módulo, texto)` → los indicadores que lo usan. */
+export type UsosCierreKpi = Map<string, UsoEnCierreKpi[]>
+
+/** La MISMA llave con la que la RPC empareja: módulo + texto del ítem. */
+export function claveItemEnCierre(modulo: string, item: string): string {
+  return `${modulo} ${item}`
+}
+
+/**
+ * LOS ÍTEMS QUE ALIMENTAN UN CÁLCULO AUTOMÁTICO DEL CIERRE DE KPI.
+ *
+ * POR QUÉ EXISTE: `cierre_indicador` apunta al ítem por NOMBRE DE MÓDULO +
+ * TEXTO del ítem (la RPC compara `m.nombre = … and i.texto = …`), así que
+ * cambiarle el nombre o el tipo a ese ítem no rompe nada en el momento, pero
+ * el punto deja de encontrarlo y el cierre sale mal — en silencio. La
+ * pantalla de Ítems usa este mapa para marcar esos ítems y avisarlo antes de
+ * que alguien los toque.
+ *
+ * Nunca lanza: si no hay permiso (la RLS de `cierre_indicador` deja leer a
+ * Líder, Evaluador y a quien pueda editar ítems) o la tabla todavía no
+ * existe, devuelve el mapa vacío — no se pinta el aviso y nada más se rompe.
+ */
+export async function usosEnCierreKpi(): Promise<UsosCierreKpi> {
+  try {
+    const { data, error } = await supabase
+      .from('cierre_indicador')
+      .select('departamento, clave, nombre, modulo, item')
+      .eq('activo', true)
+      .not('modulo', 'is', null)
+      .not('item', 'is', null)
+    if (error) throw error
+    const mapa: UsosCierreKpi = new Map()
+    for (const f of (data ?? []) as {
+      departamento: string
+      clave: string
+      nombre: string
+      modulo: string
+      item: string
+    }[]) {
+      const llave = claveItemEnCierre(f.modulo, f.item)
+      const lista = mapa.get(llave) ?? []
+      lista.push({ departamento: f.departamento, clave: f.clave, nombre: f.nombre })
+      mapa.set(llave, lista)
+    }
+    return mapa
+  } catch {
+    return new Map()
+  }
+}
+
+/**
  * Los PROMEDIOS de los puntos con origen automático: para cada uno, el
  * (Match / Total SKU) × 100 de su ítem por sucursal y, en total, el PROMEDIO
  * SIMPLE de esa lista de tiendas —cada una pesa lo mismo—, de las
