@@ -5,6 +5,7 @@ import { useOffline } from './OfflineContext'
 import { cn } from '../components/ui'
 import { limpiarCacheCatalogo } from '../lib/offline/db'
 import {
+  alActivarseElSwNuevo,
   consultarVersionRemota,
   esBuildDistinta,
   esPantallaDeTrabajo,
@@ -72,24 +73,47 @@ export function VersionProvider({ children }: { children: ReactNode }) {
     if (actualizando) return
     setActualizando(true)
     try {
-      // Pide el service worker nuevo y espera a que tome el control. Con
-      // `skipWaiting` + `clientsClaim` (vite-plugin-pwa) el cambio es inmediato.
+      // Pide el service worker nuevo y espera a que TOMÉ EL CONTROL de
+      // verdad antes de recargar. Antes había un tope ciego de 4 s: si el
+      // precacheo de la build nueva tardaba más (cualquier conexión
+      // lenta), la recarga salía antes de tiempo, servía la build VIEJA y
+      // el cartel de versión volvía — había que darle «Actualizar» dos
+      // veces.
       try {
         const regs = await navigator.serviceWorker?.getRegistrations?.()
         if (regs?.length) {
           await Promise.all(regs.map((r) => r.update().catch(() => undefined)))
-          await new Promise<void>((resolve) => {
-            let listo = false
-            const fin = () => {
-              if (listo) return
-              listo = true
-              navigator.serviceWorker.removeEventListener('controllerchange', fin)
-              resolve()
-            }
-            navigator.serviceWorker.addEventListener('controllerchange', fin)
-            // Si el worker no cambia (ya estaba al día), no se espera mucho más.
-            window.setTimeout(fin, 4000)
-          })
+          const nuevo = regs
+            .map((r) => r.installing ?? r.waiting)
+            .find((sw): sw is ServiceWorker => sw != null)
+          if (nuevo) {
+            // Alias local: el `nuevo` de afuera se lee dentro de funciones y
+            // TS no conserva el estrechamiento ahí.
+            const sw = nuevo
+            await new Promise<void>((resolve) => {
+              let listo = false
+              const fin = () => {
+                if (listo) return
+                listo = true
+                sw.removeEventListener('statechange', porEstado)
+                navigator.serviceWorker.removeEventListener('controllerchange', fin)
+                resolve()
+              }
+              const porEstado = () => {
+                // 'activated' = ya controla (skipWaiting + clientsClaim);
+                // 'redundant' = la instalación falló y no hay nada que esperar.
+                if (sw.state === 'activated' || sw.state === 'redundant') fin()
+              }
+              sw.addEventListener('statechange', porEstado)
+              navigator.serviceWorker.addEventListener('controllerchange', fin)
+              porEstado()
+              // Último recurso sobre una red muy lenta: con el cartel
+              // mostrando «Actualizando…» se espera hasta un minuto.
+              window.setTimeout(fin, 60_000)
+            })
+          }
+          // Sin worker nuevo: el que controla YA es el actualizado — la
+          // recarga sale de inmediato, sin esperas.
         }
       } catch {
         // Sin service worker: se recarga igual y el navegador toma lo nuevo.
@@ -110,6 +134,27 @@ export function VersionProvider({ children }: { children: ReactNode }) {
   // estamos en plena evaluación (ahí una recarga cortaría al evaluador).
   const trabajando = esPantallaDeTrabajo(pathname)
   const puedeAuto = hayActualizacion && !descartada && pendientes === 0 && !trabajando
+
+  // El service worker NUEVO ya TOMÓ EL CONTROL (lo dice main.tsx vía
+  // `registerSW`). El plugin PWA habría recargado solo, a su tiempo y sin
+  // mirar nada — y eso competía con la recarga propia de acá abajo: dos
+  // recargas en carrera y el cartel que volvía. Ahora la decisión es única
+  // y sale de las MISMAS reglas del cartel: nada de cola sin subir y no en
+  // plena evaluación. Si no es momento, el cartel sigue pidiéndolo.
+  useEffect(() => {
+    alActivarseElSwNuevo(() => {
+      if (actualizando || descartada || trabajando || pendientes > 0) return
+      void (async () => {
+        try {
+          await limpiarCacheCatalogo()
+        } catch {
+          // Si no se pudo limpiar, la app refresca el catálogo al iniciar.
+        }
+        window.location.reload()
+      })()
+    })
+    return () => alActivarseElSwNuevo(null)
+  }, [actualizando, descartada, trabajando, pendientes])
   useEffect(() => {
     if (!puedeAuto) return
     const t = window.setTimeout(() => void actualizarAhora(), 4000)

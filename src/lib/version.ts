@@ -93,3 +93,26 @@ export async function consultarVersionRemota(): Promise<VersionBuild | null> {
     return null
   }
 }
+
+/* --- El service worker avisa por acá -------------------------------------- */
+
+/**
+ * Quien registra el SW (`main.tsx`, vía `registerSW({ onNeedReload })`)
+ * avisa con `swNuevoListo()` cuando el worker NUEVO ya tomó el control.
+ *
+ * El que decide si recarga es el `VersionProvider`: el plugin PWA en modo
+ * autoUpdate recarga SOLO y a su manera —sin mirar si alguien está
+ * evaluando ni si hay cola sin subir—, y competía con la recarga propia
+ * (dos recargas en carrera y el cartel que volvía).
+ */
+let alActivarseElSw: (() => void) | null = null
+
+/** Registra la función a avisar (null la desregistra al desmontar). */
+export function alActivarseElSwNuevo(cb: (() => void) | null): void {
+  alActivarseElSw = cb
+}
+
+/** El worker nuevo ya controla la página: le avisa al que esté escuchando. */
+export function swNuevoListo(): void {
+  alActivarseElSw?.()
+}

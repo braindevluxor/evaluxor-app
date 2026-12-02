@@ -18,6 +18,7 @@ const vite = fuente('../../vite.config.ts')
 const version = fuente('./version.ts')
 const versionCtx = fuente('../context/VersionContext.tsx')
 const card = fuente('../components/VersionApp.tsx')
+const main = fuente('../main.tsx')
 
 describe('guardado local · higiene al cambiar de versión', () => {
   it('el upgrade de la base nunca borra la cola, los borradores ni las fotos', () => {
@@ -84,6 +85,31 @@ describe('actualización de versión', () => {
   it('pregunta la versión al abrir, al volver a la app y cada 10 minutos', () => {
     expect(versionCtx).toContain('INTERVALO_CHECQUEO = 10 * 60_000')
     expect(versionCtx).toContain("document.addEventListener('visibilitychange', alVolver)")
+  })
+
+  it('el plugin PWA no recarga por su cuenta: avisa y decide VersionContext', () => {
+    // En modo autoUpdate el plugin recarga SOLO y sin mirar nada (ni la
+    // evaluación en curso ni la cola); con onNeedReload sólo AVISA y la
+    // decisión (y sus reglas) quedan en un solo lugar.
+    expect(main).toContain('onNeedReload: swNuevoListo')
+    expect(version).toContain('export function swNuevoListo')
+    expect(versionCtx).toContain('alActivarseElSwNuevo(')
+    // Las MISMAS reglas del cartel: nada subiendo y no en plena evaluación.
+    expect(versionCtx).toMatch(
+      /alActivarseElSwNuevo\(\(\) =>[\s\S]{0,400}actualizando \|\| descartada \|\| trabajando \|\| pendientes > 0/
+    )
+  })
+
+  it('espera al worker nuevo de verdad: sin el tope ciego de 4 s', () => {
+    // El tope viejo de 4 s recargaba antes de que terminara el precacheo en
+    // una conexión lenta: la recarga servía la build VIEJA, el cartel de
+    // versión volvía y había que darle «Actualizar» dos veces.
+    expect(versionCtx).not.toContain('setTimeout(fin, 4000)')
+    expect(versionCtx).toContain("sw.state === 'activated'")
+    // Con el cartel mostrando «Actualizando…», la espera máxima es de un minuto.
+    expect(versionCtx).toContain('60_000')
+    // Sin worker nuevo (ya está activo), la recarga es inmediata.
+    expect(versionCtx).toContain('Sin worker nuevo')
   })
 
   it('limpia el catálogo cacheado antes de recargar, sin tocar borradores ni cola', () => {
