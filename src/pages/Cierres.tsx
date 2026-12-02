@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
-import { CalendarCheck, ChevronDown, Lock, Pencil } from 'lucide-react'
+import { useCallback, useEffect, useState, type ChangeEvent } from 'react'
+import { CalendarCheck, ChevronDown, Lock, Pencil, Upload } from 'lucide-react'
 import { avisar } from '../lib/aviso'
 import { useAuth } from '../context/AuthContext'
+import { hoyISO } from '../lib/acuerdos'
 import { puedeEvaluar } from '../lib/roles'
+import { saldosNegativosDelCsv } from '../lib/cierresCsv'
 import { etiquetaPeriodo, periodosRecientes, periodoDe } from '../lib/data/bonos'
 import {
   abrirCierre,
@@ -200,6 +202,34 @@ export function CierresPage() {
       setValores((v) => ({ ...v, [indicador.id]: anterior }))
       avisar(e instanceof Error ? e.message : 'No se pudo guardar el porcentaje.', 'error')
       await cargar(periodo, departamento)
+    }
+  }
+
+  /**
+   * IMPORTAR EL CSV del punto de saldos negativos: lee el *Reporte de
+   * disponibilidad de inventario* y declara el % con la MISMA regla que la
+   * mano —100 % si ningún negativo tiene la última recepción de hace más de
+   * 3 días, 0 % si hay al menos uno; los sin fecha no entran—. Se persiste
+   * con el `declarar` de siempre, así que el valor es el mismo que si se
+   * tecleara (y el trigger del cierre cerrado lo corta igual).
+   */
+  const importarCsv = async (indicador: CierreIndicador, e: ChangeEvent<HTMLInputElement>) => {
+    const archivo = e.target.files?.[0]
+    e.target.value = '' // así se puede reimportar el mismo archivo
+    if (!archivo) return
+    try {
+      const r = saldosNegativosDelCsv(await archivo.text(), hoyISO())
+      if (r.porcentaje === null) {
+        avisar('El archivo no trae negativos con fecha de última recepción: no hay de dónde calcular el punto.', 'aviso')
+        return
+      }
+      const detalle = r.rezagados === 0 ? 'ninguno con más de 3 días' : `${r.rezagados} con más de 3 días`
+      await declarar(indicador, String(r.porcentaje))
+      avisar(
+        `CSV importado: ${r.negativos} negativos · ${r.conFecha} con fecha (${r.sinFecha} sin fecha, fuera del cálculo) · ${detalle} → ${r.porcentaje} %.`
+      )
+    } catch (err) {
+      avisar(err instanceof Error ? err.message : 'No se pudo leer el CSV.', 'error')
     }
   }
 
@@ -483,6 +513,23 @@ export function CierresPage() {
                         <Badge color={i.fuente === 'EVALUACION' ? 5 : 3}>
                           {i.fuente === 'EVALUACION' ? 'Evaluación' : 'Importación CSV'}
                         </Badge>
+                        {/* IMPORTAR: sólo el punto de saldos negativos y
+                            sólo con el cierre abierto. Lee el Reporte de
+                            disponibilidad y declara el % con la regla de la
+                            mano (ver `importarCsv`). */}
+                        {cierre && !cerrado && puedeCerrar && i.fuente === 'CSV' && i.clave === 'saldos_negativos' ? (
+                          <label className="mt-1 flex w-fit cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-bold text-slate-600 transition-colors hover:bg-slate-50">
+                            <Upload className="h-3 w-3" aria-hidden />
+                            Importar CSV
+                            <input
+                              type="file"
+                              accept=".csv,text/csv"
+                              className="sr-only"
+                              aria-label={`Importar el CSV de ${i.nombre}`}
+                              onChange={(e) => void importarCsv(i, e)}
+                            />
+                          </label>
+                        ) : null}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums">
                         {editandoPesos && puedeEditarPesos && !cerrado ? (

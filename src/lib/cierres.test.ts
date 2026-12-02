@@ -186,4 +186,18 @@ describe('cierres · dónde vive', () => {
     expect(sql).toContain("'informativo'")
     expect(pagina).toContain('sin información')
   })
+
+  it('el punto de saldos negativos se importa de su CSV', () => {
+    // El botón en la fila del punto (con el cierre abierto) y la regla pura
+    // en su propio archivo, con la cabecera del reporte real.
+    expect(pagina).toContain('Importar CSV')
+    expect(pagina).toContain('saldosNegativosDelCsv')
+    expect(pagina).toContain("i.clave === 'saldos_negativos'")
+    const csv = fuente('./cierresCsv.ts')
+    expect(csv).toContain("'Cantidad en Mano'")
+    expect(csv).toContain("'Ult. Cant. Recibida'")
+    // LA REGLA binaria: 100 sólo sin rezagados; con fecha vacía, nada.
+    expect(csv).toContain('rezagados === 0 ? 100 : 0')
+    expect(csv).toContain('conFecha === 0 ? null')
+  })
 })

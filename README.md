@@ -72,6 +72,8 @@ Al **cerrar**, esa nota se escribe en los `bonos_pago` **PENDIENTES** de ese per
 
 **Se empieza con Inventario**, con sus seis puntos precargados en el SQL: Conciliación del inventario por sucursal en el período (Evaluación) · Saldos negativos (CSV) · Conciliación de devoluciones por sucursal (Evaluación) · Devoluciones con más de 25 días sin entregar (CSV) · Conciliación de los botes (Evaluación) · Transferencias abiertas (CSV). **Los pesos y objetivos son de partida** (25/15/20/15/15/10 y 95%): se editan desde la pantalla con «Pesos y objetivos», sólo para el Líder.
 
+**Saldos negativos se declara con un CSV**: el botón **«Importar CSV»** de la fila lee el *Reporte de disponibilidad de inventario* (`;` como separador, coma decimal) y declara el punto con la regla **binaria** — **100 %** sólo si **ningún** negativo tiene «Ult. Cant. Recibida» (la fecha de la última recepción) de hace **más de 3 días**; si hay al menos uno, **0 %**—. Los negativos **sin fecha** quedan **fuera del cálculo** (no entran ni al total ni a los rezagados) y, si nadie trae fecha, no se declara nada. El valor se guarda con el mismo camino que el declarado a mano, así que el Líder puede sobreescribirlo.
+
 La pantalla avisa de las tres cosas que impiden cerrar: que los pesos **no sumen 100**, que **falte algún punto** por declarar y que **no haya pagos** generados para ese período y departamento (la cuenta va por RPC porque la RLS de bonos no deja leer esa tabla a un Evaluador, que sí cierra).
 
 Los datos viven en `supabase/schema.sql`, bloque `cierres-indicadores.sql` (tablas `cierre_indicador`, `cierre` y `cierre_valor`, el trigger `cierre_cerrado` y las RPC `cerrar_indicadores` y `cierre_pagos_pendientes`). Se pega en el SQL Editor y es idempotente.
