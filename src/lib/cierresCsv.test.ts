@@ -190,7 +190,7 @@ describe('rotacionDelCsv', () => {
       fila('10', '01/11/2026'), // 29 días: cumple
       fila('5', '30/10/2026'), // 31 días: NO cumple
       fila('0', '01/01/2020'), // sin stock: no se mira (aunque la fecha sea vieja)
-      fila('3', '') // con stock y sin fecha: fuera del cálculo
+      fila('3', '') // sin fecha: cuenta como fuera de tope (migración)
     ].join('\n')
     const r = rotacionDelCsv(texto, CORTE)
     expect(r).toEqual({
@@ -198,9 +198,10 @@ describe('rotacionDelCsv', () => {
       conStock: 3,
       conFecha: 2,
       sinFecha: 1,
-      vencidos: 1,
+      // La de 31 días Y la que no trae fecha.
+      vencidos: 2,
       porcentaje: 0,
-      localizaciones: [{ localizacion: ACACIAS, conStock: 3, conFecha: 2, sinFecha: 1, vencidos: 1 }]
+      localizaciones: [{ localizacion: ACACIAS, conStock: 3, conFecha: 2, sinFecha: 1, vencidos: 2 }]
     })
   })
 
@@ -238,11 +239,19 @@ describe('rotacionDelCsv', () => {
     expect(r.localizaciones).toHaveLength(2)
   })
 
-  it('sin stock con fecha no hay de dónde calcular → null', () => {
-    // Ningún renglón entra al cálculo: el punto no se declara.
+  it('sin stock no hay de dónde calcular → null; sin fecha sí se juzga', () => {
+    // Sin stock no hay nada que mirar: el punto no se declara.
     expect(rotacionDelCsv([CABECERA, fila('0', '01/10/2026')].join('\n'), CORTE).porcentaje).toBeNull()
-    expect(rotacionDelCsv([CABECERA, fila('5', '')].join('\n'), CORTE).porcentaje).toBeNull()
     expect(rotacionDelCsv(CABECERA, CORTE).porcentaje).toBeNull()
+    // Con stock y sin fecha SÍ se juzga: la migración no cargó la recepción
+    // y el stock está desde antes — cuenta como fuera de tope.
+    expect(rotacionDelCsv([CABECERA, fila('5', '')].join('\n'), CORTE)).toMatchObject({
+      conStock: 1,
+      conFecha: 0,
+      sinFecha: 1,
+      vencidos: 1,
+      porcentaje: 0
+    })
   })
 
   it('desglosa por localización, de la que más stock fuera de tope tiene', () => {

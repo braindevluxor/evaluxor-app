@@ -91,7 +91,8 @@ function resumenDeImportacion(imp: Importado): string {
   }
   if (imp.tipo === 'rotacion') {
     const d = imp.r.vencidos === 0 ? 'ninguno se pasa del tope' : `${imp.r.vencidos} fuera de tope`
-    return `CSV importado: ${imp.r.conStock} con stock · ${imp.r.conFecha} con fecha (${imp.r.sinFecha} sin fecha, fuera del cálculo) · ${d} → ${imp.r.porcentaje} %.`
+    const sf = imp.r.sinFecha > 0 ? ` (${imp.r.sinFecha} sin fecha, también cuentan)` : ''
+    return `CSV importado: ${imp.r.conStock} con stock · ${imp.r.conFecha} con fecha${sf} · ${d} → ${imp.r.porcentaje} %.`
   }
   return `CSV importado: ${imp.r.transferencias ?? imp.r.filas} transferencias · ${imp.r.faltas} abiertas → ${imp.r.porcentaje} %.`
 }
@@ -858,7 +859,7 @@ export function CierresPage() {
                                 ) : imp.tipo === 'rotacion' ? (
                                   <>
                                     <b className="font-bold text-slate-700">{imp.r.vencidos}</b> de{' '}
-                                    {imp.r.conFecha} con stock fuera de tope · {fechaCorta(imp.creado)}
+                                    {imp.r.conStock} con stock fuera de tope · {fechaCorta(imp.creado)}
                                   </>
                                 ) : (
                                   <>
@@ -1424,10 +1425,13 @@ export function CierresPage() {
                                   no hay rotación que medir. Su <b>Últ. Cant. Recibida</b> —la fecha de la
                                   última recepción— no puede pasarse del <b>tope de su localización</b>{' '}
                                   hasta el <b>último día del período</b>: <b>30 días</b> en las sucursales
-                                  y <b>90 en el Centro de Distribución</b> (es almacén, no góndola). Los
-                                  que tienen stock pero <b>sin fecha</b> quedan fuera del cálculo. El punto
-                                  es <b>binario</b>: 100 % sólo si ninguno se pasa. Las localizaciones van
-                                  de la que más stock fuera de tope tiene a la que menos.
+                                  y <b>90 en el Centro de Distribución</b> (es almacén, no góndola). Las
+                                  que <b>no traen fecha</b> también cuentan: la migración no les cargó la
+                                  recepción y el stock está desde antes del <b>08/12/2025</b>, así que no
+                                  se puede probar que esté al día — van aparte en la columna «Sin fecha».
+                                  El punto es <b>binario</b>: 100 % sólo si ninguno se pasa. Las
+                                  localizaciones van de la que más stock fuera de tope tiene a la que
+                                  menos.
                                 </p>
                               </>
                             ) : (

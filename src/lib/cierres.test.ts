@@ -357,6 +357,10 @@ describe('cierres · dónde vive', () => {
     expect(csv).toContain('vencidos === 0 ? 100 : 0')
     // Sin stock no se mira; con stock y sin fecha queda fuera del cálculo.
     expect(csv).toContain('if (!(numeroDe(c[colStock] ?? \'\') > 0)) continue')
+    // Las que NO traen fecha (la migración no cargó la recepción) también
+    // cuentan como fuera de tope: no se puede probar que estén al día.
+    expect(csv).toContain('08/12/2025')
+    expect(pagina).toContain('no traen fecha')
     // La pantalla lo importa, lo resume y lo despliega por localización.
     expect(pagina).toContain("'rotacion_importados'")
     expect(pagina).toContain('rotacionDelCsv(')

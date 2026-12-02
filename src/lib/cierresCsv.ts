@@ -454,9 +454,12 @@ export interface ResultadoRotacion {
   conStock: number
   /** De esos, con fecha de última recepción: los únicos que entran al %. */
   conFecha: number
-  /** Con stock y SIN fecha: fuera del cálculo (no se puede medir su edad). */
+  /** Con stock y SIN fecha: la migración no les cargó la recepción y el
+   *  stock está desde antes del 08/12/2025, así que se cuentan como
+   *  FUERA DE TOPE (es un subconjunto de `vencidos`). */
   sinFecha: number
-  /** Con stock y con fecha pasada del TOPE de su localización: no cumplen. */
+  /** Con stock pasada del TOPE de su localización —incluidos los sin fecha:
+   *  no se puede probar que estén al día—. Los que NO cumplen. */
   vencidos: number
   /** 100 si no hay vencidos, 0 si hay al menos uno; null = sin datos. */
   porcentaje: number | null
@@ -494,9 +497,10 @@ const LOCALIZACION_DE_CENTRO = 'Centro de Distribución'
  * de Distribución. Si la pasa, ese SKU no cumple. El punto es **BINARIO**:
  * 100 % sólo si NINGUNO se pasa; si hay al menos uno, 0 %.
  *
- * Los que tienen stock pero **sin fecha** quedan FUERA del cálculo (no se
- * puede medir su edad) y se cuentan aparte para que se vean — el mismo
- * criterio que Saldos Negativos.
+ * LOS QUE NO TRAEN FECHA también cuentan: la migración no les cargó la
+ * `Ult. Cant. Recibida` y el stock está desde antes del 08/12/2025, así que
+ * no se puede probar que esté al día — se cuentan como FUERA DE TOPE (y se
+ * apartan en `sinFecha` para que se vean cuántas son).
  *
  * El corte es el ÚLTIMO DÍA DEL PERÍODO: el KPI mide el período y no el día
  * en que se importa (idem Devoluciones con más de 25 días).
@@ -542,8 +546,14 @@ export function rotacionDelCsv(texto: string, corte: string): ResultadoRotacion 
 
     const iso = isoDe(c[colFecha] ?? '')
     if (!iso) {
+      // SIN FECHA: la migración no les cargó la recepción y el stock está
+      // desde antes del 08/12/2025 — no se puede probar que esté al día,
+      // así que cuenta como FUERA DE TOPE (y se aparta en `sinFecha` para
+      // que se vea cuántas son).
       sinFecha++
       grupo.sinFecha++
+      vencidos++
+      grupo.vencidos++
       continue
     }
     conFecha++
@@ -567,7 +577,9 @@ export function rotacionDelCsv(texto: string, corte: string): ResultadoRotacion 
     conFecha,
     sinFecha,
     vencidos,
-    porcentaje: conFecha === 0 ? null : vencidos === 0 ? 100 : 0,
+    // Sin stock no hay nada que juzgar; con stock, los sin fecha ya
+    // cuentan como fuera de tope, así que el corte es `vencidos`.
+    porcentaje: conStock === 0 ? null : vencidos === 0 ? 100 : 0,
     localizaciones
   }
 }
