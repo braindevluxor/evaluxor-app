@@ -42,6 +42,16 @@ const DDL = `
     alter default privileges in schema public grant all on tables to anon, authenticated;
   end $$;
 
+  -- Storage: el bloque declara el bucket cierres y sus dos políticas sobre
+  -- storage.objects, así que las dos tablas del esquema tienen que existir.
+  create schema if not exists storage;
+  create table if not exists storage.buckets (id text primary key, name text, public boolean default false);
+  create table if not exists storage.objects (
+    id uuid primary key default gen_random_uuid(),
+    bucket_id text,
+    name text
+  );
+
   -- Espejo mínimo de profiles: la tabla nueva tiene la FK y las dos
   -- cerraduras del bloque la leen.
   create table public.profiles (

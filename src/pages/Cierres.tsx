@@ -1,22 +1,25 @@
 import { useCallback, useEffect, useState, type ChangeEvent } from 'react'
-import { CalendarCheck, ChevronDown, Lock, Pencil, Upload } from 'lucide-react'
+import { CalendarCheck, ChevronDown, Download, Lock, Pencil, Upload } from 'lucide-react'
 import { avisar } from '../lib/aviso'
 import { useAuth } from '../context/AuthContext'
 import { hoyISO } from '../lib/acuerdos'
 import { puedeEvaluar } from '../lib/roles'
-import { saldosNegativosDelCsv } from '../lib/cierresCsv'
+import { saldosNegativosDelCsv, type ResultadoSaldosNegativos } from '../lib/cierresCsv'
 import { etiquetaPeriodo, periodosRecientes, periodoDe } from '../lib/data/bonos'
 import {
   abrirCierre,
   cerrarCierre,
+  descargarCsvCierros,
   guardarPesoObjetivo,
   guardarValor,
+  leerCsvCierros,
   listarCierre,
   listarDepartamentosCierre,
   listarIndicadores,
   notaDeCierre,
   pagosPendientesDe,
   promediosDe,
+  subirCsvCierros,
   type Cierre,
   type CierreIndicador,
   type PromedioAutomatico
@@ -30,6 +33,13 @@ function leerPorcentaje(texto: string): number | null {
   const n = Number(t)
   if (!Number.isFinite(n) || n < 0 || n > 100) return null
   return Math.round(n * 100) / 100
+}
+
+/** `2026-12-01T14:30:00+00:00` → `2026-12-01` (fecha LOCAL); vacío o inválido → hoy. */
+function fechaLocalDe(iso: string): string {
+  const d = new Date(iso)
+  if (!iso || Number.isNaN(d.getTime())) return hoyISO()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 /**
@@ -78,6 +88,18 @@ export function CierresPage() {
   const [cierre, setCierre] = useState<Cierre | null>(null)
   /** Los promedios de los puntos con origen automático, por clave. */
   const [promedios, setPromedios] = useState<Record<string, PromedioAutomatico>>({})
+  /**
+   * El reporte IMPORTADO del punto de saldos negativos: los conteos tal
+   * como salieron al importar, el nombre del archivo y su ruta en el
+   * bucket `cierres` ('' = el % se declaró pero el archivo no se guardó).
+   */
+  const [csvImportado, setCsvImportado] = useState<{
+    r: ResultadoSaldosNegativos
+    nombre: string
+    ruta: string
+    /** Fecha LOCAL de la importación (`YYYY-MM-DD`): con ella se recuentan. */
+    creado: string
+  } | null>(null)
   /** Los % declarados, por `indicador_id`. Crudo para poder escribir en el campo. */
   const [valores, setValores] = useState<Record<string, string>>({})
   /** Cuántos pagos PENDIENTES recibirían la nota (null = todavía no se sabe). */
@@ -104,6 +126,45 @@ export function CierresPage() {
         setDepartamentos([])
       })
   }, [])
+
+  /**
+   * El reporte YA importado de saldos negativos: se baja al abrir el corte
+   * para mostrar cuántos registros no cumplen y poder descargar el MISMO
+   * archivo. Los conteos se recalculan con la FECHA DE LA IMPORTACIÓN y no
+   * con hoy: si no, con el correr de los días una cuota que entró a tiempo
+   * empezaría a contar como rezagada sin que nadie tocara nada.
+   */
+  useEffect(() => {
+    if (!departamento) {
+      setCsvImportado(null)
+      return
+    }
+    let vivo = true
+    void (async () => {
+      try {
+        const archivo = await leerCsvCierros(periodo, departamento, 'saldos_negativos')
+        if (!vivo) return
+        if (!archivo) {
+          setCsvImportado(null)
+          return
+        }
+        const creado = fechaLocalDe(archivo.creado)
+        setCsvImportado({
+          r: saldosNegativosDelCsv(archivo.texto, creado),
+          nombre: archivo.nombre,
+          ruta: archivo.ruta,
+          creado
+        })
+      } catch {
+        // Sin archivo (o el bucket sin aplicar): el punto se declara a mano
+        // como siempre — la importación es una ayuda, no un requisito.
+        if (vivo) setCsvImportado(null)
+      }
+    })()
+    return () => {
+      vivo = false
+    }
+  }, [periodo, departamento])
 
   const cargar = useCallback(async (p: string, d: string) => {
     if (!d) {
@@ -209,27 +270,51 @@ export function CierresPage() {
    * IMPORTAR EL CSV del punto de saldos negativos: lee el *Reporte de
    * disponibilidad de inventario* y declara el % con la MISMA regla que la
    * mano —100 % si ningún negativo tiene la última recepción de hace más de
-   * 3 días, 0 % si hay al menos uno; los sin fecha no entran—. Se persiste
-   * con el `declarar` de siempre, así que el valor es el mismo que si se
-   * tecleara (y el trigger del cierre cerrado lo corta igual).
+   * 3 días, 0 % si hay al menos uno; los sin fecha no entran—.
+   *
+   * El % PRIMERO (es lo que va a la nota) y después el archivo, que queda
+   * en el bucket `cierres` como prueba: si la subida falla (bucket sin
+   * aplicar) se avisa pero el valor declarado no se pierde.
    */
   const importarCsv = async (indicador: CierreIndicador, e: ChangeEvent<HTMLInputElement>) => {
     const archivo = e.target.files?.[0]
     e.target.value = '' // así se puede reimportar el mismo archivo
     if (!archivo) return
     try {
-      const r = saldosNegativosDelCsv(await archivo.text(), hoyISO())
+      const texto = await archivo.text()
+      const r = saldosNegativosDelCsv(texto, hoyISO())
       if (r.porcentaje === null) {
         avisar('El archivo no trae negativos con fecha de última recepción: no hay de dónde calcular el punto.', 'aviso')
         return
       }
-      const detalle = r.rezagados === 0 ? 'ninguno con más de 3 días' : `${r.rezagados} con más de 3 días`
       await declarar(indicador, String(r.porcentaje))
+      let ruta = ''
+      try {
+        const subido = await subirCsvCierros(periodo, departamento, indicador.clave, archivo)
+        ruta = subido.ruta
+      } catch {
+        avisar(
+          'El % se declaró, pero no se pudo guardar el archivo para descarga: revisá que el bloque de Cierres del schema.sql esté aplicado.',
+          'aviso'
+        )
+      }
+      setCsvImportado({ r, nombre: archivo.name, ruta, creado: hoyISO() })
+      const detalle = r.rezagados === 0 ? 'ninguno con más de 3 días' : `${r.rezagados} con más de 3 días`
       avisar(
         `CSV importado: ${r.negativos} negativos · ${r.conFecha} con fecha (${r.sinFecha} sin fecha, fuera del cálculo) · ${detalle} → ${r.porcentaje} %.`
       )
     } catch (err) {
       avisar(err instanceof Error ? err.message : 'No se pudo leer el CSV.', 'error')
+    }
+  }
+
+  /** Baja el MISMO archivo que se importó, con su nombre original. */
+  const descargarCsv = async () => {
+    if (!csvImportado?.ruta) return
+    try {
+      await descargarCsvCierros(csvImportado.ruta, csvImportado.nombre)
+    } catch (err) {
+      avisar(err instanceof Error ? err.message : 'No se pudo descargar el CSV.', 'error')
     }
   }
 
@@ -510,26 +595,58 @@ export function CierresPage() {
                         ) : null}
                       </td>
                       <td className="px-4 py-3">
-                        <Badge color={i.fuente === 'EVALUACION' ? 5 : 3}>
-                          {i.fuente === 'EVALUACION' ? 'Evaluación' : 'Importación CSV'}
-                        </Badge>
-                        {/* IMPORTAR: sólo el punto de saldos negativos y
-                            sólo con el cierre abierto. Lee el Reporte de
-                            disponibilidad y declara el % con la regla de la
-                            mano (ver `importarCsv`). */}
-                        {cierre && !cerrado && puedeCerrar && i.fuente === 'CSV' && i.clave === 'saldos_negativos' ? (
-                          <label className="mt-1 flex w-fit cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-bold text-slate-600 transition-colors hover:bg-slate-50">
-                            <Upload className="h-3 w-3" aria-hidden />
-                            Importar CSV
-                            <input
-                              type="file"
-                              accept=".csv,text/csv"
-                              className="sr-only"
-                              aria-label={`Importar el CSV de ${i.nombre}`}
-                              onChange={(e) => void importarCsv(i, e)}
-                            />
-                          </label>
-                        ) : null}
+                        {/* El de saldos negativos NO lleva tag: lo dicen el
+                            botón de importación y la línea de resultado.
+                            Los demás puntos siguen rotulados. */}
+                        {i.clave === 'saldos_negativos' ? (
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {cierre && !cerrado && puedeCerrar ? (
+                                <label
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white shadow-sm transition-colors hover:bg-primary-700"
+                                  title="Importar el Reporte de disponibilidad de inventario"
+                                >
+                                  <Upload className="h-3 w-3" aria-hidden />
+                                  Importar CSV
+                                  <input
+                                    type="file"
+                                    accept=".csv,text/csv"
+                                    className="sr-only"
+                                    aria-label={`Importar el CSV de ${i.nombre}`}
+                                    onChange={(e) => void importarCsv(i, e)}
+                                  />
+                                </label>
+                              ) : null}
+                              {csvImportado?.ruta ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void descargarCsv()}
+                                  title={`Descargar ${csvImportado.nombre}`}
+                                  aria-label={`Descargar el CSV importado de ${i.nombre}`}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-600 transition-colors hover:bg-slate-50"
+                                >
+                                  <Download className="h-3 w-3" aria-hidden />
+                                  Descargar
+                                </button>
+                              ) : null}
+                            </div>
+                            {csvImportado ? (
+                              <p
+                                className="text-[11px] leading-tight text-slate-500"
+                                title={`Importado el ${fechaCorta(csvImportado.creado)} · ${csvImportado.nombre}`}
+                              >
+                                <b className="font-bold text-slate-700">{csvImportado.r.rezagados}</b> de{' '}
+                                {csvImportado.r.conFecha} registros no cumplen
+                                {csvImportado.r.sinFecha > 0 ? ` · ${csvImportado.r.sinFecha} sin fecha` : ''} ·{' '}
+                                {fechaCorta(csvImportado.creado)}
+                              </p>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <Badge color={i.fuente === 'EVALUACION' ? 5 : 3}>
+                            {i.fuente === 'EVALUACION' ? 'Evaluación' : 'Importación CSV'}
+                          </Badge>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums">
                         {editandoPesos && puedeEditarPesos && !cerrado ? (

@@ -199,5 +199,17 @@ describe('cierres · dónde vive', () => {
     // LA REGLA binaria: 100 sólo sin rezagados; con fecha vacía, nada.
     expect(csv).toContain('rezagados === 0 ? 100 : 0')
     expect(csv).toContain('conFecha === 0 ? null')
+    // SIN tag en ESTA fila: lo dicen el botón (con color) y la línea de
+    // resultado, con cuántos no cumplen y la fecha de la importación.
+    expect(pagina).toContain('bg-primary px-2.5 py-1')
+    expect(pagina).toContain('registros no cumplen')
+    expect(pagina).toContain('Descargar')
+    // El archivo queda en el bucket privado `cierres` y baja desde ahí.
+    expect(datos).toContain("from('cierres')")
+    expect(datos).toContain('subirCsvCierros')
+    expect(datos).toContain('leerCsvCierros')
+    expect(datos).toContain('descargarCsvCierros')
+    expect(sql).toContain("values ('cierres', 'cierres', false)")
+    expect(sql).toContain("bucket_id = 'cierres' and (public.es_lider() or public.es_evaluador())")
   })
 })

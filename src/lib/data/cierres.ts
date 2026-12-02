@@ -315,3 +315,77 @@ function mensajeDeError(mensaje: string): string {
   const limpio = mensaje.replace(/^[^\s]+\([^)]*\):\s*/, '').trim()
   return limpio || 'No se pudo cerrar el cierre.'
 }
+
+/* --- Los CSV importados (bucket PRIVADO `cierres`) ------------------------ */
+
+/** `2026-11 / Inventario / saldos_negativos` → `2026-11/inventario/saldos_negativos`. */
+function carpetaCsv(periodo: string, departamento: string, indicador: string): string {
+  const depto = departamento
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return `${periodo}/${depto}/${indicador}`
+}
+
+/**
+ * Sube el reporte importado tal cual salió del sistema: el nombre original
+ * se conserva (es el que se descarga después) y un reimportado con el
+ * MISMO nombre lo reemplaza. `upsert` porque el bucket es privado y la
+ * política `cierres_gestion` cubre insert Y update.
+ */
+export async function subirCsvCierros(
+  periodo: string,
+  departamento: string,
+  indicador: string,
+  archivo: File
+): Promise<{ nombre: string; ruta: string }> {
+  const ruta = `${carpetaCsv(periodo, departamento, indicador)}/${archivo.name}`
+  const { error } = await supabase.storage
+    .from('cierres')
+    .upload(ruta, archivo, { upsert: true, contentType: 'text/csv' })
+  if (error) throw error
+  return { nombre: archivo.name, ruta }
+}
+
+/**
+ * El reporte importado MÁS RECIENTE del punto: nombre, ruta, contenido y
+ * CUÁNDO se importó (`updated_at` del objeto — es la fecha con la que se
+ * recalculan los conteos al abrir, para que no cambien con el correr de los
+ * días). `null` = todavía no se importó nada.
+ */
+export async function leerCsvCierros(
+  periodo: string,
+  departamento: string,
+  indicador: string
+): Promise<{ nombre: string; ruta: string; texto: string; creado: string } | null> {
+  const carpeta = carpetaCsv(periodo, departamento, indicador)
+  const { data: filas, error } = await supabase.storage
+    .from('cierres')
+    .list(carpeta, { limit: 50, sortBy: { column: 'updated_at', order: 'desc' } })
+  if (error) throw error
+  const archivo = filas?.[0]
+  if (!archivo) return null
+  const ruta = `${carpeta}/${archivo.name}`
+  const { data: blob, error: alBajar } = await supabase.storage.from('cierres').download(ruta)
+  if (alBajar) throw alBajar
+  return {
+    nombre: archivo.name,
+    ruta,
+    texto: await blob.text(),
+    creado: archivo.updated_at || archivo.created_at || ''
+  }
+}
+
+/** Baja el reporte importado al equipo del usuario, con su nombre original. */
+export async function descargarCsvCierros(ruta: string, nombre: string): Promise<void> {
+  const { data, error } = await supabase.storage.from('cierres').download(ruta)
+  if (error) throw error
+  const url = URL.createObjectURL(data)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = nombre
+  a.click()
+  URL.revokeObjectURL(url)
+}

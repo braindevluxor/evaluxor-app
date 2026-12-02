@@ -4333,11 +4333,11 @@ create policy departamentos_centralizados_select on public.departamentos_central
 drop policy if exists "departamentos_centralizados_lider" on public.departamentos_centralizados;
 create policy departamentos_centralizados_lider on public.departamentos_centralizados for all using (public.es_lider()) with check (public.es_lider());
 
--- storage.objects (33 políticas: 11 distintas de fotos, cada una re-declarada
+-- storage.objects (35 políticas: 11 distintas de fotos, cada una re-declarada
 -- por el bloque que la trae y por `reactivar-politicas.sql` —7 de evidencias
--- e incidencias + 4 de la pre-entrega—, y 11 que sólo se declaran en su
+-- e incidencias + 4 de la pre-entrega—, y 13 que sólo se declaran en su
 -- propio bloque: 3 de la Gran Cosecha (la página y las fotos de proyecto),
--- 2 del menú, 2 de fotos de módulos y 4 de Acuerdos Comerciales)
+-- 2 del menú, 2 de fotos de módulos, 4 de Acuerdos Comerciales y 2 de Cierres)
 -- (storage.objects ya tiene RLS; solo se reponen sus polÃ­ticas)
 drop policy if exists "evidencias_select" on storage.objects;
 create policy "evidencias_select" on storage.objects for select to authenticated using (bucket_id = 'evidencias');
@@ -4865,7 +4865,7 @@ order by c.relrowsecurity, n.nspname || '.' || c.relname;
 -- ----------------------------------------------------------------------------
 -- 2) Las politicas del repo, una por fila
 -- ----------------------------------------------------------------------------
--- Si esta consulta NO devuelve filas, estan las 70. Cada fila que aparezca es
+-- Si esta consulta NO devuelve filas, estan las 72. Cada fila que aparezca es
 -- una politica que falta: se creo la tabla pero no su regla, y queda abierta o
 -- inaccesible segun el caso.
 with esperadas (politica, tabla) as (
@@ -4931,6 +4931,8 @@ with esperadas (politica, tabla) as (
     ('storage_pre_entrega_insert', 'storage.objects'),
     ('storage_pre_entrega_select', 'storage.objects'),
     ('storage_pre_entrega_update', 'storage.objects'),
+    ('cierres_ver', 'storage.objects'),
+    ('cierres_gestion', 'storage.objects'),
     ('gran_cosecha_pagina_select', 'public.gran_cosecha_pagina'),
     ('gran_cosecha_pagina_lider', 'public.gran_cosecha_pagina'),
     ('gran_cosecha_pagina_fotos_select', 'storage.objects'),
@@ -6371,6 +6373,29 @@ end $$;
 
 revoke execute on function public.cierre_promedios(text, text) from public, anon;
 grant  execute on function public.cierre_promedios(text, text) to authenticated;
+
+-- ----------------------------------------------------------------------------
+-- BUCKET: los CSV importados en los cierres, PRIVADO. El que importa sube el
+-- reporte tal cual salió del sistema —queda como prueba del % declarado— y
+-- cualquiera que vea el corte puede descargarlo. Una carpeta por punto:
+-- `cierres/<periodo>/<departamento>/<indicador>/<archivo original>`.
+-- ----------------------------------------------------------------------------
+insert into storage.buckets (id, name, public)
+values ('cierres', 'cierres', false)
+on conflict (id) do update set public = excluded.public;
+
+-- Ver (y bajar): los MISMOS dos roles que entran a Cierres.
+drop policy if exists cierres_ver on storage.objects;
+create policy cierres_ver on storage.objects
+  for select to authenticated
+  using (bucket_id = 'cierres' and (public.es_lider() or public.es_evaluador()));
+
+-- Subir y reimportar (el mismo reporte reemplaza al anterior): mismos roles.
+drop policy if exists cierres_gestion on storage.objects;
+create policy cierres_gestion on storage.objects
+  for all to authenticated
+  using (bucket_id = 'cierres' and (public.es_lider() or public.es_evaluador()))
+  with check (bucket_id = 'cierres' and (public.es_lider() or public.es_evaluador()));
 -- ###########################################################################
 
 -- Archivo consolidado: nomina-trabajadores.sql
