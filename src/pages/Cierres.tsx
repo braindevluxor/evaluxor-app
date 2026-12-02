@@ -90,7 +90,7 @@ function resumenDeImportacion(imp: Importado): string {
     return `CSV importado: ${imp.r.devoluciones} devoluciones · ${d} → ${imp.r.porcentaje} %.`
   }
   if (imp.tipo === 'rotacion') {
-    const d = imp.r.vencidos === 0 ? 'ninguno pasa de 90 días' : `${imp.r.vencidos} pasan de 90 días`
+    const d = imp.r.vencidos === 0 ? 'ninguno se pasa del tope' : `${imp.r.vencidos} fuera de tope`
     return `CSV importado: ${imp.r.conStock} con stock · ${imp.r.conFecha} con fecha (${imp.r.sinFecha} sin fecha, fuera del cálculo) · ${d} → ${imp.r.porcentaje} %.`
   }
   return `CSV importado: ${imp.r.transferencias ?? imp.r.filas} transferencias · ${imp.r.faltas} abiertas → ${imp.r.porcentaje} %.`
@@ -858,7 +858,7 @@ export function CierresPage() {
                                 ) : imp.tipo === 'rotacion' ? (
                                   <>
                                     <b className="font-bold text-slate-700">{imp.r.vencidos}</b> de{' '}
-                                    {imp.r.conFecha} con stock de más de 90 días · {fechaCorta(imp.creado)}
+                                    {imp.r.conFecha} con stock fuera de tope · {fechaCorta(imp.creado)}
                                   </>
                                 ) : (
                                   <>
@@ -1349,7 +1349,7 @@ export function CierresPage() {
                                         <th className="py-1 pr-4">Localización</th>
                                         <th className="py-1 pr-4 text-right">Con stock</th>
                                         <th className="py-1 pr-4 text-right">Con fecha</th>
-                                        <th className="py-1 pr-4 text-right">Más de 90 días</th>
+                                        <th className="py-1 pr-4 text-right">Fuera de tope</th>
                                         <th className="py-1 pr-4 text-right">Sin fecha</th>
                                         <th className="py-1 text-right">Resultado</th>
                                       </tr>
@@ -1422,11 +1422,12 @@ export function CierresPage() {
                                 <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
                                   Sólo se miran los renglones con <b>Cantidad en Mano &gt; 0</b>: sin stock
                                   no hay rotación que medir. Su <b>Últ. Cant. Recibida</b> —la fecha de la
-                                  última recepción— no puede tener <b>más de 90 días</b> hasta el{' '}
-                                  <b>último día del período</b>; los que tienen stock pero <b>sin fecha</b>{' '}
-                                  quedan fuera del cálculo. El punto es <b>binario</b>: 100 % sólo si
-                                  ninguno pasa de 90 días. Las localizaciones van de la que más stock
-                                  viejo tiene a la que menos.
+                                  última recepción— no puede pasarse del <b>tope de su localización</b>{' '}
+                                  hasta el <b>último día del período</b>: <b>30 días</b> en las sucursales
+                                  y <b>90 en el Centro de Distribución</b> (es almacén, no góndola). Los
+                                  que tienen stock pero <b>sin fecha</b> quedan fuera del cálculo. El punto
+                                  es <b>binario</b>: 100 % sólo si ninguno se pasa. Las localizaciones van
+                                  de la que más stock fuera de tope tiene a la que menos.
                                 </p>
                               </>
                             ) : (

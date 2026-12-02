@@ -172,6 +172,7 @@ describe('rotacionDelCsv', () => {
   const CORTE = '2026-11-30'
   const ACACIAS = '001 Supermercados Luxor C.A. (Acacias)'
   const NAGUANAGUA = '017 Supermercados Luxor C.A. (Naguanagua)'
+  const CD = '893 Centro de Distribución Supermercados Luxor'
 
   /** Una fila completa: stock en la 7ª columna y la recepción en la 14ª. */
   function fila(stock: string, recepcion: string, localizacion = ACACIAS): string {
@@ -183,11 +184,11 @@ describe('rotacionDelCsv', () => {
     return c.join(';')
   }
 
-  it('SÓLO cuenta con stock y falla si la recepción pasó de 90 días', () => {
+  it('SÓLO cuenta con stock y falla si la recepción pasa del tope', () => {
     const texto = [
       CABECERA,
-      fila('10', '01/10/2026'), // 60 días: cumple
-      fila('5', '31/08/2026'), // 91 días: NO cumple
+      fila('10', '01/11/2026'), // 29 días: cumple
+      fila('5', '30/10/2026'), // 31 días: NO cumple
       fila('0', '01/01/2020'), // sin stock: no se mira (aunque la fecha sea vieja)
       fila('3', '') // con stock y sin fecha: fuera del cálculo
     ].join('\n')
@@ -203,14 +204,35 @@ describe('rotacionDelCsv', () => {
     })
   })
 
-  it('90 días exactos CUMPLE: el tope no se sale (es > 90, no >=)', () => {
-    // 01/09/2026 → 30/11/2026 = 90 días.
-    const r = rotacionDelCsv([CABECERA, fila('10', '01/09/2026')].join('\n'), CORTE)
+  it('30 días exactos CUMPLE: el tope no se sale (es > 30, no >=)', () => {
+    // 31/10/2026 → 30/11/2026 = 30 días.
+    const r = rotacionDelCsv([CABECERA, fila('10', '31/10/2026')].join('\n'), CORTE)
     expect(r).toMatchObject({ conFecha: 1, vencidos: 0, porcentaje: 100 })
   })
 
-  it('ninguno pasa de 90 días → 100 %', () => {
-    const texto = [CABECERA, fila('10', '01/10/2026'), fila('2', '15/11/2026', NAGUANAGUA)].join('\n')
+  it('el Centro de Distribución tiene TOPE DE 90, no 30', () => {
+    // Los MISMOS 90 días en dos localizaciones: en el CD cumple, en una
+    // sucursal no — el tope depende de dónde está el stock.
+    const texto = [
+      CABECERA,
+      fila('10', '01/09/2026', CD), // 90 días en el CD: cumple
+      fila('6', '01/09/2026', ACACIAS) // 90 días en Acacias: no cumple
+    ].join('\n')
+    const r = rotacionDelCsv(texto, CORTE)
+    expect(r).toMatchObject({ conStock: 2, conFecha: 2, vencidos: 1, porcentaje: 0 })
+    expect(r.localizaciones).toEqual([
+      // Acacias va primero: es la única que se pasa del tope.
+      { localizacion: ACACIAS, conStock: 1, conFecha: 1, sinFecha: 0, vencidos: 1 },
+      { localizacion: CD, conStock: 1, conFecha: 1, sinFecha: 0, vencidos: 0 }
+    ])
+  })
+
+  it('ninguno se pasa del tope → 100 %', () => {
+    const texto = [
+      CABECERA,
+      fila('10', '01/11/2026'),
+      fila('2', '15/11/2026', NAGUANAGUA)
+    ].join('\n')
     const r = rotacionDelCsv(texto, CORTE)
     expect(r).toMatchObject({ conStock: 2, conFecha: 2, vencidos: 0, porcentaje: 100 })
     expect(r.localizaciones).toHaveLength(2)
@@ -223,16 +245,16 @@ describe('rotacionDelCsv', () => {
     expect(rotacionDelCsv(CABECERA, CORTE).porcentaje).toBeNull()
   })
 
-  it('desglosa por localización, de la que más stock viejo tiene', () => {
+  it('desglosa por localización, de la que más stock fuera de tope tiene', () => {
     const texto = [
       CABECERA,
-      fila('10', '31/08/2026', ACACIAS), // vencida
-      fila('4', '01/10/2026', ACACIAS), // cumple
-      fila('7', '01/09/2026', NAGUANAGUA) // 90 días exactos: cumple
+      fila('10', '30/10/2026', ACACIAS), // 31 días: vencida
+      fila('4', '01/11/2026', ACACIAS), // 29 días: cumple
+      fila('7', '15/11/2026', NAGUANAGUA) // 15 días: cumple
     ].join('\n')
     const r = rotacionDelCsv(texto, CORTE)
     expect(r.localizaciones).toEqual([
-      // Acacias va primero: tiene la única vencida.
+      // Acacias va primero: tiene la única que se pasa del tope.
       { localizacion: ACACIAS, conStock: 2, conFecha: 2, sinFecha: 0, vencidos: 1 },
       { localizacion: NAGUANAGUA, conStock: 1, conFecha: 1, sinFecha: 0, vencidos: 0 }
     ])

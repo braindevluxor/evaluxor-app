@@ -456,7 +456,7 @@ export interface ResultadoRotacion {
   conFecha: number
   /** Con stock y SIN fecha: fuera del cálculo (no se puede medir su edad). */
   sinFecha: number
-  /** Con stock y con fecha de hace MÁS de 90 días: los que NO cumplen. */
+  /** Con stock y con fecha pasada del TOPE de su localización: no cumplen. */
   vencidos: number
   /** 100 si no hay vencidos, 0 si hay al menos uno; null = sin datos. */
   porcentaje: number | null
@@ -474,14 +474,25 @@ export interface LocalizacionRotacion {
 }
 
 /**
+ * EL DÍA DE TOPE por localización: todas las sucursales son **30**, salvo el
+ * Centro de Distribución —es almacén, no góndola, así que su stock puede
+ * estar más—, que tiene **90**. Se reconoce por el nombre de la localización
+ * y no por un código, porque el reporte no trae ninguno.
+ */
+const UMBRAL_DIAS = 30
+const UMBRAL_DIAS_CENTRO = 90
+const LOCALIZACION_DE_CENTRO = 'Centro de Distribución'
+
+/**
  * EL PUNTO, del *Reporte de disponibilidad de inventario* (`;`, el mismo
  * archivo que Saldos Negativos pero con OTRA regla).
  *
  * LA REGLA: sólo se miran los renglones con **`Cantidad en Mano` > 0** —si no
  * hay stock no hay rotación que medir— y su **`Ult. Cant. Recibida`**, la
- * fecha de la última recepción, **no puede tener MÁS de 90 días** hasta el
- * corte: si la tiene, ese SKU NO cumple. El punto es **BINARIO**: 100 % sólo
- * si NINGUNO pasa de 90 días; si hay al menos uno, 0 %.
+ * fecha de la última recepción, **no puede pasarse del TOPE de su
+ * localización** hasta el corte: 30 días en las sucursales y 90 en el Centro
+ * de Distribución. Si la pasa, ese SKU no cumple. El punto es **BINARIO**:
+ * 100 % sólo si NINGUNO se pasa; si hay al menos uno, 0 %.
  *
  * Los que tienen stock pero **sin fecha** quedan FUERA del cálculo (no se
  * puede medir su edad) y se cuentan aparte para que se vean — el mismo
@@ -537,7 +548,10 @@ export function rotacionDelCsv(texto: string, corte: string): ResultadoRotacion 
     }
     conFecha++
     grupo.conFecha++
-    if (diasEntre(iso, corte) > 90) {
+    // El tope depende de la localización: 30 en las sucursales, 90 en el
+    // Centro de Distribución (es almacén, no góndola).
+    const umbral = nombre.includes(LOCALIZACION_DE_CENTRO) ? UMBRAL_DIAS_CENTRO : UMBRAL_DIAS
+    if (diasEntre(iso, corte) > umbral) {
       vencidos++
       grupo.vencidos++
     }

@@ -343,14 +343,17 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('{s.transferencias ?? s.filas}')
   })
 
-  it('Rotación del inventario se importa de su CSV: stock de más de 90 días = falta', () => {
+  it('Rotación del inventario se importa de su CSV: stock fuera de tope = falta', () => {
     // Mismo reporte que Saldos, OTRA regla: sólo `Cantidad en Mano` > 0 y su
     // `Ult. Cant. Recibida` no puede pasar de 90 días hasta el corte.
     const csv = fuente('./cierresCsv.ts')
     expect(csv).toContain('export function rotacionDelCsv')
     expect(csv).toContain("'Cantidad en Mano'")
     expect(csv).toContain("'Ult. Cant. Recibida'")
-    expect(csv).toContain('diasEntre(iso, corte) > 90')
+    // El TOPE depende de la localización: 30 en las sucursales, 90 en el CD.
+    expect(csv).toContain('const UMBRAL_DIAS = 30')
+    expect(csv).toContain('const UMBRAL_DIAS_CENTRO = 90')
+    expect(csv).toContain("nombre.includes(LOCALIZACION_DE_CENTRO) ? UMBRAL_DIAS_CENTRO : UMBRAL_DIAS")
     expect(csv).toContain('vencidos === 0 ? 100 : 0')
     // Sin stock no se mira; con stock y sin fecha queda fuera del cálculo.
     expect(csv).toContain('if (!(numeroDe(c[colStock] ?? \'\') > 0)) continue')
