@@ -243,4 +243,17 @@ describe('cierres · dónde vive', () => {
     // Y el reporte sale en ANSI: se decodifica con respaldo a Windows-1252.
     expect(csv).toContain('windows-1252')
   })
+
+  it('Transferencias abiertas se importa de su CSV: vacío de recepción = falta', () => {
+    // La MISMA máquina, con SU regla: toda fila sin «Fecha Recepción»
+    // cuenta como falta y el punto es binario.
+    expect(pagina).toContain('transferenciasAbiertasDelCsv')
+    expect(pagina).toContain("'transferencias_abiertas'")
+    expect(pagina).toContain('filas sin fecha de recepción')
+    const csv = fuente('./cierresCsv.ts')
+    expect(csv).toContain("'Fecha Recepción'")
+    expect(csv).toContain('faltas === 0 ? 100 : 0')
+    // Este punto NO trae desplegable: sólo la línea de resultado.
+    expect(csv).toContain('porcentaje: filas === 0 ? null : faltas === 0 ? 100 : 0')
+  })
 })

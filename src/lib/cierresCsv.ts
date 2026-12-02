@@ -315,3 +315,54 @@ export function devoluciones25DelCsv(texto: string, corte: string): ResultadoDev
     sucursales
   }
 }
+
+/* --- TRANSFERENCIAS ABIERTAS ---------------------------------------------- */
+
+/** Lo que se calcula del reporte de transferencias. */
+export interface ResultadoTransferencias {
+  /** Filas (renglones) del reporte. */
+  filas: number
+  /** Con «Fecha Recepción»: la transferencia ya llegó. */
+  recibidas: number
+  /** Sin «Fecha Recepción»: ABIERTAS — las faltas. */
+  faltas: number
+  /** 100 si no hay faltas, 0 si hay al menos una; null = sin datos. */
+  porcentaje: number | null
+}
+
+/**
+ * EL PUNTO, del *Transferencias y devoluciones sucursales* (`;`, ANSI). La
+ * regla es la que pidió el usuario: **TODA fila con «Fecha Recepción»
+ * vacía cuenta como FALTA** —si hay al menos una, el punto da 0 %; sólo
+ * sin ninguna falta da 100 % (el mismo molde binario de los otros dos
+ * puntos CSV). Sin filas no hay de dónde calcular: `porcentaje` en null.
+ *
+ * Sólo se leen renglones completos (24 columnas): una línea partida por
+ * un campo multilínea no es una transferencia.
+ */
+export function transferenciasAbiertasDelCsv(texto: string): ResultadoTransferencias {
+  const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
+  if (lineas.length === 0) {
+    throw new Error('El archivo está vacío: exportá el reporte de Transferencias y devoluciones sucursales.')
+  }
+  const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
+  const colRecepcion = cabecera.findIndex((h) => h.includes('Fecha Recepción'))
+  if (colRecepcion === -1) {
+    throw new Error(
+      'El archivo no tiene la columna «Fecha Recepción»: usá el reporte de Transferencias y devoluciones sucursales.'
+    )
+  }
+
+  let filas = 0
+  let recibidas = 0
+  let faltas = 0
+  for (let i = 1; i < lineas.length; i++) {
+    const c = lineas[i].split(';')
+    if (c.length !== cabecera.length) continue
+    filas++
+    if ((c[colRecepcion] ?? '').trim() === '') faltas++
+    else recibidas++
+  }
+
+  return { filas, recibidas, faltas, porcentaje: filas === 0 ? null : faltas === 0 ? 100 : 0 }
+}

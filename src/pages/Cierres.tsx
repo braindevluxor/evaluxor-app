@@ -9,8 +9,10 @@ import {
   finDePeriodo,
   saldosNegativosDelCsv,
   textoDeCsv,
+  transferenciasAbiertasDelCsv,
   type ResultadoDevoluciones25,
-  type ResultadoSaldosNegativos
+  type ResultadoSaldosNegativos,
+  type ResultadoTransferencias
 } from '../lib/cierresCsv'
 import { etiquetaPeriodo, periodosRecientes, periodoDe } from '../lib/data/bonos'
 import {
@@ -55,15 +57,17 @@ function nUnidades(n: number): string {
 }
 
 /** Los puntos que se declaran IMPORTANDO su CSV (y no tecleando). */
-const CLAVES_IMPORTABLES = ['saldos_negativos', 'devoluciones_25_dias'] as const
+const CLAVES_IMPORTABLES = ['saldos_negativos', 'devoluciones_25_dias', 'transferencias_abiertas'] as const
 
 /**
- * Un CSV importado, con SU regla: cada punto tiene su parser y su
- * desplegable (localización para saldos, sucursal para devoluciones).
+ * Un CSV importado, con SU regla: cada punto tiene su parser y —los que
+ * lo traen— su desplegable (localización para saldos, sucursal para
+ * devoluciones).
  */
 type Importado =
   | { tipo: 'saldos'; r: ResultadoSaldosNegativos; nombre: string; ruta: string; creado: string }
   | { tipo: 'devoluciones'; r: ResultadoDevoluciones25; nombre: string; ruta: string; creado: string }
+  | { tipo: 'transferencias'; r: ResultadoTransferencias; nombre: string; ruta: string; creado: string }
 
 /** El aviso de la importación, con la cuenta de SU punto. */
 function resumenDeImportacion(imp: Importado): string {
@@ -71,8 +75,11 @@ function resumenDeImportacion(imp: Importado): string {
     const d = imp.r.rezagados === 0 ? 'ninguno con más de 3 días' : `${imp.r.rezagados} con más de 3 días`
     return `CSV importado: ${imp.r.negativos} negativos · ${imp.r.conFecha} con fecha (${imp.r.sinFecha} sin fecha, fuera del cálculo) · ${d} → ${imp.r.porcentaje} %.`
   }
-  const d = imp.r.vencidas === 0 ? 'ninguna pasó de 25 días' : `${imp.r.vencidas} pasaron de 25 días`
-  return `CSV importado: ${imp.r.devoluciones} devoluciones · ${d} → ${imp.r.porcentaje} %.`
+  if (imp.tipo === 'devoluciones') {
+    const d = imp.r.vencidas === 0 ? 'ninguna pasó de 25 días' : `${imp.r.vencidas} pasaron de 25 días`
+    return `CSV importado: ${imp.r.devoluciones} devoluciones · ${d} → ${imp.r.porcentaje} %.`
+  }
+  return `CSV importado: ${imp.r.filas} filas · ${imp.r.faltas} sin fecha de recepción → ${imp.r.porcentaje} %.`
 }
 
 /**
@@ -179,6 +186,14 @@ export function CierresPage() {
               imp = {
                 tipo: 'devoluciones',
                 r: devoluciones25DelCsv(archivo.texto, finDePeriodo(periodo)),
+                nombre: archivo.nombre,
+                ruta: archivo.ruta,
+                creado
+              }
+            } else if (clave === 'transferencias_abiertas') {
+              imp = {
+                tipo: 'transferencias',
+                r: transferenciasAbiertasDelCsv(archivo.texto),
                 nombre: archivo.nombre,
                 ruta: archivo.ruta,
                 creado
@@ -334,6 +349,13 @@ export function CierresPage() {
           return
         }
         imp = { tipo: 'devoluciones', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
+      } else if (indicador.clave === 'transferencias_abiertas') {
+        const r = transferenciasAbiertasDelCsv(texto)
+        if (r.porcentaje === null) {
+          avisar('El archivo no trae transferencias: no hay de dónde calcular el punto.', 'aviso')
+          return
+        }
+        imp = { tipo: 'transferencias', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
       } else {
         const r = saldosNegativosDelCsv(texto, hoyISO())
         if (r.porcentaje === null) {
@@ -619,8 +641,10 @@ export function CierresPage() {
                   const sucursalesDelPeriodo = prom?.sucursales ?? []
                   const desplegada = esAutomatico(i) && desplegado === i.clave
                   // El DESGLOSE del CSV importado, con el mismo estado (un
-                  // detalle a la vez) y sólo si hay archivo.
-                  const desplegadoImportacion = importable && !!imp && desplegado === i.clave
+                  // detalle a la vez), sólo si hay archivo y el punto TRAE
+                  // desplegable (transferencias no tiene).
+                  const desplegadoImportacion =
+                    importable && !!imp && imp.tipo !== 'transferencias' && desplegado === i.clave
                   const totalUnidades =
                     imp?.tipo === 'saldos'
                       ? Math.round(imp.r.localizaciones.reduce((s, l) => s + l.unidades, 0) * 100) / 100
@@ -634,8 +658,9 @@ export function CierresPage() {
                         <span className="block font-semibold text-slate-800">{i.nombre}</span>
                         {/* DEPLEGABLE del desglose: el mismo modelo del
                             «Por sucursal» de las conciliaciones — un botón
-                            en la fila y la tabla debajo. */}
-                        {importable && imp ? (
+                            en la fila y la tabla debajo. Sólo para los
+                            puntos que TRAEN desglose. */}
+                        {importable && imp && imp.tipo !== 'transferencias' ? (
                           <button
                             type="button"
                             onClick={() => setDesplegado((d) => (d === i.clave ? null : i.clave))}
@@ -690,7 +715,9 @@ export function CierresPage() {
                                   title={
                                     i.clave === 'devoluciones_25_dias'
                                       ? 'Importar el reporte de Devoluciones al proveedor'
-                                      : 'Importar el Reporte de disponibilidad de inventario'
+                                      : i.clave === 'transferencias_abiertas'
+                                        ? 'Importar el reporte de Transferencias y devoluciones sucursales'
+                                        : 'Importar el Reporte de disponibilidad de inventario'
                                   }
                                 >
                                   <Upload className="h-3 w-3" aria-hidden />
@@ -729,10 +756,15 @@ export function CierresPage() {
                                     {imp.r.sinFecha > 0 ? ` · ${imp.r.sinFecha} sin fecha` : ''} ·{' '}
                                     {fechaCorta(imp.creado)}
                                   </>
-                                ) : (
+                                ) : imp.tipo === 'devoluciones' ? (
                                   <>
                                     <b className="font-bold text-slate-700">{imp.r.vencidas}</b> de{' '}
                                     {imp.r.devoluciones} devoluciones pasan de 25 días · {fechaCorta(imp.creado)}
+                                  </>
+                                ) : (
+                                  <>
+                                    <b className="font-bold text-slate-700">{imp.r.faltas}</b> de{' '}
+                                    {imp.r.filas} filas sin fecha de recepción · {fechaCorta(imp.creado)}
                                   </>
                                 )}
                               </p>

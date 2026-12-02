@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { devoluciones25DelCsv, finDePeriodo, saldosNegativosDelCsv, textoDeCsv } from './cierresCsv'
+import {
+  devoluciones25DelCsv,
+  finDePeriodo,
+  saldosNegativosDelCsv,
+  textoDeCsv,
+  transferenciasAbiertasDelCsv
+} from './cierresCsv'
 
 /**
  * El CSV de «Saldos negativos»: el reporte real del sistema de inventario
@@ -258,5 +264,53 @@ describe('devoluciones25DelCsv', () => {
     expect(() =>
       devoluciones25DelCsv('Fecha:;N° Devolución:;Proveedor\n01/12/2026;63853;X', CORTE)
     ).toThrow(/no tiene la columna «Localización»/)
+  })
+})
+
+describe('transferenciasAbiertasDelCsv', () => {
+  /** La cabecera REAL del reporte (24 columnas). */
+  const CABECERA =
+    'Localizacion Origen;Localizacion Destino;Fecha Solicitud;Fecha Hábíl;Fecha Recepción;Fecha De Envío;N° Recepción;N° Transferencia;Artículo;Descripción del Artículo;Departamento;Categoría;Subcategoría;Unidades por empaque;Cantidad Solicitada;Cantidad empacada;Cantidad Recibida ;Diferencia;Tipo De Operación;Motivo;Costo Unitario;Costo Total;Tasa;Aprobado Por'
+
+  /** Una fila completa: la recepción va en la 5ª columna. */
+  function fila(recepcion: string): string {
+    const c = new Array<string>(24).fill('0')
+    c[0] = '002 Supermercado Casa San Juan C.A.'
+    c[1] = '003 Supermercados Luxor, C.A. (Sta. Rita)'
+    c[2] = '9/11/2026'
+    c[3] = '9/11/2026'
+    c[4] = recepcion
+    c[7] = '300038860'
+    c[8] = '100008827'
+    return c.join(';')
+  }
+
+  it('TODA fila con Fecha Recepción vacía es falta (binario)', () => {
+    const texto = [CABECERA, fila(''), fila('9/11/2026'), fila('')].join('\n')
+    const r = transferenciasAbiertasDelCsv(texto)
+    expect(r).toEqual({ filas: 3, recibidas: 1, faltas: 2, porcentaje: 0 })
+  })
+
+  it('ninguna falta → 100 %', () => {
+    const r = transferenciasAbiertasDelCsv([CABECERA, fila('9/11/2026'), fila('10/11/2026')].join('\n'))
+    expect(r).toEqual({ filas: 2, recibidas: 2, faltas: 0, porcentaje: 100 })
+  })
+
+  it('sin filas (o sólo continuaciones) no inventa un número', () => {
+    expect(transferenciasAbiertasDelCsv(CABECERA)).toEqual({
+      filas: 0,
+      recibidas: 0,
+      faltas: 0,
+      porcentaje: null
+    })
+    // Una línea partida (menos columnas que la cabecera) no es una fila.
+    expect(transferenciasAbiertasDelCsv([CABECERA, '002;003'].join('\n')).filas).toBe(0)
+  })
+
+  it('si el archivo no es el esperado, falla con mensaje claro', () => {
+    expect(() => transferenciasAbiertasDelCsv('')).toThrow(/vacío/)
+    expect(() => transferenciasAbiertasDelCsv('Localizacion Origen;Destino\nX;Y')).toThrow(
+      /no tiene la columna «Fecha Recepción»/
+    )
   })
 })
