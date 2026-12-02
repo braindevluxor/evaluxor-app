@@ -6265,6 +6265,43 @@ update public.cierre_indicador
    and clave = 'conciliacion_botes'
    and nombre = 'Conciliación de los botes';
 
+-- LOS CINCO DE IMPORTADOS, precargados: el SEGUNDO departamento de cierre.
+-- Mismo criterio que los de Inventario —los pesos son una PARTIDA DE
+-- EJEMPLO que el Líder ajusta desde la pantalla con «Pesos y objetivos»— y
+-- `on conflict do nothing` deja lo que ya esté cargado.
+--
+-- TRES se declaran IMPORTANDO SU CSV (Rentabilidad, Conciliación del
+-- inventario —sólo los SKU del departamento de Importados— y Rotación) y
+-- DOS salen de las EVALUACIONES, con la misma regla que Gestión de botes:
+-- N = evaluaciones con datos del ítem y % = las que cumplen / N.
+insert into public.cierre_indicador (departamento, clave, nombre, fuente, peso, objetivo, orden)
+values
+  ('Importados', 'rentabilidad', 'Rentabilidad', 'CSV', 25, 95, 1),
+  ('Importados', 'conciliacion_importados', 'Conciliación del inventario', 'CSV', 25, 95, 2),
+  ('Importados', 'cendis_importados', 'Evaluación del CENDIS de importados', 'EVALUACION', 20, 95, 3),
+  ('Importados', 'rotacion_importados', 'Rotación del inventario', 'CSV', 15, 95, 4),
+  ('Importados', 'exhibiciones', 'Exhibiciones', 'EVALUACION', 15, 95, 5)
+on conflict (departamento, clave) do nothing;
+
+-- LOS DOS DE EVALUACIÓN NO SE DECLARAN A MANO: apuntan a los ítems del
+-- módulo «Importados» (los dos existen y son Cumple/No cumple). Sólo se
+-- llena si sigue vacío, por si algún día se apunta a mano.
+update public.cierre_indicador
+   set modulo = 'Importados',
+       item = 'Evaluación del CENDIS',
+       updated_at = now()
+ where departamento = 'Importados'
+   and clave = 'cendis_importados'
+   and modulo is null;
+
+update public.cierre_indicador
+   set modulo = 'Importados',
+       item = 'Exhibiciones',
+       updated_at = now()
+ where departamento = 'Importados'
+   and clave = 'exhibiciones'
+   and modulo is null;
+
 -- LOS PROMEDIOS DEL PERÍODO: para cada indicador que tenga módulo e ítem
 -- cargados, por qué sucursal y en total.
 --
