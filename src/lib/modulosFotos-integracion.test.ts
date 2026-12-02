@@ -71,8 +71,17 @@ describe('fotos referenciales · el bucket', () => {
   it('el bloque existe en el schema, con su bucket público y su cerradura', () => {
     const sql = bloqueSql('modulos-fotos.sql')
     expect(sql).toContain("values ('modulos-fotos', 'modulos-fotos', true)")
-    // Escribe sólo el Líder (la misma cerradura que Config → Ítems)…
-    expect(sql).toContain("bucket_id = 'modulos-fotos' and public.es_lider()")
+    // Escribe quien puede EDITAR EL PUNTO: el Líder por defecto y quien tenga
+    // habilitada la sección «Ítems de los módulos». Es la MISMA cerradura que
+    // la política de `items` — si acá siguiera `es_lider()`, el que tiene
+    // habilitados los ítems editaría el punto pero no podría adjuntarle la
+    // foto, y el 403 llegaría en frío desde Storage.
+    expect(sql).toContain("bucket_id = 'modulos-fotos' and public.puede_editar_items()")
+    // La cerradura vive en el bloque de accesos-vistas (que va DESPUÉS en el
+    // archivo, por eso el cambio está acá) y envuelve la regla del rol.
+    expect(fuente('../../supabase/schema.sql')).toContain(
+      "select public.puede_ver_vista('config_items', public.es_lider());"
+    )
     // …y la lectura es pública: la evaluación pinta la URL directo.
     expect(sql).toContain('for select to public')
   })

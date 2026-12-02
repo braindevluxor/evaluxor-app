@@ -5335,12 +5335,12 @@ end $$;
 --
 --   1. MENÚ: la sección no se pinta.
 --   2. RUTA: `ConsoleLayout` manda a casa a quien tiene la vista vetada.
---   3. RLS: las CUATRO cerraduras que tienen tabla detrás la consultan
---      (`puede_ver_acuerdos`, `puede_bonos`, `puede_gran_cosecha` y
---      `es_encargado_menu`), así que el veto alcanza los datos y no sólo el
---      enlace. Las demás secciones (Resultados, Soporte, Gestión) se quedan
---      con su RLS actual, que ya es más fino —fila por fila—: ahí el veto
---      sólo quita menú y ruta.
+--   3. RLS: las CINCO cerraduras que tienen tabla detrás la consultan
+--      (`puede_ver_acuerdos`, `puede_bonos`, `puede_gran_cosecha`,
+--      `es_encargado_menu` y `puede_editar_items`), así que el veto alcanza
+--      los datos y no sólo el enlace. Las demás secciones (Resultados,
+--      Soporte, el resto de Gestión) se quedan con su RLS actual, que ya es
+--      más fino —fila por fila—: ahí el veto sólo quita menú y ruta.
 --
 -- LA REGLA ES UN COALESCE: sin fila manda el ROL —que vive en la app, que es
 -- donde está la lista de quién ve qué— y con fila manda lo que diga el Líder,
@@ -5361,7 +5361,8 @@ create table if not exists public.usuario_vista (
   usuario_id uuid not null references public.profiles (id) on delete cascade,
   vista text not null check (vista in (
     'resultados', 'gran_cosecha', 'soporte', 'acuerdos',
-    'gestion', 'compensacion', 'menu_sucursal', 'cierres'
+    'gestion', 'compensacion', 'menu_sucursal', 'cierres',
+    'config_items'
   )),
   permitido boolean not null,
   updated_by uuid references public.profiles (id) on delete set null,
@@ -5373,14 +5374,15 @@ create table if not exists public.usuario_vista (
 -- en una tabla que ya existe, así que la lista de claves se reescribe con
 -- drop + add (el mismo patrón que `menu_productos_turnos_chk`). Sobre una
 -- tabla nueva reemplaza al que acaba de crear el `create table` y sobre una
--- vieja agrega la clave nueva (`cierres`).
+-- vieja agrega las claves nuevas (`cierres` y `config_items`).
 alter table public.usuario_vista
   drop constraint if exists usuario_vista_vista_check;
 alter table public.usuario_vista
   add constraint usuario_vista_vista_check
   check (vista in (
     'resultados', 'gran_cosecha', 'soporte', 'acuerdos',
-    'gestion', 'compensacion', 'menu_sucursal', 'cierres'
+    'gestion', 'compensacion', 'menu_sucursal', 'cierres',
+    'config_items'
   ));
 
 -- La segunda mitad de la cerradura, igual que en el resto de los bloques: si
@@ -5424,6 +5426,47 @@ $$;
 -- Mismo cierre que los demás ayudantes de política: sólo con sesión.
 revoke execute on function public.puede_ver_vista(text, boolean) from public, anon;
 grant  execute on function public.puede_ver_vista(text, boolean) to authenticated;
+
+-- ----------------------------------------------------------------------------
+-- LA EXCEPCIÓN QUE TAMBIÉN DA ESCRITURA: «ÍTEMS DE LOS MÓDULOS»
+--
+-- Hasta acá el veto sólo quitaba menú y ruta: el RLS de `items` decía
+-- `es_lider()` y punto, así que el Líder no tenía CÓMO dejarle editar los
+-- puntos de un módulo a alguien que no es Líder — era el rol entero o nada.
+-- Esta cerradura es la QUINTA y se distingue de las otras en un aspecto:
+-- además de abrir la sección, ABRE LA TABLA.
+--
+-- `puede_editar_items()` envuelve la MISMA regla que las otras cuatro
+-- (`puede_ver_vista` con el default del rol): sin fila manda el rol —Líder,
+-- o sea `es_lider()`— y con fila manda lo que haya decidido el Líder, para
+-- arriba o para abajo (hasta se le puede vetar a un Líder).
+--
+-- Se aplica en los DOS lados que la pantalla de Ítems toca:
+--   * `items`: los puntos de cada módulo (crear, editar y borrar) — la
+--     política de abajo.
+--   * `modulos-fotos`: la foto referencial de un punto. NO se toca acá: su
+--     bloque (`modulos-fotos.sql`) va DESPUÉS en el archivo y redeclara la
+--     política al final, así que el cambio vive en ese bloque — si estuviera
+--     acá, la declaración de más abajo lo taparía.
+--
+-- La política de abajo va en este bloque y no en el raíz: una política
+-- resuelve las funciones al crearse y `puede_ver_vista` nace acá. Como éste
+-- corre DESPUÉS (`items_lider` está en el bloque raíz y en
+-- `reactivar-politicas.sql`), la última definición es la que queda — el
+-- mismo criterio con el que esos bloques redeclaran los suyos.
+create or replace function public.puede_editar_items()
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.puede_ver_vista('config_items', public.es_lider());
+$$;
+
+revoke execute on function public.puede_editar_items() from public, anon;
+grant  execute on function public.puede_editar_items() to authenticated;
+
+drop policy if exists items_lider on public.items;
+create policy items_lider on public.items
+  for all to authenticated
+  using (public.puede_editar_items())
+  with check (public.puede_editar_items());
 -- ###########################################################################
 
 -- Archivo consolidado: push-suscripciones.sql
@@ -7903,12 +7946,17 @@ create policy modulos_fotos_select on storage.objects
   for select to public
   using (bucket_id = 'modulos-fotos');
 
--- Subir, reemplazar y borrar: sólo el LÍDER, y sólo en ESTE bucket.
+-- Subir, reemplazar y borrar: el Líder POR DEFECTO, y quien tenga habilitada
+-- la sección «Ítems de los módulos» (`config_items`) — es la misma cerradura
+-- que la política de `items` de más arriba, para que el que puede editar el
+-- punto también pueda adjuntarle la foto y no le llegue el 403 desde
+-- Storage. Va ACÁ y no en el bloque de accesos: éste corre después en el
+-- archivo y su declaración taparía la de más arriba.
 drop policy if exists modulos_fotos_lider on storage.objects;
 create policy modulos_fotos_lider on storage.objects
   for all to authenticated
-  using (bucket_id = 'modulos-fotos' and public.es_lider())
-  with check (bucket_id = 'modulos-fotos' and public.es_lider());
+  using (bucket_id = 'modulos-fotos' and public.puede_editar_items())
+  with check (bucket_id = 'modulos-fotos' and public.puede_editar_items());
 
 -- ###########################################################################
 -- Archivo consolidado: gran-cosecha-publico.sql

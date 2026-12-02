@@ -52,6 +52,18 @@ const DDL = `
   returns boolean language sql stable security definer set search_path = public as $$
     select exists (select 1 from public.profiles p where p.id = auth.uid() and p.rol = 'LIDER' and p.activo);
   $$;
+
+  -- Espejo de items: este bloque redeclara su política items_lider con
+  -- la quinta cerradura (puede_editar_items), así que la tabla tiene que
+  -- existir y venir con RLS — si no, el insert pasaría aunque la política
+  -- dijera que no.
+  create table public.items (
+    id uuid primary key default gen_random_uuid(),
+    modulo_id uuid not null,
+    tipo text not null default 'CHECKLIST',
+    texto text not null default ''
+  );
+  alter table public.items enable row level security;
 `
 
 const LIDER = '00000000-0000-0000-0000-000000000a01'
@@ -238,16 +250,17 @@ describe('accesos-vistas.sql · la cerradura', () => {
 })
 
 describe('accesos-vistas.sql · el veto llega a la base', () => {
-  it('las CUATRO cerraduras con tabla detrás llaman a la misma función', () => {
+  it('las CINCO cerraduras con tabla detrás llaman a la misma función', () => {
     const sql = sinComentarios(schemaSql())
-    // Comercial, Compensación, Gran Cosecha y Menú de la sucursal: cada una
-    // envuelve SU regla de rol en el coalesce, para que el veto mande sobre
-    // el rol y no al revés.
+    // Comercial, Compensación, Gran Cosecha, Menú de la sucursal e Ítems:
+    // cada una envuelve SU regla de rol en el coalesce, para que el veto
+    // mande sobre el rol y no al revés.
     for (const [funcion, clave] of [
       ['puede_ver_acuerdos', 'acuerdos'],
       ['puede_bonos', 'compensacion'],
       ['puede_gran_cosecha', 'gran_cosecha'],
-      ['es_encargado_menu', 'menu_sucursal']
+      ['es_encargado_menu', 'menu_sucursal'],
+      ['puede_editar_items', 'config_items']
     ] as const) {
       const cuerpo = sql.slice(
         sql.indexOf(`create or replace function public.${funcion}`),
@@ -279,5 +292,96 @@ describe('accesos-vistas.sql · el veto llega a la base', () => {
       `select case when has_function_privilege('authenticated', 'public.puede_ver_vista(text, boolean)', 'execute') then 1 else 0 end as n`
     )
     expect(Number(sesion.rows[0].n)).toBe(1)
+  })
+})
+
+/**
+ * «Ítems de los módulos»: la QUINTA cerradura de este bloque y la única que,
+ * además de abrir menú y ruta, ABRE LA TABLA. Las otras sólo vetan; ésta es
+ * la que permite dejarle editar los puntos de un módulo a alguien que no es
+ * Líder, que era el rol entero o nada.
+ */
+describe('accesos-vistas.sql · «Ítems de los módulos», la que además escribe', () => {
+  /** La cerradura nueva, con la sesión que corresponda (la pone `conRol`). */
+  async function puedeEditarItems(): Promise<boolean> {
+    const r = await db.query<{ ok: boolean }>(`select public.puede_editar_items() as ok`)
+    return r.rows[0].ok
+  }
+
+  it('la clave entra en el check de la columna: la válida se guarda, la inventada no', async () => {
+    await conRol(LIDER, async () => {
+      await db.query(
+        `insert into public.usuario_vista (usuario_id, vista, permitido, updated_by)
+         values ($1, 'config_items', true, $1)`,
+        [OTRO]
+      )
+      // Si el check no la tuviera, el guardado fallaría recién al tocarlo
+      // desde la pantalla de Usuarios.
+      await expect(
+        db.query(
+          `insert into public.usuario_vista (usuario_id, vista, permitido)
+           values ($1, 'una_clave_inventada', true)`,
+          [LIDER]
+        )
+      ).rejects.toThrow(/check constraint/i)
+    })
+  })
+
+  it('sin fila manda el rol; con fila, lo que haya decidido el Líder', async () => {
+    await conRol(LIDER, async () => {
+      // El rol da y nadie le puso fila.
+      expect(await puedeEditarItems()).toBe(true)
+    })
+    await conRol(EVALUADOR, async () => {
+      // El rol no da y no tiene fila: no edita.
+      expect(await puedeEditarItems()).toBe(false)
+    })
+    await conRol(OTRO, async () => {
+      // Mismo rol (EVALUADOR) pero con la fila que le puso el Líder.
+      expect(await puedeEditarItems()).toBe(true)
+    })
+  })
+
+  it('la política de `items` quedó con la cerradura nueva', async () => {
+    const filas = await db.query<{ qual: string; with_check: string; roles: string[] }>(
+      `select qual, with_check, roles from pg_policies
+        where schemaname = 'public' and tablename = 'items' and policyname = 'items_lider'`
+    )
+    expect(filas.rows).toHaveLength(1)
+    expect(filas.rows[0].qual).toContain('puede_editar_items()')
+    expect(filas.rows[0].with_check).toContain('puede_editar_items()')
+    // Igual que las demás de este bloque: sólo con sesión.
+    expect(filas.rows[0].roles).toEqual(['authenticated'])
+  })
+
+  it('sólo escribe en `items` quien tenga la excepción (o sea el Líder)', async () => {
+    const insert = `insert into public.items (id, modulo_id, texto) values (gen_random_uuid(), gen_random_uuid(), 'Punto')`
+
+    // Sin rol y sin fila: la RLS lo corta — es el caso de Jovanny.
+    await conRol(EVALUADOR, async () => {
+      await expect(db.query(insert)).rejects.toThrow(/row-level security/i)
+    })
+
+    // Con la fila que le puso el Líder: escribe.
+    await conRol(OTRO, async () => {
+      await expect(db.query(insert)).resolves.toBeDefined()
+    })
+
+    // El Líder, sin fila: manda el rol de siempre.
+    await conRol(LIDER, async () => {
+      await expect(db.query(insert)).resolves.toBeDefined()
+    })
+
+    // …y el veto le alcanza al Líder también: la fila manda para abajo.
+    await conRol(LIDER, async () => {
+      await db.query(
+        `insert into public.usuario_vista (usuario_id, vista, permitido, updated_by)
+         values ($1, 'config_items', false, $1)`,
+        [LIDER]
+      )
+    })
+    await conRol(LIDER, async () => {
+      await expect(db.query(insert)).rejects.toThrow(/row-level security/i)
+    })
   })
 })

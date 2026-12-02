@@ -1,4 +1,4 @@
-import { Star, Sprout, Gauge, Globe, FolderOpen, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2, ChevronDown, BarChart3, Trophy, Wallet } from 'lucide-react'
+import { Star, Sprout, Gauge, Globe, FolderOpen, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2, ChevronDown, BarChart3, Trophy, Wallet, ListChecks } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
@@ -315,6 +315,26 @@ function ConsoleLayoutInterna() {
     }
   ] : []
 
+  // LA PUERTA DE «ÍTEMS» POR EXCEPCIÓN. Si el Líder le habilitó a alguien
+  // que no es Líder la clave `config_items`, éste ya puede entrar a la ruta
+  // (`RequireRol` mira la MISMA clave) y escribir en la tabla
+  // (`puede_editar_items`), pero el menú no le mostraba NADA de Gestión:
+  // `config` sólo se arma para el Líder. Se pinta como su propia sección,
+  // sin tocar la del rol — si además le habilitó «Gestión» entera, las dos
+  // conviven.
+  const seccionItems: SeccionMenu[] =
+    profile && accesos['config_items'] === true && !puedeConfigurar(profile.rol)
+      ? [
+          {
+            seccion: 'Gestión',
+            items: [{ to: '/config/items', label: 'Ítems', icon: <ListChecks className="h-5 w-5" /> }],
+            // Mismo submenú que la Gestión del Líder: se colapsa igual y no
+            // aparece una segunda carpeta con otro nombre en la barra.
+            submenu: { label: 'Gestión', icon: <Settings className="h-5 w-5" /> }
+          }
+        ]
+      : []
+
   // La inspección de vehículo no vive en la consola: se llena desde el
   // teléfono, en /evaluar, con su propia tarjeta en EvaluarHome.
   //
@@ -323,7 +343,7 @@ function ConsoleLayoutInterna() {
   // `accesoDe` aplica el mismo coalesce que la base: si no hay excepción
   // manda el rol. Una sección que queda sin enlaces no se pinta.
   const estaVetado = (ruta: string) => !accesoDe(accesos, vistaDeRuta(ruta), true)
-  const secciones: SeccionMenu[] = [...seccionesDe(profile?.rol), ...config]
+  const secciones: SeccionMenu[] = [...seccionesDe(profile?.rol), ...config, ...seccionItems]
     .map((s) => ({ ...s, items: s.items.filter((i) => !estaVetado(i.to)) }))
     .filter((s) => s.items.length > 0)
 

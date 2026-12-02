@@ -31,6 +31,10 @@ describe('accesos · la regla', () => {
     // Gestión: es el mismo candado de la ruta y de la base.
     expect(vistaDeRuta('/config/usuarios')).toBe('gestion')
     expect(vistaDeRuta('/config/modulos')).toBe('gestion')
+    // …salvo los Ítems, que son la ÚNICA parte de Gestión que se habilita
+    // por separado (y que además abre la tabla): su propia clave.
+    expect(vistaDeRuta('/config/items')).toBe('config_items')
+    expect(vistaDeRuta('/config/items?modulo=x')).toBe('config_items')
     expect(vistaDeRuta('/menu-editor')).toBe('menu_sucursal')
     expect(vistaDeRuta('/helpdesk')).toBe('soporte')
     expect(vistaDeRuta('/gran-cosecha/proyectos')).toBe('gran_cosecha')
@@ -61,7 +65,7 @@ describe('accesos · la regla', () => {
     expect(datos).toContain('export function vistaDeRuta')
   })
 
-  it('las claves del menú son exactamente las ocho que nombra la base', () => {
+  it('las claves del menú son exactamente las nueve que nombra la base', () => {
     expect(VISTAS_MENU.map((v) => v.clave)).toEqual([
       'resultados',
       'cierres',
@@ -69,6 +73,7 @@ describe('accesos · la regla', () => {
       'soporte',
       'acuerdos',
       'gestion',
+      'config_items',
       'compensacion',
       'menu_sucursal'
     ])
@@ -112,6 +117,28 @@ describe('accesos · dónde se aplica', () => {
     expect(guards).toContain('excepcion === true || (excepcion === undefined && porRol)')
     // Sin excepción, la regla de siempre: el rol.
     expect(guards).toContain('tieneRol(profile, roles)')
+  })
+
+  it('«Ítems de los módulos» es la única que además abre la tabla', () => {
+    const sql = fuente('../../supabase/schema.sql')
+    // La quinta cerradura: envuelve la MISMA regla que las otras cuatro.
+    expect(sql).toContain('create or replace function public.puede_editar_items()')
+    expect(sql).toContain("select public.puede_ver_vista('config_items', public.es_lider());")
+    // MENÚ: quien no es Líder necesita un enlace para llegar — la ruta ya lo
+    // deja y el RLS también, pero sin esto no se le mostraba nada.
+    expect(consola).toContain("accesos['config_items'] === true")
+    expect(consola).toContain("to: '/config/items'")
+    // RUTA: la MISMA clave, viniendo de `vistaDeRuta` (la guarda no cambió).
+    expect(datos).toContain("if (ruta.startsWith('/config/items')) return 'config_items'")
+    // RLS: la ÚLTIMA declaración de `items_lider` en el archivo es la que
+    // manda, y es la que usa la cerradura nueva — si alguien la cambiara
+    // volviendo a `es_lider()`, esto se cae.
+    const ultimo = sql.lastIndexOf('create policy items_lider on public.items')
+    expect(ultimo).toBeGreaterThan(0)
+    expect(sql.slice(ultimo, sql.indexOf(';', ultimo))).toContain('puede_editar_items()')
+    // Y la foto referencial, que si no quedaría sólo para el Líder.
+    const foto = sql.lastIndexOf('create policy modulos_fotos_lider on storage.objects')
+    expect(sql.slice(foto, sql.indexOf(';', foto))).toContain('puede_editar_items()')
   })
 
   it('el contexto carga las excepciones SIN bloquear el perfil', () => {

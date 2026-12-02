@@ -71,6 +71,15 @@ const DDL = `
   returns boolean language sql stable security definer set search_path = public as $$
     select exists (select 1 from public.profiles p where p.id = auth.uid() and p.rol = 'LIDER' and p.activo);
   $$;
+
+  -- La quinta cerradura («Ítems de los módulos») vive en el bloque de
+  -- accesos-vistas, que va DESPUÉS en el archivo; acá se espeja para que la
+  -- política del bucket se pueda crear. Trae la MISMA regla por defecto de
+  -- allá: sin fila manda el rol — y en este espejo no hay filas.
+  create or replace function public.puede_editar_items()
+  returns boolean language sql stable security definer set search_path = public as $$
+    select public.es_lider();
+  $$;
 `
 
 const LIDER = '00000000-0000-0000-0000-000000000f01'

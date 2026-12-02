@@ -30,6 +30,15 @@ export const VISTAS_MENU: VistaMenu[] = [
   { clave: 'soporte', nombre: 'Mesa de Ayuda', detalle: 'Reportar casos de soporte y ver los de tu tienda' },
   { clave: 'acuerdos', nombre: 'Acuerdos comerciales', detalle: 'Planos, proveedores, calendario e historial' },
   { clave: 'gestion', nombre: 'Gestión', detalle: 'Unidades, módulos, usuarios y menús de las tiendas' },
+  {
+    // LA ÚNICA que da ESCRITURA y no sólo menú y ruta: es la quinta cerradura
+    // de `usuario_vista` en la base (`puede_editar_items`), y abre `items` y
+    // el bucket `modulos-fotos`. Sin ésta, dejarle editar los puntos de un
+    // módulo a alguien que no es Líder era el rol entero o nada.
+    clave: 'config_items',
+    nombre: 'Ítems de los módulos',
+    detalle: 'Crear, editar y borrar los puntos de cada módulo, con su foto referencial'
+  },
   { clave: 'compensacion', nombre: 'Compensación', detalle: 'Bonos por desempeño y tabulador de paquetes' },
   { clave: 'menu_sucursal', nombre: 'Menú de la sucursal', detalle: 'La carta pública que se abre con el QR' }
 ]
@@ -51,6 +60,11 @@ export function vistaDeRuta(ruta: string): string {
   if (ruta.startsWith('/acuerdos')) return 'acuerdos'
   if (ruta.startsWith('/config/bonos')) return 'compensacion'
   if (ruta === '/menu-editor') return 'menu_sucursal'
+  // ANTES del `/config` genérico: los ítems son la ÚNICA parte de Gestión que
+  // se habilita por separado (y que además abre la tabla), así que tiene su
+  // propia clave. Si el Líder habilita «Ítems» y vetó «Gestión», manda la
+  // más específica — es la que decide si puede editar.
+  if (ruta.startsWith('/config/items')) return 'config_items'
   if (ruta.startsWith('/config')) return 'gestion'
   return ''
 }

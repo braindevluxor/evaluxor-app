@@ -31,9 +31,11 @@ La decisión se aplica en los tres lugares que importan, todos con la misma regl
 
 - **Menú**: la sección no se pinta y una sección que queda sin enlaces desaparece entera.
 - **Ruta**: `ConsoleLayout` manda a casa a quien tiene la vista vetada —es el único punto por donde pasan todas las rutas de la consola— y, si la casa también está vetada, a Configuración, que no es de ninguna sección (así no hay bucle). La otra puerta, `RequireRol` (la de los `roles` de `App.tsx`), mira la MISMA excepción, así que un enlace habilitado por el Líder no rebota en la ruta ni al revés.
-- **RLS**: las cuatro cerraduras con tabla detrás la llaman —`puede_ver_acuerdos` (Comercial), `puede_bonos` (Compensación), `puede_gran_cosecha` (Gran Cosecha) y `es_encargado_menu` (Menú de la sucursal)—, así que el veto alcanza los **datos** y no sólo el enlace. Resultados, Soporte y Gestión se quedan con su RLS actual, que ya es más fino (fila por fila): ahí el veto sólo quita menú y ruta.
+- **RLS**: las **cinco** cerraduras con tabla detrás la llaman —`puede_ver_acuerdos` (Comercial), `puede_bonos` (Compensación), `puede_gran_cosecha` (Gran Cosecha), `es_encargado_menu` (Menú de la sucursal) y `puede_editar_items` (Ítems de los módulos)—, así que el veto alcanza los **datos** y no sólo el enlace. Resultados, Soporte y el resto de Gestión se quedan con su RLS actual, que ya es más fino (fila por fila): ahí el veto sólo quita menú y ruta.
 
-Los datos viven en `supabase/schema.sql`, bloque `accesos-vistas.sql` (tabla `usuario_vista`, la función `puede_ver_vista` y dos políticas: **leer** las suyas o todas siendo Líder, **escribir** sólo siendo Líder —nadie se habilita a sí mismo desde el cliente). Se pega en el SQL Editor y es idempotente.
+**La única que además ESCRIBE**: la fila `config_items` («Ítems de los módulos») no sólo abre menú y ruta, también habilita la tabla `items` y el bucket `modulos-fotos` — es la forma de dejarle **editar los puntos de un módulo** a alguien que no es Líder sin darle el rol entero. Va por separado de `gestion`: si el Líder habilita «Ítems» y vetó «Gestión», manda la más específica.
+
+Los datos viven en `supabase/schema.sql`, bloque `accesos-vistas.sql` (tabla `usuario_vista`, las funciones `puede_ver_vista` y `puede_editar_items`, y dos políticas: **leer** las suyas o todas siendo Líder, **escribir** sólo siendo Líder —nadie se habilita a sí mismo desde el cliente). Se pega en el SQL Editor y es idempotente.
 
 ### Flujo de creación de usuarios
 1. El **Líder** crea la cuenta desde `/config/usuarios` → **Crear usuario** (nombre opcional + correo + **usuario de acceso** + contraseña + rol + sucursal). La cuenta se crea en el acto: no hay enlace que la persona tenga que abrir.
