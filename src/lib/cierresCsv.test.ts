@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { saldosNegativosDelCsv } from './cierresCsv'
+import { devoluciones25DelCsv, finDePeriodo, saldosNegativosDelCsv, textoDeCsv } from './cierresCsv'
 
 /**
  * El CSV de «Saldos negativos»: el reporte real del sistema de inventario
@@ -154,5 +154,109 @@ describe('saldosNegativosDelCsv', () => {
     expect(() =>
       saldosNegativosDelCsv('Localización;Cantidad en Mano\n001;-10', HOY)
     ).toThrow(/no tiene la columna «Ult. Cant. Recibida»/)
+  })
+})
+
+describe('textoDeCsv y finDePeriodo', () => {
+  it('lee UTF-8 y cae a ANSI cuando el archivo no es UTF-8', () => {
+    const utf8 = new TextEncoder().encode('Localización;Cantidad')
+    expect(textoDeCsv(utf8)).toBe('Localización;Cantidad')
+
+    // «ó» en ANSI es el byte 0xF3, que NO es UTF-8 válido: si se leyera
+    // como UTF-8 saldría «Localizaci�n» y la búsqueda por columna fallaría.
+    const ansi = new Uint8Array([76, 111, 99, 97, 108, 105, 122, 97, 99, 105, 111, 110]) // «Localizacion» sin tilde
+    expect(textoDeCsv(ansi)).toBe('Localizacion')
+    const ansiConTilde = new Uint8Array([76, 111, 99, 97, 108, 105, 122, 97, 99, 105, 243, 110])
+    expect(textoDeCsv(ansiConTilde)).toBe('Localización')
+  })
+
+  it('el corte es el ÚLTIMO DÍA del período', () => {
+    expect(finDePeriodo('2026-11')).toBe('2026-11-30')
+    expect(finDePeriodo('2026-02')).toBe('2026-02-28')
+    expect(finDePeriodo('2028-02')).toBe('2028-02-29') // bisiesto
+    expect(() => finDePeriodo('noviembre')).toThrow(/Período inválido/)
+  })
+})
+
+describe('devoluciones25DelCsv', () => {
+  /** La cabecera REAL del reporte (17 columnas). */
+  const CABECERA =
+    'Fecha:;N° Devolución:;Proveedor;Estatus;Localización;Artículo;Barra;Descripción del Artículo;Unidades por empaque;Cantidad devuelta;Departamento;Categoria;Costo unitario;Costo Total;Fecha De Despacho;Motivo;Observaciones'
+  const SAN_DIEGO = '005 Supermercados Luxor, C.A (San Diego)'
+  const BARQUISIMETO = '011 Supermercados Luxor, C.A (Barquisimeto)'
+  /** El corte de Noviembre 2026. */
+  const CORTE = '2026-11-30'
+
+  function fila(fecha: string, numero: string, unidades: string, sucursal = SAN_DIEGO): string {
+    const c = new Array<string>(17).fill('')
+    c[0] = fecha
+    c[1] = numero
+    c[2] = 'Proveedor X'
+    c[3] = 'Pendiente por Despachar'
+    c[4] = sucursal
+    c[5] = '100012991'
+    c[8] = '8'
+    c[9] = unidades
+    c[15] = 'Inventario No Disp'
+    return c.join(';')
+  }
+
+  it('cuenta por DEVOLUCIÓN (el N° agrupa sus renglones) y es binario', () => {
+    const texto = [
+      CABECERA,
+      // El 63853 tiene TRES renglones: es UNA devolución, y el más viejo
+      // (01/10) manda para medir la edad.
+      fila('01/12/2026', '63853', '3'),
+      fila('01/12/2026', '63853', '137'),
+      fila('01/10/2026', '63853', '83'),
+      // 05/11 con corte 30/11 = exactamente 25 días: A TIEMPO (no es más).
+      fila('05/11/2026', '63854', '10', BARQUISIMETO),
+      // 04/11 = 26 días: vencida.
+      fila('04/11/2026', '63855', '7'),
+      // Línea de continuación de un campo multilínea: no es una devolución.
+      '002-D59857-F02/11/26-R12652-"'
+    ].join('\n')
+    const r = devoluciones25DelCsv(texto, CORTE)
+    expect(r).toEqual({
+      devoluciones: 3,
+      aTiempo: 1,
+      vencidas: 2,
+      unidades: 240,
+      porcentaje: 0,
+      // De la que MÁS vencidas tiene a la que menos.
+      sucursales: [
+        { sucursal: SAN_DIEGO, devoluciones: 2, unidades: 230, vencidas: 2, pctATiempo: 0 },
+        { sucursal: BARQUISIMETO, devoluciones: 1, unidades: 10, vencidas: 0, pctATiempo: 100 }
+      ]
+    })
+  })
+
+  it('ninguna pasó de 25 días → 100 %', () => {
+    const texto = [CABECERA, fila('05/11/2026', '63854', '10', BARQUISIMETO)].join('\n')
+    const r = devoluciones25DelCsv(texto, CORTE)
+    expect(r.porcentaje).toBe(100)
+    expect(r).toMatchObject({ devoluciones: 1, aTiempo: 1, vencidas: 0 })
+  })
+
+  it('sin devoluciones (o sólo continuaciones) no inventa un número', () => {
+    expect(devoluciones25DelCsv(CABECERA, CORTE)).toEqual({
+      devoluciones: 0,
+      aTiempo: 0,
+      vencidas: 0,
+      unidades: 0,
+      porcentaje: null,
+      sucursales: []
+    })
+    expect(devoluciones25DelCsv([CABECERA, '002-D59857-F02/11/26-R12652-"'].join('\n'), CORTE).porcentaje).toBeNull()
+  })
+
+  it('si el archivo no es el esperado, falla con mensaje claro', () => {
+    expect(() => devoluciones25DelCsv('', CORTE)).toThrow(/vacío/)
+    expect(() => devoluciones25DelCsv('Proveedor;Estatus\nX;Y', CORTE)).toThrow(
+      /no empieza con la columna «Fecha»/
+    )
+    expect(() =>
+      devoluciones25DelCsv('Fecha:;N° Devolución:;Proveedor\n01/12/2026;63853;X', CORTE)
+    ).toThrow(/no tiene la columna «Localización»/)
   })
 })

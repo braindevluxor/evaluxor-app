@@ -192,7 +192,7 @@ describe('cierres · dónde vive', () => {
     // en su propio archivo, con la cabecera del reporte real.
     expect(pagina).toContain('Importar CSV')
     expect(pagina).toContain('saldosNegativosDelCsv')
-    expect(pagina).toContain("i.clave === 'saldos_negativos'")
+    expect(pagina).toContain("'saldos_negativos'")
     const csv = fuente('./cierresCsv.ts')
     expect(csv).toContain("'Cantidad en Mano'")
     expect(csv).toContain("'Ult. Cant. Recibida'")
@@ -206,7 +206,7 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('Descargar')
     // El % de este punto NO se teclea: queda pegado al resultado de la
     // importación (mismo tratamiento visual que un punto automático).
-    expect(pagina).toContain('soloImportacion')
+    expect(pagina).toContain('const importable')
     expect(pagina).toContain('no se edita a mano')
     // Y la fila DESPLEGABLE por localización —el mismo modelo del detalle
     // por sucursal de las conciliaciones—: SKU, unidades, no cumplen y
@@ -223,5 +223,24 @@ describe('cierres · dónde vive', () => {
     expect(datos).toContain('descargarCsvCierros')
     expect(sql).toContain("values ('cierres', 'cierres', false)")
     expect(sql).toContain("bucket_id = 'cierres' and (public.es_lider() or public.es_evaluador())")
+  })
+
+  it('Devoluciones con más de 25 días se importa de su CSV, con corte al fin del período', () => {
+    // La MISMA máquina de importación, con SU regla: el parser vive en el
+    // archivo puro y la pantalla sólo lo despacha por clave.
+    expect(pagina).toContain('devoluciones25DelCsv')
+    expect(pagina).toContain('finDePeriodo')
+    expect(pagina).toContain("'devoluciones_25_dias'")
+    expect(pagina).toContain('pasan de 25 días')
+    expect(pagina).toContain('Desglose por sucursal')
+    const csv = fuente('./cierresCsv.ts')
+    // La cabecera REAL del reporte y la unidad: un N° agrupa sus renglones.
+    expect(csv).toContain("'N° Devolución'")
+    expect(csv).toContain('porNumero')
+    // El corte es el ÚLTIMO DÍA del período y la regla es binaria.
+    expect(csv).toContain('dias > 25')
+    expect(csv).toContain('vencidas === 0 ? 100 : 0')
+    // Y el reporte sale en ANSI: se decodifica con respaldo a Windows-1252.
+    expect(csv).toContain('windows-1252')
   })
 })

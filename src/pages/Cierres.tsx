@@ -4,7 +4,14 @@ import { avisar } from '../lib/aviso'
 import { useAuth } from '../context/AuthContext'
 import { hoyISO } from '../lib/acuerdos'
 import { puedeEvaluar } from '../lib/roles'
-import { saldosNegativosDelCsv, type ResultadoSaldosNegativos } from '../lib/cierresCsv'
+import {
+  devoluciones25DelCsv,
+  finDePeriodo,
+  saldosNegativosDelCsv,
+  textoDeCsv,
+  type ResultadoDevoluciones25,
+  type ResultadoSaldosNegativos
+} from '../lib/cierresCsv'
 import { etiquetaPeriodo, periodosRecientes, periodoDe } from '../lib/data/bonos'
 import {
   abrirCierre,
@@ -45,6 +52,27 @@ function fechaLocalDe(iso: string): string {
 /** `3116.707` → `3.116,71`: las unidades en negativo, sin símbolo. */
 function nUnidades(n: number): string {
   return new Intl.NumberFormat('es-VE', { maximumFractionDigits: 2 }).format(n)
+}
+
+/** Los puntos que se declaran IMPORTANDO su CSV (y no tecleando). */
+const CLAVES_IMPORTABLES = ['saldos_negativos', 'devoluciones_25_dias'] as const
+
+/**
+ * Un CSV importado, con SU regla: cada punto tiene su parser y su
+ * desplegable (localización para saldos, sucursal para devoluciones).
+ */
+type Importado =
+  | { tipo: 'saldos'; r: ResultadoSaldosNegativos; nombre: string; ruta: string; creado: string }
+  | { tipo: 'devoluciones'; r: ResultadoDevoluciones25; nombre: string; ruta: string; creado: string }
+
+/** El aviso de la importación, con la cuenta de SU punto. */
+function resumenDeImportacion(imp: Importado): string {
+  if (imp.tipo === 'saldos') {
+    const d = imp.r.rezagados === 0 ? 'ninguno con más de 3 días' : `${imp.r.rezagados} con más de 3 días`
+    return `CSV importado: ${imp.r.negativos} negativos · ${imp.r.conFecha} con fecha (${imp.r.sinFecha} sin fecha, fuera del cálculo) · ${d} → ${imp.r.porcentaje} %.`
+  }
+  const d = imp.r.vencidas === 0 ? 'ninguna pasó de 25 días' : `${imp.r.vencidas} pasaron de 25 días`
+  return `CSV importado: ${imp.r.devoluciones} devoluciones · ${d} → ${imp.r.porcentaje} %.`
 }
 
 /**
@@ -94,17 +122,11 @@ export function CierresPage() {
   /** Los promedios de los puntos con origen automático, por clave. */
   const [promedios, setPromedios] = useState<Record<string, PromedioAutomatico>>({})
   /**
-   * El reporte IMPORTADO del punto de saldos negativos: los conteos tal
-   * como salieron al importar, el nombre del archivo y su ruta en el
-   * bucket `cierres` ('' = el % se declaró pero el archivo no se guardó).
+   * Los reportes IMPORTADOS, por clave de punto: los conteos tal como
+   * salieron al importar, el nombre del archivo y su ruta en el bucket
+   * `cierres` ('' = el % se declaró pero el archivo no se guardó).
    */
-  const [csvImportado, setCsvImportado] = useState<{
-    r: ResultadoSaldosNegativos
-    nombre: string
-    ruta: string
-    /** Fecha LOCAL de la importación (`YYYY-MM-DD`): con ella se recuentan. */
-    creado: string
-  } | null>(null)
+  const [importes, setImportes] = useState<Record<string, Importado>>({})
   /** Los % declarados, por `indicador_id`. Crudo para poder escribir en el campo. */
   const [valores, setValores] = useState<Record<string, string>>({})
   /** Cuántos pagos PENDIENTES recibirían la nota (null = todavía no se sabe). */
@@ -133,37 +155,54 @@ export function CierresPage() {
   }, [])
 
   /**
-   * El reporte YA importado de saldos negativos: se baja al abrir el corte
-   * para mostrar cuántos registros no cumplen y poder descargar el MISMO
-   * archivo. Los conteos se recalculan con la FECHA DE LA IMPORTACIÓN y no
-   * con hoy: si no, con el correr de los días una cuota que entró a tiempo
-   * empezaría a contar como rezagada sin que nadie tocara nada.
+   * Los reportes YA importados de los puntos importables: se bajan al abrir
+   * el corte para mostrar los conteos, el desplegable y la descarga del
+   * MISMO archivo. Los conteos se recalculan con la REGLA de cada punto —
+   * saldos, con la fecha de la importación; devoluciones, con el último día
+   * del período—, así que no se mueven con el correr de los días.
    */
   useEffect(() => {
     if (!departamento) {
-      setCsvImportado(null)
+      setImportes({})
       return
     }
     let vivo = true
     void (async () => {
       try {
-        const archivo = await leerCsvCierros(periodo, departamento, 'saldos_negativos')
+        const cargados = await Promise.all(
+          CLAVES_IMPORTABLES.map(async (clave) => {
+            const archivo = await leerCsvCierros(periodo, departamento, clave)
+            if (!archivo) return null
+            const creado = fechaLocalDe(archivo.creado)
+            let imp: Importado
+            if (clave === 'devoluciones_25_dias') {
+              imp = {
+                tipo: 'devoluciones',
+                r: devoluciones25DelCsv(archivo.texto, finDePeriodo(periodo)),
+                nombre: archivo.nombre,
+                ruta: archivo.ruta,
+                creado
+              }
+            } else {
+              imp = {
+                tipo: 'saldos',
+                r: saldosNegativosDelCsv(archivo.texto, creado),
+                nombre: archivo.nombre,
+                ruta: archivo.ruta,
+                creado
+              }
+            }
+            return [clave, imp] as const
+          })
+        )
         if (!vivo) return
-        if (!archivo) {
-          setCsvImportado(null)
-          return
-        }
-        const creado = fechaLocalDe(archivo.creado)
-        setCsvImportado({
-          r: saldosNegativosDelCsv(archivo.texto, creado),
-          nombre: archivo.nombre,
-          ruta: archivo.ruta,
-          creado
-        })
+        const mapa: Record<string, Importado> = {}
+        for (const par of cargados) if (par) mapa[par[0]] = par[1]
+        setImportes(mapa)
       } catch {
-        // Sin archivo (o el bucket sin aplicar): el punto se declara a mano
-        // como siempre — la importación es una ayuda, no un requisito.
-        if (vivo) setCsvImportado(null)
+        // Sin archivo (o el bucket sin aplicar): los puntos se declaran a
+        // mano como siempre — la importación es una ayuda, no un requisito.
+        if (vivo) setImportes({})
       }
     })()
     return () => {
@@ -272,52 +311,63 @@ export function CierresPage() {
   }
 
   /**
-   * IMPORTAR EL CSV del punto de saldos negativos: lee el *Reporte de
-   * disponibilidad de inventario* y declara el % con la MISMA regla que la
-   * mano —100 % si ningún negativo tiene la última recepción de hace más de
-   * 3 días, 0 % si hay al menos uno; los sin fecha no entran—.
+   * IMPORTAR EL CSV de un punto: lee el reporte (UTF-8 o ANSI), declara el
+   * % con la regla de ESE punto y guarda el archivo en el bucket `cierres`
+   * como prueba.
    *
-   * El % PRIMERO (es lo que va a la nota) y después el archivo, que queda
-   * en el bucket `cierres` como prueba: si la subida falla (bucket sin
-   * aplicar) se avisa pero el valor declarado no se pierde.
+   * El % PRIMERO (es lo que va a la nota) y después el archivo: si la
+   * subida falla (bucket sin aplicar) se avisa pero el valor declarado no
+   * se pierde. El campo es de sólo lectura: el número queda pegado a este
+   * resultado.
    */
   const importarCsv = async (indicador: CierreIndicador, e: ChangeEvent<HTMLInputElement>) => {
     const archivo = e.target.files?.[0]
     e.target.value = '' // así se puede reimportar el mismo archivo
     if (!archivo) return
     try {
-      const texto = await archivo.text()
-      const r = saldosNegativosDelCsv(texto, hoyISO())
-      if (r.porcentaje === null) {
-        avisar('El archivo no trae negativos con fecha de última recepción: no hay de dónde calcular el punto.', 'aviso')
-        return
+      const texto = textoDeCsv(new Uint8Array(await archivo.arrayBuffer()))
+      let imp: Importado
+      if (indicador.clave === 'devoluciones_25_dias') {
+        const r = devoluciones25DelCsv(texto, finDePeriodo(periodo))
+        if (r.porcentaje === null) {
+          avisar('El archivo no trae devoluciones: no hay de dónde calcular el punto.', 'aviso')
+          return
+        }
+        imp = { tipo: 'devoluciones', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
+      } else {
+        const r = saldosNegativosDelCsv(texto, hoyISO())
+        if (r.porcentaje === null) {
+          avisar(
+            'El archivo no trae negativos con fecha de última recepción: no hay de dónde calcular el punto.',
+            'aviso'
+          )
+          return
+        }
+        imp = { tipo: 'saldos', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
       }
-      await declarar(indicador, String(r.porcentaje))
-      let ruta = ''
+      await declarar(indicador, String(imp.r.porcentaje))
       try {
         const subido = await subirCsvCierros(periodo, departamento, indicador.clave, archivo)
-        ruta = subido.ruta
+        imp = { ...imp, ruta: subido.ruta }
       } catch {
         avisar(
           'El % se declaró, pero no se pudo guardar el archivo para descarga: revisá que el bloque de Cierres del schema.sql esté aplicado.',
           'aviso'
         )
       }
-      setCsvImportado({ r, nombre: archivo.name, ruta, creado: hoyISO() })
-      const detalle = r.rezagados === 0 ? 'ninguno con más de 3 días' : `${r.rezagados} con más de 3 días`
-      avisar(
-        `CSV importado: ${r.negativos} negativos · ${r.conFecha} con fecha (${r.sinFecha} sin fecha, fuera del cálculo) · ${detalle} → ${r.porcentaje} %.`
-      )
+      setImportes((m) => ({ ...m, [indicador.clave]: imp }))
+      avisar(resumenDeImportacion(imp))
     } catch (err) {
       avisar(err instanceof Error ? err.message : 'No se pudo leer el CSV.', 'error')
     }
   }
 
-  /** Baja el MISMO archivo que se importó, con su nombre original. */
-  const descargarCsv = async () => {
-    if (!csvImportado?.ruta) return
+  /** Baja el MISMO archivo que se importó de un punto, con su nombre original. */
+  const descargarCsv = async (clave: string) => {
+    const imp = importes[clave]
+    if (!imp?.ruta) return
     try {
-      await descargarCsvCierros(csvImportado.ruta, csvImportado.nombre)
+      await descargarCsvCierros(imp.ruta, imp.nombre)
     } catch (err) {
       avisar(err instanceof Error ? err.message : 'No se pudo descargar el CSV.', 'error')
     }
@@ -561,18 +611,20 @@ export function CierresPage() {
                   const numero = leerPorcentaje(crudo)
                   const aprobado = numero !== null && numero >= i.objetivo
                   const sinDeclarar = numero === null
-                  // Este punto NO se teclea: su % queda pegado al resultado
-                  // de la importación del CSV (ver `importarCsv`).
-                  const soloImportacion = i.clave === 'saldos_negativos'
+                  // Estos puntos NO se teclean: su % queda pegado al
+                  // resultado de la importación del CSV (ver `importarCsv`).
+                  const importable = (CLAVES_IMPORTABLES as readonly string[]).includes(i.clave)
+                  const imp = importes[i.clave]
                   const prom = promedios[i.clave]
                   const sucursalesDelPeriodo = prom?.sucursales ?? []
                   const desplegada = esAutomatico(i) && desplegado === i.clave
-                  // El DESGLOSE por localización del CSV, con el mismo estado
-                  // (un detalle a la vez) y sólo si hay archivo importado.
-                  const desplegadoSaldos = soloImportacion && !!csvImportado && desplegado === i.clave
-                  const totalUnidades = csvImportado
-                    ? Math.round(csvImportado.r.localizaciones.reduce((s, l) => s + l.unidades, 0) * 100) / 100
-                    : 0
+                  // El DESGLOSE del CSV importado, con el mismo estado (un
+                  // detalle a la vez) y sólo si hay archivo.
+                  const desplegadoImportacion = importable && !!imp && desplegado === i.clave
+                  const totalUnidades =
+                    imp?.tipo === 'saldos'
+                      ? Math.round(imp.r.localizaciones.reduce((s, l) => s + l.unidades, 0) * 100) / 100
+                      : 0
                   // Se devuelven UNA o TRES filas: la del punto y, si está
                   // desplegado, la del detalle (por sucursal o por
                   // localización) — React acepta arreglos con key.
@@ -583,19 +635,19 @@ export function CierresPage() {
                         {/* DEPLEGABLE del desglose: el mismo modelo del
                             «Por sucursal» de las conciliaciones — un botón
                             en la fila y la tabla debajo. */}
-                        {soloImportacion && csvImportado ? (
+                        {importable && imp ? (
                           <button
                             type="button"
                             onClick={() => setDesplegado((d) => (d === i.clave ? null : i.clave))}
                             aria-expanded={desplegado === i.clave}
-                            aria-label={`Ver ${i.nombre} por localización`}
-                            title="Ver el desglose por localización"
+                            aria-label={`Ver ${i.nombre} por ${imp.tipo === 'saldos' ? 'localización' : 'sucursal'}`}
+                            title={`Ver el desglose por ${imp.tipo === 'saldos' ? 'localización' : 'sucursal'}`}
                             className="mt-1 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-primary-700 transition-colors hover:bg-primary-100"
                           >
                             <ChevronDown
                               className={cn('h-3.5 w-3.5 transition-transform', desplegado === i.clave && 'rotate-180')}
                             />
-                            Por localización
+                            {imp.tipo === 'saldos' ? 'Por localización' : 'Por sucursal'}
                           </button>
                         ) : null}
                         {esAutomatico(i) ? (
@@ -626,16 +678,20 @@ export function CierresPage() {
                         ) : null}
                       </td>
                       <td className="px-4 py-3">
-                        {/* El de saldos negativos NO lleva tag: lo dicen el
+                        {/* Los puntos IMPORTABLES no llevan tag: lo dicen el
                             botón de importación y la línea de resultado.
-                            Los demás puntos siguen rotulados. */}
-                        {i.clave === 'saldos_negativos' ? (
+                            Los demás siguen rotulados. */}
+                        {importable ? (
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               {cierre && !cerrado && puedeCerrar ? (
                                 <label
                                   className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white shadow-sm transition-colors hover:bg-primary-700"
-                                  title="Importar el Reporte de disponibilidad de inventario"
+                                  title={
+                                    i.clave === 'devoluciones_25_dias'
+                                      ? 'Importar el reporte de Devoluciones al proveedor'
+                                      : 'Importar el Reporte de disponibilidad de inventario'
+                                  }
                                 >
                                   <Upload className="h-3 w-3" aria-hidden />
                                   Importar CSV
@@ -648,11 +704,11 @@ export function CierresPage() {
                                   />
                                 </label>
                               ) : null}
-                              {csvImportado?.ruta ? (
+                              {imp?.ruta ? (
                                 <button
                                   type="button"
-                                  onClick={() => void descargarCsv()}
-                                  title={`Descargar ${csvImportado.nombre}`}
+                                  onClick={() => void descargarCsv(i.clave)}
+                                  title={`Descargar ${imp.nombre}`}
                                   aria-label={`Descargar el CSV importado de ${i.nombre}`}
                                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-600 transition-colors hover:bg-slate-50"
                                 >
@@ -661,15 +717,24 @@ export function CierresPage() {
                                 </button>
                               ) : null}
                             </div>
-                            {csvImportado ? (
+                            {imp ? (
                               <p
                                 className="text-[11px] leading-tight text-slate-500"
-                                title={`Importado el ${fechaCorta(csvImportado.creado)} · ${csvImportado.nombre}`}
+                                title={`Importado el ${fechaCorta(imp.creado)} · ${imp.nombre}`}
                               >
-                                <b className="font-bold text-slate-700">{csvImportado.r.rezagados}</b> de{' '}
-                                {csvImportado.r.conFecha} registros no cumplen
-                                {csvImportado.r.sinFecha > 0 ? ` · ${csvImportado.r.sinFecha} sin fecha` : ''} ·{' '}
-                                {fechaCorta(csvImportado.creado)}
+                                {imp.tipo === 'saldos' ? (
+                                  <>
+                                    <b className="font-bold text-slate-700">{imp.r.rezagados}</b> de{' '}
+                                    {imp.r.conFecha} registros no cumplen
+                                    {imp.r.sinFecha > 0 ? ` · ${imp.r.sinFecha} sin fecha` : ''} ·{' '}
+                                    {fechaCorta(imp.creado)}
+                                  </>
+                                ) : (
+                                  <>
+                                    <b className="font-bold text-slate-700">{imp.r.vencidas}</b> de{' '}
+                                    {imp.r.devoluciones} devoluciones pasan de 25 días · {fechaCorta(imp.creado)}
+                                  </>
+                                )}
                               </p>
                             ) : null}
                           </div>
@@ -712,10 +777,10 @@ export function CierresPage() {
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {esAutomatico(i) || soloImportacion ? (
+                        {esAutomatico(i) || importable ? (
                           // SIN campo que tipear: el valor sale del promedio
                           // del período (automático) o del resultado de la
-                          // importación (saldos negativos) — es el que lee la
+                          // importación (puntos CSV) — es el que lee la
                           // nota y el que se congela al cerrar.
                           <span
                             className={cn(
@@ -876,16 +941,21 @@ export function CierresPage() {
                         </td>
                       </tr>
                     ) : null,
-                    /* EL DESGLOSE POR LOCALIZACIÓN del CSV importado: el
-                       mismo modelo del detalle de arriba — el total primero
-                       y después cada localización con su resultado. */
-                    desplegadoSaldos && csvImportado ? (
-                      <tr key={`${i.id}-localizaciones`} className="border-t border-slate-100 bg-slate-50">
+                    /* EL DESGLOSE del CSV importado: el mismo modelo del
+                       detalle de arriba — el total primero y después cada
+                       localización/sucursal con su resultado. Cada punto
+                       tiene SU tabla. */
+                    desplegadoImportacion && imp ? (
+                      <tr key={`${i.id}-detalle`} className="border-t border-slate-100 bg-slate-50">
                         <td colSpan={6} className="px-4 py-3">
                           <div className="rounded-xl border border-slate-200 bg-white p-3">
                             <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                              Desglose por localización · {fechaCorta(csvImportado.creado)}
+                              {imp.tipo === 'saldos'
+                                ? `Desglose por localización · ${fechaCorta(imp.creado)}`
+                                : `Desglose por sucursal · ${fechaCorta(imp.creado)}`}
                             </p>
+                            {imp.tipo === 'saldos' ? (
+                              <>
                             <div className="-mx-1 overflow-x-auto px-1">
                               <table className="w-full min-w-[640px] text-xs">
                                 <thead>
@@ -906,31 +976,31 @@ export function CierresPage() {
                                   <tr className="border-b-2 border-slate-300">
                                     <td className="py-1.5 pr-4 font-black text-slate-900">Total del período</td>
                                     <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
-                                      {csvImportado.r.negativos}
+                                      {imp.r.negativos}
                                     </td>
                                     <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
                                       {nUnidades(totalUnidades)}
                                     </td>
                                     <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
-                                      {csvImportado.r.conFecha}
+                                      {imp.r.conFecha}
                                     </td>
                                     <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
-                                      {csvImportado.r.rezagados}
+                                      {imp.r.rezagados}
                                     </td>
                                     <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
-                                      {csvImportado.r.sinFecha}
+                                      {imp.r.sinFecha}
                                     </td>
                                     <td className="py-1.5 text-right">
-                                      {csvImportado.r.porcentaje === null ? (
+                                      {imp.r.porcentaje === null ? (
                                         <Badge color={0}>Sin datos</Badge>
-                                      ) : csvImportado.r.porcentaje >= i.objetivo ? (
+                                      ) : imp.r.porcentaje >= i.objetivo ? (
                                         <Badge color={2}>Aprueba</Badge>
                                       ) : (
                                         <Badge color={4}>No aprueba</Badge>
                                       )}
                                     </td>
                                   </tr>
-                                  {csvImportado.r.localizaciones.map((l) => {
+                                  {imp.r.localizaciones.map((l) => {
                                     const sinDatos = l.conFecha === 0
                                     const apruebaLocal = !sinDatos && l.rezagados === 0
                                     return (
@@ -979,6 +1049,97 @@ export function CierresPage() {
                               es <b>binario</b>: 100 % sólo si en el total no hay ninguno que no cumpla.
                               Las localizaciones van de la que más unidades debe a la que menos.
                             </p>
+                              </>
+                            ) : (
+                              <>
+                                <div className="-mx-1 overflow-x-auto px-1">
+                                  <table className="w-full min-w-[640px] text-xs">
+                                    <thead>
+                                      <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+                                        <th className="py-1 pr-4">Sucursal</th>
+                                        <th className="py-1 pr-4 text-right">Devoluciones</th>
+                                        <th className="py-1 pr-4 text-right">Unidades devueltas</th>
+                                        <th className="py-1 pr-4 text-right">Más de 25 días</th>
+                                        <th className="py-1 pr-4 text-right">A tiempo</th>
+                                        <th className="py-1 text-right">Resultado</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {/* EL TOTAL: los MISMOS números que
+                                          muestra la línea de la fila. */}
+                                      <tr className="border-b-2 border-slate-300">
+                                        <td className="py-1.5 pr-4 font-black text-slate-900">
+                                          Total del período
+                                        </td>
+                                        <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                          {imp.r.devoluciones}
+                                        </td>
+                                        <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                          {nUnidades(imp.r.unidades)}
+                                        </td>
+                                        <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                          {imp.r.vencidas}
+                                        </td>
+                                        <td className="py-1.5 pr-4 text-right font-black tabular-nums text-slate-900">
+                                          {imp.r.devoluciones === 0
+                                            ? '—'
+                                            : `${Math.round((imp.r.aTiempo / imp.r.devoluciones) * 10000) / 100}%`}
+                                        </td>
+                                        <td className="py-1.5 text-right">
+                                          {imp.r.porcentaje === null ? (
+                                            <Badge color={0}>Sin datos</Badge>
+                                          ) : imp.r.porcentaje >= i.objetivo ? (
+                                            <Badge color={2}>Aprueba</Badge>
+                                          ) : (
+                                            <Badge color={4}>No aprueba</Badge>
+                                          )}
+                                        </td>
+                                      </tr>
+                                      {imp.r.sucursales.map((s) => (
+                                        <tr key={s.sucursal} className="border-t border-slate-100">
+                                          <td className="py-1.5 pr-4 font-semibold text-slate-700">
+                                            {s.sucursal}
+                                          </td>
+                                          <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                            {s.devoluciones}
+                                          </td>
+                                          <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                            {nUnidades(s.unidades)}
+                                          </td>
+                                          <td
+                                            className={cn(
+                                              'py-1.5 pr-4 text-right font-bold tabular-nums',
+                                              s.vencidas === 0 ? 'text-emerald-600' : 'text-red-600'
+                                            )}
+                                          >
+                                            {s.vencidas}
+                                          </td>
+                                          <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-700">
+                                            {s.pctATiempo === null ? '—' : `${s.pctATiempo}%`}
+                                          </td>
+                                          <td className="py-1.5 text-right">
+                                            {s.vencidas === 0 && s.devoluciones > 0 ? (
+                                              <Badge color={2}>Aprueba</Badge>
+                                            ) : s.devoluciones === 0 ? (
+                                              <Badge color={0}>Sin datos</Badge>
+                                            ) : (
+                                              <Badge color={4}>No aprueba</Badge>
+                                            )}
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                                <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                                  Una <b>devolución</b> es un N° con sus renglones —les mide la edad la fecha
+                                  más vieja del documento—. <b>Más de 25 días</b> se cuenta hasta el{' '}
+                                  <b>último día del período</b>. El punto es <b>binario</b>: 100 % sólo si en
+                                  el total no hay ninguna vencida. Las sucursales van de la que más vencidas
+                                  tiene a la que menos.
+                                </p>
+                              </>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -993,7 +1154,8 @@ export function CierresPage() {
             La nota es la suma de los <b>pesos</b> de los puntos cuyo porcentaje declarado llega a su{' '}
             <b>objetivo</b>. Los puntos marcados <b>Automático</b> no se declaran: salen sólo del promedio de
             la conciliación de su ítem en las <b>sucursales</b> del período —cada tienda pesa lo mismo— y se
-            recalculan cada vez que se abre el corte. Al cerrar, la nota se escribe en los pagos de bono{' '}
+            recalculan cada vez que se abre el corte. Los de <b>Importación CSV</b> se declaran sólo al
+            importar su reporte: su % no se edita a mano. Al cerrar, la nota se escribe en los pagos de bono{' '}
             <b>pendientes</b> de {departamento} en{' '}
             {etiquetaPeriodo(periodo)} —con la misma regla de la nota mínima que usa Bonos— y los valores
             quedan sin poder modificarse.

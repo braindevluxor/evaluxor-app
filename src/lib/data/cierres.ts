@@ -1,4 +1,5 @@
 import { supabase } from '../supabase'
+import { textoDeCsv } from '../cierresCsv'
 
 /**
  * CIERRES DE INDICADORES
@@ -373,7 +374,9 @@ export async function leerCsvCierros(
   return {
     nombre: archivo.name,
     ruta,
-    texto: await blob.text(),
+    // Con la MISMA decodificación de la importación: los reportes salen en
+    // ANSI y `blob.text()` los rompería como UTF-8.
+    texto: textoDeCsv(new Uint8Array(await blob.arrayBuffer())),
     creado: archivo.updated_at || archivo.created_at || ''
   }
 }

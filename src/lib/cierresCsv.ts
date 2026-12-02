@@ -82,6 +82,28 @@ function restarDias(iso: string, dias: number): string {
 }
 
 /**
+ * El TEXTO de un CSV recién subido o bajado: los reportes del sistema
+ * salen en ANSI (Latin-1) y `File.text()` / `Blob.text()` los decodifican
+ * como UTF-8, dejando los acentos rotos («Localizaci�n») y rompiendo la
+ * búsqueda por nombre de columna. Primero se intenta UTF-8 estricto —los
+ * archivos buenos pasan tal cual— y si falla se cae a Windows-1252.
+ */
+export function textoDeCsv(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes)
+  }
+}
+
+/** `2026-11` → `2026-11-30`: el ÚLTIMO DÍA del período del cierre. */
+export function finDePeriodo(periodo: string): string {
+  const [a, m] = periodo.split('-').map(Number)
+  if (!a || !m || m < 1 || m > 12) throw new Error('Período inválido: se espera como 2026-11.')
+  return `${a}-${String(m).padStart(2, '0')}-${String(new Date(a, m, 0).getDate()).padStart(2, '0')}`
+}
+
+/**
  * EL PUNTO, de un CSV. Lanza con mensaje claro si el archivo no es el
  * esperado (falta una columna o está vacío): un error que se avisa en
  * pantalla es mejor que un 0 % inventado.
@@ -161,5 +183,135 @@ export function saldosNegativosDelCsv(texto: string, hoy: string): ResultadoSald
     rezagados,
     porcentaje: conFecha === 0 ? null : rezagados === 0 ? 100 : 0,
     localizaciones
+  }
+}
+
+/* --- DEVOLUCIONES CON MÁS DE 25 DÍAS SIN ENTREGAR ------------------------- */
+
+/** Lo que se calcula del reporte de devoluciones. */
+export interface ResultadoDevoluciones25 {
+  /** Devoluciones del reporte (agrupadas por su N°, no por renglón). */
+  devoluciones: number
+  /** Con 25 días o menos hasta el corte. */
+  aTiempo: number
+  /** Con MÁS de 25 días hasta el corte: las que no cumplen. */
+  vencidas: number
+  /** Unidades devueltas en total (suma de «Cantidad devuelta»). */
+  unidades: number
+  /** 100 si no hay vencidas, 0 si hay al menos una; null = sin datos. */
+  porcentaje: number | null
+  /** El MISMO conteo partido por sucursal, de la que más vencidas tiene. */
+  sucursales: SucursalDevoluciones[]
+}
+
+/** Las devoluciones de una sucursal del reporte. */
+export interface SucursalDevoluciones {
+  /** El texto tal cual de la columna «Localización». */
+  sucursal: string
+  /** Devoluciones (N°) de esa sucursal. */
+  devoluciones: number
+  /** Unidades devueltas. */
+  unidades: number
+  /** Con MÁS de 25 días hasta el corte. */
+  vencidas: number
+  /** % de devoluciones a tiempo (25 días o menos), redondeado a 2. */
+  pctATiempo: number | null
+}
+
+/** Días calendario entre dos fechas ISO (negativo si `desde` es posterior). */
+function diasEntre(desdeISO: string, hastaISO: string): number {
+  const [a1, m1, d1] = desdeISO.split('-').map(Number)
+  const [a2, m2, d2] = hastaISO.split('-').map(Number)
+  // UTC por debajo: así las horas de verano no descuadran el conteo.
+  return Math.round((Date.UTC(a2, m2 - 1, d2) - Date.UTC(a1, m1 - 1, d1)) / 86_400_000)
+}
+
+/**
+ * EL PUNTO, del *Devoluciones al proveedor* (`;`, ANSI, primera columna
+ * con la fecha). La regla: **por DEVOLUCIÓN** —el N° agrupa sus renglones,
+ * con la fecha más vieja del documento— y **BINARIO**: 100 % sólo si
+ * NINGUNA pasó de **25 días hasta `corte`** (el último día del período);
+ * si hay al menos una → 0 %.
+ *
+ * Sólo se leen renglones COMPLETOS con fecha válida en la primera
+ * columna: el reporte trae líneas de continuación de campos multilínea
+ * (327 en el archivo real) que no son devoluciones.
+ */
+export function devoluciones25DelCsv(texto: string, corte: string): ResultadoDevoluciones25 {
+  const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
+  if (lineas.length === 0) {
+    throw new Error('El archivo está vacío: exportá el reporte de Devoluciones al proveedor.')
+  }
+  const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
+  if (!(cabecera[0] ?? '').startsWith('Fecha')) {
+    throw new Error('El archivo no empieza con la columna «Fecha»: usá el reporte de Devoluciones al proveedor.')
+  }
+  const colNumero = cabecera.findIndex((h) => h.includes('Devolución'))
+  const colSucursal = cabecera.findIndex((h) => h.includes('Localización'))
+  const colUnidades = cabecera.findIndex((h) => h.includes('Cantidad devuelta'))
+  if (colNumero === -1 || colSucursal === -1 || colUnidades === -1) {
+    const falta =
+      colNumero === -1 ? 'N° Devolución' : colSucursal === -1 ? 'Localización' : 'Cantidad devuelta'
+    throw new Error(`El archivo no tiene la columna «${falta}»: usá el reporte de Devoluciones al proveedor.`)
+  }
+
+  // UNA DEVOLUCIÓN = un N°, con su fecha más vieja (la conservadora) y sus
+  // unidades sumadas entre renglones. Las líneas de continuación (sin fecha
+  // válida o incompletas) no son devoluciones y no entran.
+  const porNumero = new Map<string, { fecha: string; sucursal: string; unidades: number }>()
+  let unidadesTotales = 0
+  for (let i = 1; i < lineas.length; i++) {
+    const c = lineas[i].split(';')
+    if (c.length !== cabecera.length) continue
+    const iso = isoDe(c[0])
+    if (!iso) continue
+    const numero = (c[colNumero] ?? '').trim() || `fila-${i}`
+    const sucursal = (c[colSucursal] ?? '').trim() || 'Sin sucursal'
+    const unidades = numeroDe(c[colUnidades] ?? '')
+    unidadesTotales += Number.isFinite(unidades) ? unidades : 0
+    const doc = porNumero.get(numero)
+    if (!doc) {
+      porNumero.set(numero, { fecha: iso, sucursal, unidades: Number.isFinite(unidades) ? unidades : 0 })
+    } else {
+      if (iso < doc.fecha) doc.fecha = iso
+      if (Number.isFinite(unidades)) doc.unidades += unidades
+    }
+  }
+
+  let devoluciones = 0
+  let aTiempo = 0
+  let vencidas = 0
+  const porSucursal = new Map<string, { devoluciones: number; unidades: number; vencidas: number }>()
+  for (const doc of porNumero.values()) {
+    devoluciones++
+    const dias = diasEntre(doc.fecha, corte)
+    const vencida = dias > 25
+    if (vencida) vencidas++
+    else aTiempo++
+    const grupo = porSucursal.get(doc.sucursal) ?? { devoluciones: 0, unidades: 0, vencidas: 0 }
+    grupo.devoluciones++
+    grupo.unidades += doc.unidades
+    if (vencida) grupo.vencidas++
+    porSucursal.set(doc.sucursal, grupo)
+  }
+
+  const sucursales = [...porSucursal.entries()]
+    .map(([sucursal, g]) => ({
+      sucursal,
+      devoluciones: g.devoluciones,
+      unidades: Math.round(g.unidades * 100) / 100,
+      vencidas: g.vencidas,
+      pctATiempo:
+        g.devoluciones === 0 ? null : Math.round(((g.devoluciones - g.vencidas) / g.devoluciones) * 10000) / 100
+    }))
+    .sort((a, b) => b.vencidas - a.vencidas || b.devoluciones - a.devoluciones)
+
+  return {
+    devoluciones,
+    aTiempo,
+    vencidas,
+    unidades: Math.round(unidadesTotales * 100) / 100,
+    porcentaje: devoluciones === 0 ? null : vencidas === 0 ? 100 : 0,
+    sucursales
   }
 }
