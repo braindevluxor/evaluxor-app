@@ -10,6 +10,7 @@ import {
 import type { Sucursal, Departamento, Modulo, Item } from '../../lib/types'
 import { CLAVE_INSPECCION } from '../../lib/inspeccionVehiculo'
 import { avisar } from '../../lib/aviso'
+import { useCatalog } from '../../context/CatalogContext'
 import { Button, Modal, Skeleton, cn } from '../../components/ui'
 
 /** Lo que se guarda en la configuración de una unidad (sucursal o departamento). */
@@ -62,6 +63,7 @@ interface Props {
  * ítems, puntos de los checklists— es una sola copia acá.
  */
 export function ConfigUnidadModal({ unidad, rotulo, demo, cargar, guardar, herramientasAsignables, onClose, onGuardado }: Props) {
+  const { refresh } = useCatalog()
   const [modulos, setModulos] = useState<(Modulo & { _items: Item[] })[]>([])
   const [selModulos, setSelModulos] = useState<Set<string>>(new Set())
   const [selItems, setSelItems] = useState<Set<string>>(new Set())
@@ -197,7 +199,13 @@ export function ConfigUnidadModal({ unidad, rotulo, demo, cargar, guardar, herra
         Array.from(ids).map((opcion_id) => ({ item_id: itemId, opcion_id }))
       )
       await guardar(unidad.id, { modulos: [...selModulos], items: [...selItems], opciones })
-      setMsg('Configuración guardada. Los evaluadores verán los cambios al sincronizar el catálogo.')
+      // EL CATÁLOGO EN MEMORIA (y su caché) sigue con la configuración
+      // ANTERIOR: sin este refresh, la evaluación de ESTE equipo seguía
+      // viendo los módulos viejos — y si la unidad quedaba sin filas, regía
+      // la regla de «sin selección aplican todos»: aparecían TODOS los
+      // módulos recién desmarcados.
+      await refresh()
+      setMsg('Configuración guardada. Este equipo ya la aplica; los demás la ven al entrar a la evaluación.')
       onGuardado()
     } catch (e) {
       // Sin este catch el rechazo se quedaba en la consola: el modal callado

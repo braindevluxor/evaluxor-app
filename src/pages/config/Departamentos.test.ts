@@ -134,6 +134,12 @@ describe('departamentos · configurar módulos, ítems y puntos', () => {
     expect(config).toContain('herramientasAsignables={HERRAMIENTAS_SUCURSAL}')
     // La sucursal no lleva ninguna herramienta.
     expect(config).toContain('const HERRAMIENTAS_SUCURSAL: string[] = []')
+    // Al guardar REFRESCA el catálogo: sin esto la evaluación de ESTE equipo
+    // seguía con la config anterior — y con la regla «sin selección aplican
+    // todos», los módulos recién desmarcados aparecían igual.
+    expect(config).toContain('await refresh()')
+    expect(config).toContain("from '../../context/CatalogContext'")
+    expect(config).toContain('Este equipo ya la aplica')
   })
 
   it('se guarda en las tres tablas departamento_*', () => {

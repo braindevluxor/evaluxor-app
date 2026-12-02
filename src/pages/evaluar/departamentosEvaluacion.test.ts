@@ -79,6 +79,9 @@ describe('evaluaciones de departamento · el evaluador las ve en la misma lista'
     expect(pagina).toContain('const rutaBase = departamentoId ? `/evaluar/departamento/${departamentoId}` : `/evaluar/${sucursalId}`')
     // Los módulos/ítems/opciones salen de la configuración de la unidad elegida.
     expect(pagina).toContain('useModulosActivos(sucursalId, departamentoId)')
+    // Al ENTRAR refresca el catálogo: la config de la unidad pudo haber
+    // cambiado en OTRO equipo y la lista vieja mostraba módulos de más.
+    expect(pagina).toContain('void refresh()')
     // La fila que se tocó en el listado manda la evaluación exacta (?ev=);
     // sin el parámetro se cae en la más reciente, como siempre.
     expect(pagina).toContain('const candidatas = activas.filter((e) =>')

@@ -60,7 +60,7 @@ export function EvaluarSucursal() {
   const { profile } = useAuth()
   const { online, pendientes, sync: syncCola } = useOffline()
   const { modulosActivos, itemsDe } = useModulosActivos(sucursalId, departamentoId)
-  const { sucursales, departamentos, cargado } = useCatalog()
+  const { sucursales, departamentos, cargado, refresh } = useCatalog()
   const sucursal = sucursales.find((s) => s.id === sucursalId)
   const departamento = departamentos.find((d) => d.id === departamentoId)
 
@@ -101,6 +101,18 @@ export function EvaluarSucursal() {
   useEffect(() => {
     document.body.classList.add('vista-evaluacion')
     return () => document.body.classList.remove('vista-evaluacion')
+  }, [])
+
+  // LA CONFIGURACIÓN DE LA UNIDAD PUDO CAMBIAR EN OTRO EQUIPO (el Líder
+  // recién asignó los módulos de esta tienda): el catálogo de este equipo
+  // quedó cargado al abrir la app y con la lista vieja la evaluación
+  // mostraba módulos que ya no aplican — o todos, si la unidad aparecía
+  // sin filas. Al ENTRAR se refresca en segundo plano: con red trae lo
+  // nuevo; sin red cae a la caché local y sigue funcionando igual. No
+  // bloquea: la pantalla ya está pintada y repinta cuando llegue.
+  useEffect(() => {
+    void refresh()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const [draft, setDraft] = useState<DraftEval | null>(null)
