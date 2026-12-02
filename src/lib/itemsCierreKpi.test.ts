@@ -27,11 +27,15 @@ describe('ítems del cierre de KPI · la capa de datos', () => {
     expect(datos).toContain("from('cierre_indicador')")
     expect(datos).toContain('export function claveItemEnCierre')
     // Las MISMAS columnas con las que la función empareja, y sólo lo activo
-    // que tenga módulo e ítem cargados (lo demás se declara a mano o por CSV).
+    // que tenga módulo cargado (lo demás se declara a mano o por CSV).
+    // `item` puede venir NULL: eso es un punto que apunta al MÓDULO ENTERO
+    // («Evaluación del CENDIS»), y entonces alimenta el punto cada ítem de
+    // ese módulo — por eso ya no se filtra `item is not null`.
     expect(datos).toContain("select('departamento, clave, nombre, modulo, item')")
     expect(datos).toContain(".eq('activo', true)")
     expect(datos).toContain(".not('modulo', 'is', null)")
-    expect(datos).toContain(".not('item', 'is', null)")
+    expect(datos).not.toContain(".not('item', 'is', null)")
+    expect(datos).toContain('Los que apuntan al MÓDULO ENTERO')
   })
 
   it('sin permiso o sin tabla devuelve el mapa vacío, no una excepción', () => {

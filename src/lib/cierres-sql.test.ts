@@ -128,7 +128,10 @@ const DDL = `
     fecha date not null default current_date,
     estado text not null default 'CERRADA',
     sucursal_id uuid,
-    departamento_id uuid
+    departamento_id uuid,
+    -- El puntaje que la app guardó al cerrar: es el que promedia un punto
+    -- que apunta al MÓDULO ENTERO (item null).
+    puntuacion numeric(5,2)
   );
 
   -- Espejo de sucursales: la RPC de promedios junta el nombre con la
@@ -136,6 +139,28 @@ const DDL = `
   create table public.sucursales (
     id uuid primary key default gen_random_uuid(),
     nombre text not null,
+    activa boolean not null default true
+  );
+
+  -- Espejos de las opciones marcadas por unidad: con item null el punto
+  -- es el módulo entero y la RPC recorta las opciones de cada CHECKLIST
+  -- a las de SU unidad (aplicarOpcionesSucursal).
+  create table public.sucursal_opciones (
+    sucursal_id uuid not null,
+    item_id uuid not null,
+    opcion_id text not null
+  );
+  create table public.departamento_opciones (
+    departamento_id uuid not null,
+    item_id uuid not null,
+    opcion_id text not null
+  );
+
+  -- Qué departamento evalúa qué módulo: es el vínculo que usa un punto
+  -- a nivel de módulo para encontrar SUS evaluaciones.
+  create table public.departamento_modulos (
+    departamento_id uuid not null,
+    modulo_id uuid not null references public.modulos(id) on delete cascade,
     activa boolean not null default true
   );
 
@@ -835,4 +860,63 @@ describe('cierres-indicadores.sql · los promedios', () => {
       ).rejects.toThrow(/permission denied/i)
     })
   })
+
+  it('un punto que apunta al MÓDULO ENTERO promedia `puntuacion` de SU departamento', async () => {
+    /* «Evaluación del CENDIS» no es un ítem: es el módulo completo que
+       contesta el departamento Importados. Apuntando a un ítem que nadie
+       contesta, el punto se quedaba en 0 evaluaciones para siempre — el
+       caso real: 71,88 % de la evaluación del 30/11. */
+    const MOD_CENDIS = '00000000-0000-0000-0000-000000000a01'
+    const DEPARTAMENTO = '00000000-0000-0000-0000-00000000d001'
+    const EV_DEPTO = '00000000-0000-0000-0000-000000000e77'
+    // Otra evaluación de OTRO departamento, con otra puntuacion: no cuenta.
+    const EV_OTRO = '00000000-0000-0000-0000-000000000e78'
+
+    await db.query(`insert into public.modulos (id, nombre) values ($1, 'Evaluación CENDIS Importados')`, [MOD_CENDIS])
+    await db.query(
+      `insert into public.items (id, modulo_id, tipo, texto) values
+         ($1, $2, 'CUMPLE_NO_CUMPLE', 'SEGURIDAD Y SALUD LABORAL'),
+         ($3, $2, 'CHECKLIST', 'Proceso de despacho')`,
+      ['00000000-0000-0000-0000-000000000a02', MOD_CENDIS, '00000000-0000-0000-0000-000000000a03']
+    )
+    // El módulo sólo está asignado a ESTE departamento.
+    await db.query(`insert into public.departamento_modulos (departamento_id, modulo_id) values ($1, $2)`, [
+      DEPARTAMENTO,
+      MOD_CENDIS
+    ])
+    await db.query(
+      `insert into public.evaluaciones (id, fecha, departamento_id, puntuacion) values
+         ($1, '2026-11-30', $2, 71.88),
+         ($3, '2026-11-15', '00000000-0000-0000-0000-00000000d002', 10)`,
+      [EV_DEPTO, DEPARTAMENTO, EV_OTRO]
+    )
+    await conRol(LIDER, async () => {
+      await db.query(
+        `insert into public.cierre_indicador
+           (departamento, clave, nombre, fuente, peso, objetivo, orden, modulo, item)
+         values ($1, 'cendis_modulo', 'CENDIS', 'EVALUACION', 20, 95, 1, $2, null)`,
+        [DEPTO, 'Evaluación CENDIS Importados']
+      )
+    })
+
+    await conRol(EVALUADOR, async () => {
+      const r = await db.query<{
+        r: Record<
+          string,
+          { promedio: number | null; evaluaciones: number; items: number; tipo_item: string | null; sucursales: { sucursal: string; evaluaciones: number }[] }
+        >
+      }>(`select public.cierre_promedios($1, $2) as r`, [PERIODO, DEPTO])
+      // SÓLO la del departamento dueño del módulo: 71,88, no el 10 del otro.
+      expect(r.rows[0].r.cendis_modulo).toMatchObject({
+        promedio: 71.88,
+        evaluaciones: 1,
+        items: 2,
+        tipo_item: 'MODULO'
+      })
+      expect(r.rows[0].r.cendis_modulo.sucursales).toMatchObject([
+        { sucursal: 'Departamento centralizado', evaluaciones: 1 }
+      ])
+    })
+  })
 })
+

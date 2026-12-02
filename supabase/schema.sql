@@ -6362,19 +6362,23 @@ values
   ('Importados', 'exhibiciones', 'Exhibiciones', 'EVALUACION', 15, 95, 5)
 on conflict (departamento, clave) do nothing;
 
--- LOS DOS DE EVALUACIÓN NO SE DECLARAN A MANO: apuntan a los ítems de sus
--- módulos. «Evaluación del CENDIS» sale del módulo Importados (Cumple/No
--- cumple) y «Exhibiciones» del ítem IMPORTADOS del módulo Operaciones de
--- sucursal (un CHECKLIST: la RPC promedia sus puntos marcados). Sólo se
--- llena si el puntero anterior sigue siendo el de la semilla.
+-- «Evaluación del CENDIS» NO es un ítem: es el MÓDULO ENTERO que contesta
+-- el departamento —`Evaluación CENDIS Importados`—, así que el puntero va
+-- con `item = null` y `cierre_promedios` puntúa el módulo entero. Apuntando
+-- al ítem «Evaluación del CENDIS» (del módulo `Importados`, que no está
+-- asignado a ninguna unidad) el punto se quedaba en 0 evaluaciones.
+-- Sólo se toca si todavía está en el puntero viejo.
 update public.cierre_indicador
-   set modulo = 'Importados',
-       item = 'Evaluación del CENDIS',
+   set modulo = 'Evaluación CENDIS Importados',
+       item = null,
        updated_at = now()
  where departamento = 'Importados'
    and clave = 'cendis_importados'
-   and modulo is null;
+   and (modulo is null or (modulo = 'Importados' and item = 'Evaluación del CENDIS'));
 
+-- «Exhibiciones» SÍ es un ítem: el IMPORTADOS del módulo Operaciones de
+-- sucursal (un CHECKLIST: la RPC promedia sus puntos marcados). Sólo se
+-- llena si el puntero anterior sigue siendo el de la semilla.
 update public.cierre_indicador
    set modulo = 'Operaciones de sucursal',
        item = 'IMPORTADOS',
@@ -6466,9 +6470,82 @@ begin
      where departamento = p_departamento
        and activo
        and modulo is not null
-       and item is not null
+       -- `item` null = el punto es el MÓDULO ENTERO (arriba).
   loop
     v_sku_depto := v_ind.sku_departamento;
+
+    -- ============================================================
+    -- EL PUNTO ES EL MODULO ENTERO (`item` null): el % es el PROMEDIO
+    -- de `evaluaciones.puntuacion` de las evaluaciones de este periodo
+    -- que son de un departamento al que esta ASIGNADO el modulo
+    -- (`departamento_modulos`). `puntuacion` es el puntaje que la app
+    -- guardo al cerrar cada evaluacion, asi que no hay nada que
+    -- recalcular.
+    --
+    -- POR QUE EXISTE: "Evaluacion del CENDIS" no es un item, es el
+    -- modulo `Evaluacion CENDIS Importados`, que solo contesta el
+    -- departamento Importados. Apuntando a un item que nadie contesta
+    -- (el modulo `Importados` no esta asignado a ninguna unidad), el
+    -- punto se quedaba en 0 evaluaciones para siempre.
+    -- ============================================================
+    if v_ind.item is null then
+      with evs as (
+        select e.puntuacion
+          from public.evaluaciones e
+         where e.fecha >= v_desde
+           and e.fecha < v_desde + interval '1 month'
+           and e.puntuacion is not null
+           and e.departamento_id is not null
+           and exists (
+             select 1
+               from public.departamento_modulos dm
+               join public.modulos m on m.id = dm.modulo_id
+              where dm.departamento_id = e.departamento_id
+                and m.nombre = v_ind.modulo
+           )
+      )
+      select round(avg(puntuacion), 2), count(*)::int
+        into v_promedio, v_evals
+        from evs;
+
+      select count(*) into v_items
+        from public.items i
+        join public.modulos m on m.id = i.modulo_id
+       where m.nombre = v_ind.modulo
+         and i.activo;
+
+      -- Una fila por departamento, para que el desglose del periodo
+      -- cuente exactamente las mismas evaluaciones que el promedio.
+      v_sucursales := case when coalesce(v_evals, 0) > 0 then jsonb_build_array(
+        jsonb_build_object(
+          'id', null,
+          'sucursal', 'Departamento centralizado',
+          'promedio', v_promedio,
+          'evaluaciones', v_evals,
+          'sku', jsonb_build_object(
+            'escaneados', 0, 'conciliados', 0, 'faltantes', 0,
+            'sobrantes', 0, 'sinDatos', 0, 'noMatch', 0)))
+      else '[]'::jsonb end;
+
+      v_resultado := v_resultado || jsonb_build_object(
+        v_ind.clave, jsonb_build_object(
+          'promedio', v_promedio,
+          'items', v_items,
+          'evaluaciones', coalesce(v_evals, 0),
+          'tipo_item', 'MODULO',
+          'sku', jsonb_build_object(
+            'escaneados', 0, 'conciliados', 0, 'faltantes', 0,
+            'sobrantes', 0, 'sinDatos', 0, 'noMatch', 0),
+          'sucursales', v_sucursales
+        )
+      );
+      v_items := 0;
+      v_evals := 0;
+      v_promedio := null;
+      v_sucursales := '[]'::jsonb;
+      continue;
+    end if;
+
     -- ¿DE QUÉ TIPO ES EL ÍTEM? La regla de cálculo cambia: la CONCILIACIÓN
     -- promedia (Match / Total SKU) y el CUMPLE/NO CUMPLE cuenta las
     -- evaluaciones donde el ítem cumple. Si el ítem no está, no hay de dónde

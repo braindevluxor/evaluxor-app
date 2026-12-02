@@ -271,7 +271,7 @@ export function CierresPage() {
       if (estado.cierre?.estado === 'ABIERTO') {
         const aEscribir: Promise<void>[] = []
         for (const i of inds) {
-          if (!i.modulo || !i.item) continue
+          if (!i.modulo) continue
           const auto = prom[i.clave]?.promedio
           if (auto === undefined || auto === null) continue
           if (Number(crudo[i.id]) === auto) continue
@@ -310,8 +310,9 @@ export function CierresPage() {
   const nota = notaDeCierre(indicadores, numeros)
   const cerrado = cierre?.estado === 'CERRADO'
 
-  /** Los puntos con ORIGEN AUTOMÁTICO: su % sale de las evaluaciones. */
-  const esAutomatico = (i: CierreIndicador) => !!i.modulo && !!i.item
+  /** Los puntos con ORIGEN AUTOMÁTICO: su % sale de las evaluaciones.
+   *  Con `item` null el punto es el MÓDULO ENTERO (la RPC lo puntúa así). */
+  const esAutomatico = (i: CierreIndicador) => !!i.modulo
 
   /** Qué dice la pantalla al lado (o en el title) de un punto automático. */
   const detalleAutomatico = (i: CierreIndicador): string => {
@@ -774,7 +775,7 @@ export function CierresPage() {
                           <>
                             <span
                               className="mt-1 inline-block rounded-full bg-primary-50 px-2 py-0.5 text-[10px] font-bold text-primary-700"
-                              title={`Se calcula de las evaluaciones · ${i.modulo} › ${i.item}`}
+                              title={`Se calcula de las evaluaciones · ${i.modulo}${i.item ? ` › ${i.item}` : ' (módulo entero)'}`}
                             >
                               Automático
                             </span>

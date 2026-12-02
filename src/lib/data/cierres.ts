@@ -265,20 +265,36 @@ export async function usosEnCierreKpi(): Promise<UsosCierreKpi> {
       .select('departamento, clave, nombre, modulo, item')
       .eq('activo', true)
       .not('modulo', 'is', null)
-      .not('item', 'is', null)
     if (error) throw error
-    const mapa: UsosCierreKpi = new Map()
-    for (const f of (data ?? []) as {
+    const filas = (data ?? []) as {
       departamento: string
       clave: string
       nombre: string
       modulo: string
-      item: string
-    }[]) {
-      const llave = claveItemEnCierre(f.modulo, f.item)
+      item: string | null
+    }[]
+    const mapa: UsosCierreKpi = new Map()
+    const meter = (llave: string, f: (typeof filas)[number]) => {
       const lista = mapa.get(llave) ?? []
       lista.push({ departamento: f.departamento, clave: f.clave, nombre: f.nombre })
       mapa.set(llave, lista)
+    }
+    // Los puntos que apuntan a un ÍTEM: se marcan por su texto.
+    const porItem = filas.filter((f) => !!f.item)
+    for (const f of porItem) meter(claveItemEnCierre(f.modulo, f.item as string), f)
+    // Los que apuntan al MÓDULO ENTERO (`item` null): ahí alimenta el punto
+    // CADA ÍTEM del módulo, así que se marca la llave de todos.
+    const modulos = filas.filter((f) => !f.item).map((f) => f.modulo)
+    if (modulos.length) {
+      const { data: items } = await supabase
+        .from('items')
+        .select('texto, modulos(nombre)')
+        .in('modulos.nombre', modulos)
+      for (const it of (items ?? []) as { texto: string; modulos: { nombre: string }[] }[]) {
+        const modulo = it.modulos?.[0]?.nombre
+        if (!modulo) continue
+        for (const f of filas) if (!f.item && f.modulo === modulo) meter(claveItemEnCierre(modulo, it.texto), f)
+      }
     }
     return mapa
   } catch {
