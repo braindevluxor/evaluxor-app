@@ -43,7 +43,7 @@ describe('saldosNegativosDelCsv', () => {
       sinFecha: 0,
       rezagados: 0,
       porcentaje: 100,
-      localizaciones: [{ localizacion: ACACIAS, skus: 2, unidades: 3683.41 }]
+      localizaciones: [{ localizacion: ACACIAS, skus: 2, unidades: 3683.41, conFecha: 2, sinFecha: 0, rezagados: 0 }]
     })
   })
 
@@ -69,7 +69,7 @@ describe('saldosNegativosDelCsv', () => {
       sinFecha: 1,
       rezagados: 0,
       porcentaje: 100,
-      localizaciones: [{ localizacion: ACACIAS, skus: 2, unidades: 829.7 }]
+      localizaciones: [{ localizacion: ACACIAS, skus: 2, unidades: 829.7, conFecha: 1, sinFecha: 1, rezagados: 0 }]
     })
 
     // Y con uno rezagado entre los que sí tienen fecha, el punto es 0.
@@ -92,7 +92,7 @@ describe('saldosNegativosDelCsv', () => {
       sinFecha: 2,
       rezagados: 0,
       porcentaje: null,
-      localizaciones: [{ localizacion: ACACIAS, skus: 2, unidades: 887.2 }]
+      localizaciones: [{ localizacion: ACACIAS, skus: 2, unidades: 887.2, conFecha: 0, sinFecha: 2, rezagados: 0 }]
     })
   })
 
@@ -120,7 +120,9 @@ describe('saldosNegativosDelCsv', () => {
       sinFecha: 1,
       rezagados: 1,
       porcentaje: 0,
-      localizaciones: [{ localizacion: '001 Supermercados Luxor C.A. (Acacias)', skus: 2, unidades: 3116.71 }]
+      localizaciones: [
+        { localizacion: '001 Supermercados Luxor C.A. (Acacias)', skus: 2, unidades: 3116.71, conFecha: 1, sinFecha: 1, rezagados: 1 }
+      ]
     })
   })
 
@@ -136,10 +138,11 @@ describe('saldosNegativosDelCsv', () => {
       HOY
     )
     expect(r.negativos).toBe(3)
-    // De la que MÁS unidades debe a la que menos.
+    // De la que MÁS unidades debe a la que menos, con sus conteos por
+    // localización (los que el desplegable pinta).
     expect(r.localizaciones).toEqual([
-      { localizacion: norte, skus: 1, unidades: 300 },
-      { localizacion: ACACIAS, skus: 2, unidades: 30.5 }
+      { localizacion: norte, skus: 1, unidades: 300, conFecha: 1, sinFecha: 0, rezagados: 0 },
+      { localizacion: ACACIAS, skus: 2, unidades: 30.5, conFecha: 1, sinFecha: 1, rezagados: 0 }
     ])
   })
 

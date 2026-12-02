@@ -567,6 +567,12 @@ export function CierresPage() {
                   const prom = promedios[i.clave]
                   const sucursalesDelPeriodo = prom?.sucursales ?? []
                   const desplegada = esAutomatico(i) && desplegado === i.clave
+                  // El DESGLOSE por localización del CSV, con el mismo estado
+                  // (un detalle a la vez) y sólo si hay archivo importado.
+                  const desplegadoSaldos = soloImportacion && !!csvImportado && desplegado === i.clave
+                  const totalUnidades = csvImportado
+                    ? Math.round(csvImportado.r.localizaciones.reduce((s, l) => s + l.unidades, 0) * 100) / 100
+                    : 0
                   // Se devuelven DOS filas: la del punto y, si está desplegado,
                   // la del detalle por sucursal (React acepta arreglos con key).
                   return [
@@ -574,6 +580,24 @@ export function CierresPage() {
                       <td className="px-4 py-3">
                         <span className="block font-semibold text-slate-800">{i.nombre}</span>
                         <span className="block text-[11px] text-slate-400">{i.clave}</span>
+                        {/* DEPLEGABLE del desglose: el mismo modelo del
+                            «Por sucursal» de las conciliaciones — un botón
+                            en la fila y la tabla debajo. */}
+                        {soloImportacion && csvImportado ? (
+                          <button
+                            type="button"
+                            onClick={() => setDesplegado((d) => (d === i.clave ? null : i.clave))}
+                            aria-expanded={desplegado === i.clave}
+                            aria-label={`Ver ${i.nombre} por localización`}
+                            title="Ver el desglose por localización"
+                            className="mt-1 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-primary-700 transition-colors hover:bg-primary-100"
+                          >
+                            <ChevronDown
+                              className={cn('h-3.5 w-3.5 transition-transform', desplegado === i.clave && 'rotate-180')}
+                            />
+                            Por localización
+                          </button>
+                        ) : null}
                         {esAutomatico(i) ? (
                           <>
                             <span
@@ -639,31 +663,15 @@ export function CierresPage() {
                               ) : null}
                             </div>
                             {csvImportado ? (
-                              <>
-                                <p
-                                  className="text-[11px] leading-tight text-slate-500"
-                                  title={`Importado el ${fechaCorta(csvImportado.creado)} · ${csvImportado.nombre}`}
-                                >
-                                  <b className="font-bold text-slate-700">{csvImportado.r.rezagados}</b> de{' '}
-                                  {csvImportado.r.conFecha} registros no cumplen
-                                  {csvImportado.r.sinFecha > 0 ? ` · ${csvImportado.r.sinFecha} sin fecha` : ''} ·{' '}
-                                  {fechaCorta(csvImportado.creado)}
-                                </p>
-                                {/* EL DESGLOSE POR LOCALIZACIÓN: SKU y
-                                    unidades en negativo, de la que más
-                                    debe a la que menos. */}
-                                {csvImportado.r.localizaciones.length ? (
-                                  <ul className="space-y-0.5">
-                                    {csvImportado.r.localizaciones.map((l) => (
-                                      <li key={l.localizacion} className="text-[11px] leading-tight text-slate-500">
-                                        <span className="font-semibold text-slate-600">{l.localizacion}</span>
-                                        {' · '}
-                                        {l.skus} SKU · {nUnidades(l.unidades)} unidades en negativo
-                                      </li>
-                                    ))}
-                                  </ul>
-                                ) : null}
-                              </>
+                              <p
+                                className="text-[11px] leading-tight text-slate-500"
+                                title={`Importado el ${fechaCorta(csvImportado.creado)} · ${csvImportado.nombre}`}
+                              >
+                                <b className="font-bold text-slate-700">{csvImportado.r.rezagados}</b> de{' '}
+                                {csvImportado.r.conFecha} registros no cumplen
+                                {csvImportado.r.sinFecha > 0 ? ` · ${csvImportado.r.sinFecha} sin fecha` : ''} ·{' '}
+                                {fechaCorta(csvImportado.creado)}
+                              </p>
                             ) : null}
                           </div>
                         ) : (
@@ -864,6 +872,113 @@ export function CierresPage() {
                               sobrantes + faltantes puede dar menos que los escaneados: quedan los{' '}
                               <b>sin datos</b> (sin número cargado) y los <b>No Match</b> (sin hablador),
                               que no se pueden comparar.
+                            </p>
+                          </div>
+                        </td>
+                      </tr>
+                    ) : null,
+                    /* EL DESGLOSE POR LOCALIZACIÓN del CSV importado: el
+                       mismo modelo del detalle de arriba — el total primero
+                       y después cada localización con su resultado. */
+                    desplegadoSaldos && csvImportado ? (
+                      <tr key={`${i.id}-localizaciones`} className="border-t border-slate-100 bg-slate-50">
+                        <td colSpan={6} className="px-4 py-3">
+                          <div className="rounded-xl border border-slate-200 bg-white p-3">
+                            <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                              Desglose por localización · {fechaCorta(csvImportado.creado)}
+                            </p>
+                            <div className="-mx-1 overflow-x-auto px-1">
+                              <table className="w-full min-w-[640px] text-xs">
+                                <thead>
+                                  <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+                                    <th className="py-1 pr-4">Localización</th>
+                                    <th className="py-1 pr-4 text-right">SKU en negativo</th>
+                                    <th className="py-1 pr-4 text-right">Unidades en negativo</th>
+                                    <th className="py-1 pr-4 text-right">Con fecha</th>
+                                    <th className="py-1 pr-4 text-right">No cumplen</th>
+                                    <th className="py-1 pr-4 text-right">Sin fecha</th>
+                                    <th className="py-1 text-right">Resultado</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {/* EL TOTAL: los MISMOS números que muestra
+                                      la línea de la fila (rezagados, con
+                                      fecha, sin fecha) y el % declarado. */}
+                                  <tr className="border-b-2 border-slate-300">
+                                    <td className="py-1.5 pr-4 font-black text-slate-900">Total del período</td>
+                                    <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                      {csvImportado.r.negativos}
+                                    </td>
+                                    <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                      {nUnidades(totalUnidades)}
+                                    </td>
+                                    <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                      {csvImportado.r.conFecha}
+                                    </td>
+                                    <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                      {csvImportado.r.rezagados}
+                                    </td>
+                                    <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                      {csvImportado.r.sinFecha}
+                                    </td>
+                                    <td className="py-1.5 text-right">
+                                      {csvImportado.r.porcentaje === null ? (
+                                        <Badge color={0}>Sin datos</Badge>
+                                      ) : csvImportado.r.porcentaje >= i.objetivo ? (
+                                        <Badge color={2}>Aprueba</Badge>
+                                      ) : (
+                                        <Badge color={4}>No aprueba</Badge>
+                                      )}
+                                    </td>
+                                  </tr>
+                                  {csvImportado.r.localizaciones.map((l) => {
+                                    const sinDatos = l.conFecha === 0
+                                    const apruebaLocal = !sinDatos && l.rezagados === 0
+                                    return (
+                                      <tr key={l.localizacion} className="border-t border-slate-100">
+                                        <td className="py-1.5 pr-4 font-semibold text-slate-700">
+                                          {l.localizacion}
+                                        </td>
+                                        <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                          {l.skus}
+                                        </td>
+                                        <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                          {nUnidades(l.unidades)}
+                                        </td>
+                                        <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                          {l.conFecha}
+                                        </td>
+                                        <td
+                                          className={cn(
+                                            'py-1.5 pr-4 text-right font-bold tabular-nums',
+                                            l.rezagados === 0 ? 'text-emerald-600' : 'text-red-600'
+                                          )}
+                                        >
+                                          {l.rezagados}
+                                        </td>
+                                        <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                          {l.sinFecha}
+                                        </td>
+                                        <td className="py-1.5 text-right">
+                                          {sinDatos ? (
+                                            <Badge color={0}>Sin datos</Badge>
+                                          ) : apruebaLocal ? (
+                                            <Badge color={2}>Aprueba</Badge>
+                                          ) : (
+                                            <Badge color={4}>No aprueba</Badge>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    )
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                            <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                              <b>No cumplen</b> son los negativos con la última recepción de hace{' '}
+                              <b>más de 3 días</b>; los <b>sin fecha</b> quedan fuera del cálculo. El punto
+                              es <b>binario</b>: 100 % sólo si en el total no hay ninguno que no cumpla.
+                              Las localizaciones van de la que más unidades debe a la que menos.
                             </p>
                           </div>
                         </td>

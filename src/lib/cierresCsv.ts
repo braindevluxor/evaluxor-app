@@ -46,6 +46,12 @@ export interface LocalizacionSaldos {
   skus: number
   /** Unidades en negativo, en valor absoluto (redondeada a 2 decimales). */
   unidades: number
+  /** Con fecha de última recepción: los que entran al cálculo del %. */
+  conFecha: number
+  /** Sin fecha (o ilegible): fuera del cálculo. */
+  sinFecha: number
+  /** Con fecha de hace MÁS de 3 días: los que NO cumplen. */
+  rezagados: number
 }
 
 /** `8/12/2025` o `08/12/2025` → `2025-12-08`; null si no es una fecha. */
@@ -104,7 +110,7 @@ export function saldosNegativosDelCsv(texto: string, hoy: string): ResultadoSald
   let conFecha = 0
   let sinFecha = 0
   let rezagados = 0
-  const porLocalizacion = new Map<string, { skus: number; unidades: number }>()
+  const porLocalizacion = new Map<string, { skus: number; unidades: number; conFecha: number; sinFecha: number; rezagados: number }>()
 
   for (const linea of lineas.slice(1)) {
     const c = linea.split(';')
@@ -117,7 +123,7 @@ export function saldosNegativosDelCsv(texto: string, hoy: string): ResultadoSald
     // fecha — la deuda es la misma, aunque no entre al cálculo del %).
     const nombre =
       (colLocalizacion === -1 ? '' : c[colLocalizacion] ?? '').trim().replace(/^"|"$/g, '') || 'Sin localización'
-    const grupo = porLocalizacion.get(nombre) ?? { skus: 0, unidades: 0 }
+    const grupo = porLocalizacion.get(nombre) ?? { skus: 0, unidades: 0, conFecha: 0, sinFecha: 0, rezagados: 0 }
     grupo.skus += 1
     grupo.unidades += Math.abs(cantidad)
     porLocalizacion.set(nombre, grupo)
@@ -125,10 +131,15 @@ export function saldosNegativosDelCsv(texto: string, hoy: string): ResultadoSald
     const iso = isoDe(c[colFecha] ?? '')
     if (!iso) {
       sinFecha++
+      grupo.sinFecha++
       continue
     }
     conFecha++
-    if (iso < corte) rezagados++
+    grupo.conFecha++
+    if (iso < corte) {
+      rezagados++
+      grupo.rezagados++
+    }
   }
 
   const localizaciones = [...porLocalizacion.entries()]
@@ -136,7 +147,10 @@ export function saldosNegativosDelCsv(texto: string, hoy: string): ResultadoSald
       localizacion,
       skus: g.skus,
       // Redondeado acá para que el número que se pinta sea exacto.
-      unidades: Math.round(g.unidades * 100) / 100
+      unidades: Math.round(g.unidades * 100) / 100,
+      conFecha: g.conFecha,
+      sinFecha: g.sinFecha,
+      rezagados: g.rezagados
     }))
     .sort((a, b) => b.unidades - a.unidades)
 

@@ -208,8 +208,13 @@ describe('cierres · dónde vive', () => {
     // importación (mismo tratamiento visual que un punto automático).
     expect(pagina).toContain('soloImportacion')
     expect(pagina).toContain('no se edita a mano')
-    // Y la fila desglosa por LOCALIZACIÓN: SKU y unidades en negativo.
+    // Y la fila DESPLEGABLE por localización —el mismo modelo del detalle
+    // por sucursal de las conciliaciones—: SKU, unidades, no cumplen y
+    // resultado, con el total del período arriba.
     expect(csv).toContain('localizaciones')
+    expect(pagina).toContain('Por localización')
+    expect(pagina).toContain('Desglose por localización')
+    expect(pagina).toContain('Total del período')
     expect(pagina).toContain('unidades en negativo')
     // El archivo queda en el bucket privado `cierres` y baja desde ahí.
     expect(datos).toContain("from('cierres')")
