@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ChangeEvent } from 'react'
+import { Fragment, useCallback, useEffect, useState, type ChangeEvent } from 'react'
 import { CalendarCheck, ChevronDown, Download, Lock, Pencil, Upload } from 'lucide-react'
 import { PortalCabecera } from '../components/PortalCabecera'
 import { avisar } from '../lib/aviso'
@@ -107,6 +107,20 @@ function resumenDeImportacion(imp: Importado): string {
 function celdaSku(n: number | undefined) {
   return (
     <td className="py-1.5 pr-4 text-right font-semibold tabular-nums text-slate-700">{n ?? '—'}</td>
+  )
+}
+
+/**
+ * Una celda del desglose POR ÍTEM de un punto a nivel de módulo: el % que
+ * sacó ese ítem en esa unidad. «—» si esa unidad no lo puntuó (sin
+ * respuesta, o «No aplica»): no se inventa un cero.
+ */
+function celdaModulo(pct: number | null | undefined) {
+  if (pct === null || pct === undefined) {
+    return <td className="py-1.5 pr-4 text-right font-semibold tabular-nums text-slate-400">—</td>
+  }
+  return (
+    <td className="py-1.5 pr-4 text-right font-semibold tabular-nums text-slate-700">{pct}%</td>
   )
 }
 
@@ -732,6 +746,10 @@ export function CierresPage() {
                   // no tiene SKU que desglosar. Si la RPC no manda
                   // `tipo_item` (versión vieja), se muestra como hasta ahora.
                   const esConciliacion = (prom?.tipoItem ?? 'CONCILIACION') === 'CONCILIACION'
+                  // Un punto a NIVEL DE MÓDULO no tiene SKU: sus columnas son
+                  // los ÍTEMS del módulo, con el % de cada uno.
+                  const esModulo = prom?.tipoItem === 'MODULO'
+                  const columnasModulo = (prom?.columnas ?? []).filter((c) => typeof c === 'string' && c.length > 0)
                   const desplegada = esAutomatico(i) && desplegado === i.clave
                   // El DESGLOSE del CSV importado, con el mismo estado (un
                   // detalle a la vez) y sólo si hay archivo.
@@ -748,17 +766,15 @@ export function CierresPage() {
                       <td className="px-4 py-3">
                         <span className="block font-semibold text-slate-800">{i.nombre}</span>
                         {/* DEPLEGABLE del desglose: el mismo modelo del
-                            «Por sucursal» de las conciliaciones — un botón
+                            «Detalles» de las conciliaciones — un botón
                             en la fila y la tabla debajo. */}
                         {importable && imp ? (
                           <button
                             type="button"
                             onClick={() => setDesplegado((d) => (d === i.clave ? null : i.clave))}
                             aria-expanded={desplegado === i.clave}
-                            aria-label={`Ver ${i.nombre} por ${
-                              imp.tipo === 'saldos' || imp.tipo === 'rotacion' ? 'localización' : 'sucursal'
-                            }`}
-                            title={`Ver el desglose por ${
+                            aria-label={`Ver detalle de ${i.nombre}`}
+                            title={`Ver el detalle por ${
                               imp.tipo === 'saldos' || imp.tipo === 'rotacion' ? 'localización' : 'sucursal'
                             }`}
                             className="mt-1 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-primary-700 transition-colors hover:bg-primary-100"
@@ -768,7 +784,7 @@ export function CierresPage() {
                             />
                             {imp.tipo === 'saldos' || imp.tipo === 'rotacion'
                               ? 'Por localización'
-                              : 'Por sucursal'}
+                              : 'Detalles'}
                           </button>
                         ) : null}
                         {esAutomatico(i) ? (
@@ -786,14 +802,14 @@ export function CierresPage() {
                               type="button"
                               onClick={() => setDesplegado((d) => (d === i.clave ? null : i.clave))}
                               aria-expanded={desplegado === i.clave}
-                              aria-label={`Ver ${i.nombre} por sucursal`}
-                              title="Ver el resultado por sucursal"
+                              aria-label={`Ver detalle de ${i.nombre}`}
+                              title="Ver el detalle del resultado"
                               className="mt-1 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-primary-700 transition-colors hover:bg-primary-100"
                             >
                               <ChevronDown
                                 className={cn('h-3.5 w-3.5 transition-transform', desplegado === i.clave && 'rotate-180')}
                               />
-                              Por sucursal
+                              Detalles
                             </button>
                           </>
                         ) : null}
@@ -1011,7 +1027,7 @@ export function CierresPage() {
                         <td colSpan={6} className="px-4 py-3">
                           <div className="rounded-xl border border-slate-200 bg-white p-3">
                             <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                              Resultado por sucursal · {etiquetaPeriodo(periodo)}
+                              Detalle · {etiquetaPeriodo(periodo)}
                             </p>
                             {sucursalesDelPeriodo.length === 0 ? (
                               <p className="text-xs text-slate-500">
@@ -1026,7 +1042,9 @@ export function CierresPage() {
                                       <th className="py-1 pr-4 text-right">Evaluaciones con datos</th>
                                       {/* Las cuatro columnas de SKU son de CONCILIACIÓN: en
                                           un punto Cumple/No cumple no hay SKU que contar,
-                                          y `tipo_item` es lo que lo dice. */}
+                                          y `tipo_item` es lo que lo dice. Un punto a nivel
+                                          de MÓDULO tampoco: sus columnas son los ÍTEMS del
+                                          módulo, con el % de cada uno. */}
                                       {esConciliacion ? (
                                         <>
                                           <th className="py-1 pr-4 text-right">SKU escaneados</th>
@@ -1035,8 +1053,15 @@ export function CierresPage() {
                                           <th className="py-1 pr-4 text-right">Faltantes</th>
                                         </>
                                       ) : null}
+                                      {esModulo
+                                        ? columnasModulo.map((c) => (
+                                            <th key={c} className="py-1 pr-4 text-right" title={c}>
+                                              {c}
+                                            </th>
+                                          ))
+                                        : null}
                                       <th className="py-1 pr-4 text-right">
-                                        {esConciliacion ? 'Conciliación' : '% que cumple'}
+                                        {esConciliacion ? 'Conciliación' : esModulo ? 'Módulo' : '% que cumple'}
                                       </th>
                                       <th className="py-1 text-right">Resultado</th>
                                     </tr>
@@ -1062,6 +1087,11 @@ export function CierresPage() {
                                           {celdaSku(prom?.sku?.faltantes)}
                                         </>
                                       ) : null}
+                                      {esModulo
+                                        ? columnasModulo.map((c) => (
+                                            <Fragment key={c}>{celdaModulo(prom?.por_item?.[c])}</Fragment>
+                                          ))
+                                        : null}
                                       <td className="py-1.5 pr-4 text-right font-black tabular-nums text-slate-900">
                                         {prom?.promedio ?? '—'}%
                                       </td>
@@ -1092,6 +1122,11 @@ export function CierresPage() {
                                               {celdaSku(s.sku?.faltantes)}
                                             </>
                                           ) : null}
+                                          {esModulo
+                                            ? columnasModulo.map((c) => (
+                                                <Fragment key={c}>{celdaModulo(s.por_item?.[c])}</Fragment>
+                                              ))
+                                            : null}
                                           <td
                                             className={cn(
                                               'py-1.5 pr-4 text-right font-bold tabular-nums',
@@ -1127,7 +1162,15 @@ export function CierresPage() {
                               si una tienda tiene dos evaluaciones y sólo una tiene datos, cuenta{' '}
                               <b>una</b>.
                             </p>
-                            {esConciliacion ? (
+                            {esModulo ? (
+                              <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                                Cada columna es un <b>ítem del módulo</b>: el % que sacó en la evaluación
+                                de esa unidad. La columna <b>Módulo</b> es el puntaje del punto, que sale
+                                del <b>promedio</b> guardado en la evaluación —no de estas columnas—.
+                                Los ítems sin datos en el período (p. ej. un «No aplica») no abren
+                                columna.
+                              </p>
+                            ) : esConciliacion ? (
                               <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
                                 Los SKU se <b>suman</b> entre tiendas (no se promedian). Conciliados +
                                 sobrantes + faltantes puede dar menos que los escaneados: quedan los{' '}

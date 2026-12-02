@@ -120,6 +120,9 @@ const DDL = `
     -- Las opciones del CHECKLIST: la RPC de promedios las lee para armar la
     -- proporción de puntos marcados.
     opciones jsonb not null default '[]'::jsonb,
+    -- El orden dentro del módulo: es el de las COLUMNAS del desglose de un
+    -- punto a nivel de módulo.
+    orden int not null default 0,
     activo boolean not null default true
   );
 
@@ -873,10 +876,14 @@ describe('cierres-indicadores.sql · los promedios', () => {
     const EV_OTRO = '00000000-0000-0000-0000-000000000e78'
 
     await db.query(`insert into public.modulos (id, nombre) values ($1, 'Evaluación CENDIS Importados')`, [MOD_CENDIS])
+    // Dos CHECKLIST con opciones con puntos, como los reales del módulo:
+    // uno queda al 100 % y el otro al 50 % (1 de 2 puntos marcados).
     await db.query(
-      `insert into public.items (id, modulo_id, tipo, texto) values
-         ($1, $2, 'CUMPLE_NO_CUMPLE', 'SEGURIDAD Y SALUD LABORAL'),
-         ($3, $2, 'CHECKLIST', 'Proceso de despacho')`,
+      `insert into public.items (id, modulo_id, tipo, texto, opciones, orden) values
+         ($1, $2, 'CHECKLIST', 'SEGURIDAD Y SALUD LABORAL',
+          '[{"id":"a","puntos":1}]'::jsonb, 1),
+         ($3, $2, 'CHECKLIST', 'Proceso de despacho',
+          '[{"id":"a","puntos":1},{"id":"b","puntos":1}]'::jsonb, 2)`,
       ['00000000-0000-0000-0000-000000000a02', MOD_CENDIS, '00000000-0000-0000-0000-000000000a03']
     )
     // El módulo sólo está asignado a ESTE departamento.
@@ -889,6 +896,12 @@ describe('cierres-indicadores.sql · los promedios', () => {
          ($1, '2026-11-30', $2, 71.88),
          ($3, '2026-11-15', '00000000-0000-0000-0000-00000000d002', 10)`,
       [EV_DEPTO, DEPARTAMENTO, EV_OTRO]
+    )
+    await db.query(
+      `insert into public.respuestas (evaluacion_id, item_id, valor) values
+         ($1, '00000000-0000-0000-0000-000000000a02', '{"selected":["a"]}'),
+         ($1, '00000000-0000-0000-0000-000000000a03', '{"selected":["a"]}')`,
+      [EV_DEPTO]
     )
     await conRol(LIDER, async () => {
       await db.query(
@@ -903,7 +916,15 @@ describe('cierres-indicadores.sql · los promedios', () => {
       const r = await db.query<{
         r: Record<
           string,
-          { promedio: number | null; evaluaciones: number; items: number; tipo_item: string | null; sucursales: { sucursal: string; evaluaciones: number }[] }
+          {
+            promedio: number | null
+            evaluaciones: number
+            items: number
+            tipo_item: string | null
+            columnas: string[]
+            por_item: Record<string, number>
+            sucursales: { sucursal: string; evaluaciones: number; por_item: Record<string, number> }[]
+          }
         >
       }>(`select public.cierre_promedios($1, $2) as r`, [PERIODO, DEPTO])
       // SÓLO la del departamento dueño del módulo: 71,88, no el 10 del otro.
@@ -913,8 +934,22 @@ describe('cierres-indicadores.sql · los promedios', () => {
         items: 2,
         tipo_item: 'MODULO'
       })
+      // Las COLUMNAS de la tabla son los ítems del módulo, en su orden, y
+      // traen el % de cada uno — el desglose reemplaza al de SKU.
+      expect(r.rows[0].r.cendis_modulo.columnas).toEqual([
+        'SEGURIDAD Y SALUD LABORAL',
+        'Proceso de despacho'
+      ])
+      expect(r.rows[0].r.cendis_modulo.por_item).toEqual({
+        'SEGURIDAD Y SALUD LABORAL': 100,
+        'Proceso de despacho': 50
+      })
       expect(r.rows[0].r.cendis_modulo.sucursales).toMatchObject([
-        { sucursal: 'Departamento centralizado', evaluaciones: 1 }
+        {
+          sucursal: 'Departamento centralizado',
+          evaluaciones: 1,
+          por_item: { 'SEGURIDAD Y SALUD LABORAL': 100, 'Proceso de despacho': 50 }
+        }
       ])
     })
   })

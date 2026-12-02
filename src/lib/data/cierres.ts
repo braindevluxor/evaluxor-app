@@ -101,6 +101,14 @@ export interface PromedioAutomatico {
    * pantalla muestra el desglose como hasta ahora.
    */
   tipoItem: string | null
+  /**
+   * SÓLO para `tipoItem === 'MODULO'`: las COLUMNAS de la tabla de
+   * desglose en vez de las de SKU —los ítems del módulo que sí tienen
+   * datos en el período, en el orden del módulo—, y el % de cada uno
+   * en el total del período.
+   */
+  columnas?: string[]
+  por_item?: Record<string, number | null>
   /** Los SKU SUMADOS de todas las tiendas (los conteos sí se suman). */
   sku: SkuConciliacion
   /**
@@ -116,6 +124,8 @@ export interface PromedioAutomatico {
     evaluaciones: number
     /** Los SKU de ESA tienda, en las cinco cubetas. */
     sku: SkuConciliacion
+    /** Sólo en `MODULO`: el % de cada ítem del módulo en ESTA unidad. */
+    por_item?: Record<string, number | null>
   }[]
 }
 

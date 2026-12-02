@@ -6456,6 +6456,9 @@ declare
   v_sku jsonb := '{}'::jsonb;
   v_tipo text := null;
   v_sku_depto text := null;
+  -- Desglose POR ITEM del modulo (columnas de la tabla, en vez de SKU).
+  v_columnas jsonb := '[]'::jsonb;
+  v_por_item jsonb := '{}'::jsonb;
 begin
   if not (public.es_lider() or public.es_evaluador()) then
     raise exception 'No tenés permiso para leer los indicadores.';
@@ -6482,6 +6485,12 @@ begin
     -- guardo al cerrar cada evaluacion, asi que no hay nada que
     -- recalcular.
     --
+    -- El DESGLOSE va POR ITEM del modulo —no por SKU—: para cada uno se
+    -- promedia SU proporcion (la MISMA que usa `proporcionItem`) por
+    -- unidad y despues entre unidades, como el total. Los items sin
+    -- datos en el periodo (p. ej. uno marcado «No aplica») no abren
+    -- columna.
+    --
     -- POR QUE EXISTE: "Evaluacion del CENDIS" no es un item, es el
     -- modulo `Evaluacion CENDIS Importados`, que solo contesta el
     -- departamento Importados. Apuntando a un item que nadie contesta
@@ -6489,8 +6498,19 @@ begin
     -- punto se quedaba en 0 evaluaciones para siempre.
     -- ============================================================
     if v_ind.item is null then
+      select count(*) into v_items
+        from public.items i
+        join public.modulos m on m.id = i.modulo_id
+       where m.nombre = v_ind.modulo
+         and i.activo;
+
       with evs as (
-        select e.puntuacion
+        select e.id,
+               e.sucursal_id,
+               e.puntuacion,
+               -- La unidad que recorta las opciones: la sucursal O el
+               -- departamento (en estas evaluaciones es el departamento).
+               coalesce(e.sucursal_id, e.departamento_id) as unidad
           from public.evaluaciones e
          where e.fecha >= v_desde
            and e.fecha < v_desde + interval '1 month'
@@ -6503,29 +6523,179 @@ begin
               where dm.departamento_id = e.departamento_id
                 and m.nombre = v_ind.modulo
            )
+      ),
+      its as (
+        select i.id, i.texto, i.orden, i.tipo, i.opciones
+          from public.items i
+          join public.modulos m on m.id = i.modulo_id
+         where m.nombre = v_ind.modulo
+           and i.activo
+           and i.tipo in ('CONCILIACION', 'CUMPLE_NO_CUMPLE', 'CHECKLIST')
+      ),
+      -- La PROPIEDAD de cada item en cada evaluacion (0..1), null si no
+      -- puntua: es la MISMA cuenta de `proporcionItem`, para que la
+      -- columna coincida con lo que muestra el detalle de la evaluacion.
+      props as (
+        select r.evaluacion_id,
+               ev.sucursal_id,
+               it.id as item_id,
+               it.texto,
+               it.orden,
+               case it.tipo
+                 when 'CUMPLE_NO_CUMPLE' then
+                   case when coalesce((r.valor ->> 'informativo')::boolean, false) then null
+                        when jsonb_typeof(r.valor -> 'value') = 'boolean'
+                          then (case when (r.valor ->> 'value')::boolean then 1 else 0 end)
+                   end
+                 when 'CONCILIACION' then
+                   case when coalesce((r.valor ->> 'informativo')::boolean, false) then null
+                        when jsonb_typeof(r.valor -> 'productos') is distinct from 'array' then null
+                        when jsonb_array_length(r.valor -> 'productos') = 0 then null
+                        when exists (
+                          select 1 from jsonb_array_elements(r.valor -> 'productos') pr
+                           where jsonb_typeof(pr -> 'sinHablador') = 'boolean'
+                             and (pr ->> 'sinHablador')::boolean
+                        ) then 0
+                        when exists (
+                          select 1 from jsonb_array_elements(r.valor -> 'productos') pr
+                           where not (jsonb_typeof(pr -> 'teorica') = 'number'
+                                  and jsonb_typeof(pr -> 'fisica') = 'number')
+                        ) then null
+                        when exists (
+                          select 1 from jsonb_array_elements(r.valor -> 'productos') pr
+                           where (pr ->> 'fisica')::numeric <> (pr ->> 'teorica')::numeric
+                        ) then 0
+                        else 1
+                   end
+                 when 'CHECKLIST' then
+                   (select case when k.total > 0 and k.sin_puntos = 0 and k.hay_marca
+                                then least(1, k.obtenido / k.total) end
+                      from (
+                        select
+                          (select coalesce(sum((o ->> 'puntos')::numeric), 0)
+                             from jsonb_array_elements(cfg.ops) o
+                            where not exists (
+                              select 1 from jsonb_array_elements(coalesce(r.valor -> 'informativos', '[]'::jsonb)) inf
+                               where inf #>> '{}' = o ->> 'id')) as total,
+                          (select count(*)
+                             from jsonb_array_elements(cfg.ops) o
+                            where not exists (
+                              select 1 from jsonb_array_elements(coalesce(r.valor -> 'informativos', '[]'::jsonb)) inf
+                               where inf #>> '{}' = o ->> 'id')
+                              and not (jsonb_typeof(o -> 'puntos') = 'number'
+                                   and (o ->> 'puntos')::numeric > 0)) as sin_puntos,
+                          exists (
+                            select 1 from jsonb_array_elements(cfg.ops) o
+                             where not exists (
+                               select 1 from jsonb_array_elements(coalesce(r.valor -> 'informativos', '[]'::jsonb)) inf
+                                where inf #>> '{}' = o ->> 'id')
+                               and exists (
+                                 select 1 from jsonb_array_elements(coalesce(r.valor -> 'selected', '[]'::jsonb)) y
+                                  where y #>> '{}' = o ->> 'id')
+                               and (jsonb_typeof(coalesce(r.valor -> 'existe', 'null'::jsonb)) is distinct from 'array'
+                                    or exists (
+                                      select 1 from jsonb_array_elements(r.valor -> 'existe') z
+                                       where z #>> '{}' = o ->> 'id'))) as hay_marca,
+                          (select coalesce(sum((o ->> 'puntos')::numeric), 0)
+                             from jsonb_array_elements(cfg.ops) o
+                            where not exists (
+                              select 1 from jsonb_array_elements(coalesce(r.valor -> 'informativos', '[]'::jsonb)) inf
+                               where inf #>> '{}' = o ->> 'id')
+                              and exists (
+                                select 1 from jsonb_array_elements(coalesce(r.valor -> 'selected', '[]'::jsonb)) y
+                                 where y #>> '{}' = o ->> 'id')
+                              and (jsonb_typeof(coalesce(r.valor -> 'existe', 'null'::jsonb)) is distinct from 'array'
+                                   or exists (
+                                     select 1 from jsonb_array_elements(r.valor -> 'existe') z
+                                      where z #>> '{}' = o ->> 'id'))
+                              and coalesce(o ->> 'estado_permiso', '') <> 'VENCIDO'
+                              and ((o ->> 'tipo_respuesta') is distinct from 'RANGO'
+                                   or (jsonb_typeof(r.valor -> 'valores' -> (o ->> 'id')) = 'number'
+                                       and jsonb_typeof(o -> 'minimo') = 'number'
+                                       and (r.valor -> 'valores' ->> (o ->> 'id'))::numeric >= (o ->> 'minimo')::numeric))) as obtenido
+                      ) k)
+               end as p
+          from public.respuestas r
+          join evs ev on ev.id = r.evaluacion_id
+          join its it on it.id = r.item_id
+          cross join lateral (
+            select case
+                     when not exists (
+                            select 1 from public.sucursal_opciones so
+                             where so.item_id = it.id and so.sucursal_id = ev.unidad)
+                      and not exists (
+                            select 1 from public.departamento_opciones dop
+                             where dop.item_id = it.id
+                               and dop.departamento_id = ev.unidad)
+                       then coalesce(it.opciones, '[]'::jsonb)
+                       else coalesce((
+                         select jsonb_agg(o)
+                           from jsonb_array_elements(coalesce(it.opciones, '[]'::jsonb)) o
+                          where exists (
+                                  select 1 from public.sucursal_opciones so
+                                   where so.item_id = it.id and so.sucursal_id = ev.unidad
+                                     and so.opcion_id = o ->> 'id')
+                             or exists (
+                                  select 1 from public.departamento_opciones dop
+                                   where dop.item_id = it.id
+                                     and dop.departamento_id = ev.unidad
+                                     and dop.opcion_id = o ->> 'id')), '[]'::jsonb)
+                   end as ops
+          ) cfg
+         where jsonb_typeof(r.valor) = 'object'
+      ),
+      -- Las UNIDADES que cuentan para el total: las mismas que traen
+      -- `puntuacion`, para que el desglose cuente igual que el punto.
+      por_suc as (
+        select sucursal_id,
+               round(avg(puntuacion), 2) as promedio,
+               count(*)::int as evaluaciones
+          from evs
+         group by 1
+      ),
+      -- El % de CADA ITEM en cada unidad.
+      item_unidad as (
+        select sucursal_id, item_id, texto, orden, round(avg(p) * 100, 2) as pct
+          from props
+         where p is not null
+         group by 1, 2, 3, 4
+      ),
+      -- El total de cada item: PROMEDIO SIMPLE de las unidades, como el
+      -- total del punto (cada unidad pesa lo mismo).
+      item_total as (
+        select item_id, texto, orden, round(avg(pct), 2) as pct
+          from item_unidad
+         group by 1, 2, 3
       )
-      select round(avg(puntuacion), 2), count(*)::int
-        into v_promedio, v_evals
-        from evs;
-
-      select count(*) into v_items
-        from public.items i
-        join public.modulos m on m.id = i.modulo_id
-       where m.nombre = v_ind.modulo
-         and i.activo;
-
-      -- Una fila por departamento, para que el desglose del periodo
-      -- cuente exactamente las mismas evaluaciones que el promedio.
-      v_sucursales := case when coalesce(v_evals, 0) > 0 then jsonb_build_array(
-        jsonb_build_object(
-          'id', null,
-          'sucursal', 'Departamento centralizado',
-          'promedio', v_promedio,
-          'evaluaciones', v_evals,
-          'sku', jsonb_build_object(
-            'escaneados', 0, 'conciliados', 0, 'faltantes', 0,
-            'sobrantes', 0, 'sinDatos', 0, 'noMatch', 0)))
-      else '[]'::jsonb end;
+      select round((select avg(promedio) from por_suc), 2),
+             coalesce((select sum(evaluaciones) from por_suc), 0),
+             -- Las COLUMNAS de la tabla, en el orden del módulo, sólo
+             -- con los items que sí tienen datos en el período.
+             coalesce((select jsonb_agg(texto order by orden) from item_total), '[]'::jsonb),
+             coalesce((select jsonb_object_agg(texto, pct order by orden) from item_total), '{}'::jsonb),
+             coalesce((
+               select jsonb_agg(
+                        jsonb_build_object(
+                          'id', ps.sucursal_id,
+                          'sucursal', coalesce(s.nombre, 'Departamento centralizado'),
+                          'promedio', ps.promedio,
+                          'evaluaciones', ps.evaluaciones,
+                          'por_item', coalesce((
+                            select jsonb_object_agg(iu.texto, iu.pct)
+                              from item_unidad iu
+                             -- `is not distinct from`: en una evaluación de
+                             -- departamento `sucursal_id` es NULL y `null = null`
+                             -- nunca se cumple — sin esto la fila salía sin
+                             -- columnas.
+                             where iu.sucursal_id is not distinct from ps.sucursal_id), '{}'::jsonb),
+                          'sku', jsonb_build_object(
+                            'escaneados', 0, 'conciliados', 0, 'faltantes', 0,
+                            'sobrantes', 0, 'sinDatos', 0, 'noMatch', 0))
+                        order by ps.promedio desc nulls last, ps.evaluaciones desc)
+                 from por_suc ps
+                 left join public.sucursales s on s.id = ps.sucursal_id
+             ), '[]'::jsonb)
+        into v_promedio, v_evals, v_columnas, v_por_item, v_sucursales;
 
       v_resultado := v_resultado || jsonb_build_object(
         v_ind.clave, jsonb_build_object(
@@ -6533,6 +6703,8 @@ begin
           'items', v_items,
           'evaluaciones', coalesce(v_evals, 0),
           'tipo_item', 'MODULO',
+          'columnas', v_columnas,
+          'por_item', v_por_item,
           'sku', jsonb_build_object(
             'escaneados', 0, 'conciliados', 0, 'faltantes', 0,
             'sobrantes', 0, 'sinDatos', 0, 'noMatch', 0),
@@ -6542,6 +6714,8 @@ begin
       v_items := 0;
       v_evals := 0;
       v_promedio := null;
+      v_columnas := '[]'::jsonb;
+      v_por_item := '{}'::jsonb;
       v_sucursales := '[]'::jsonb;
       continue;
     end if;

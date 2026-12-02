@@ -162,6 +162,25 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('puedeEvaluar(rol)')
   })
 
+  it('el desglose se llama «Detalles» y un punto a nivel de módulo abre columnas por ÍTEM', () => {
+    // La etiqueta: ya no dice «Por sucursal» (una evaluación de departamento
+    // no es de ninguna sucursal).
+    expect(pagina).toContain('Detalles')
+    expect(pagina).not.toContain('Por sucursal')
+    expect(pagina).toContain('aria-label={`Ver detalle de ${i.nombre}`}')
+    // Un punto MODULO no tiene SKU: sus columnas son los ítems del módulo.
+    expect(pagina).toContain("prom?.tipoItem === 'MODULO'")
+    expect(pagina).toContain('columnasModulo')
+    expect(pagina).toContain('por_item')
+    expect(pagina).toContain('celdaModulo')
+    // Y la fila trae el % de cada ítem, con «—» si esa unidad no lo puntuó.
+    expect(pagina).toContain('s.por_item?.[c]')
+    expect(pagina).toContain('prom?.por_item?.[c]')
+    // El título de la tabla ya no dice «por sucursal».
+    expect(pagina).toContain('Detalle · {etiquetaPeriodo(periodo)}')
+    expect(pagina).not.toContain('Resultado por sucursal')
+  })
+
   it('el corte (período, departamento y la acción) vive en la BARRA, no en la página', () => {
     // Los dos selectores y el botón del cierre se cuelgan por portal del
     // header de la consola: la página queda sólo con los indicadores.
@@ -229,11 +248,14 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('detalleAutomatico')
   })
 
-  it('el punto automático se DESPLIEGA con el resultado por sucursal', () => {
+  it('el punto automático se DESPLIEGA con el detalle', () => {
     // El botón en la fila y la fila extendida con la tabla por tienda.
-    expect(pagina).toContain('Por sucursal')
+    // La etiqueta ya no dice «Por sucursal»: una evaluación de departamento
+    // no es de ninguna sucursal.
+    expect(pagina).toContain('Detalles')
+    expect(pagina).not.toContain('Por sucursal')
     expect(pagina).toContain('aria-expanded={desplegado === i.clave}')
-    expect(pagina).toContain('Resultado por sucursal')
+    expect(pagina).toContain('Detalle · {etiquetaPeriodo(periodo)}')
     expect(pagina).toContain('sucursalesDelPeriodo')
     // La RPC trae el desglose JUNTO con el promedio del período: una sola
     // ida a la base, y las dos lecturas no pueden discordarse.
@@ -336,7 +358,8 @@ describe('cierres · dónde vive', () => {
     // desplegable de los otros dos puntos.
     expect(csv).toContain("'Localizacion Origen'")
     expect(csv).toContain('SucursalTransferencias')
-    expect(pagina).toContain('Por sucursal')
+    // El desglose CSV abre con el MISMO botón que los automáticos.
+    expect(pagina).toContain('Detalles')
     expect(pagina).toContain('Sin fecha de recepción')
     // La línea de la fila y la tabla cuentan TRANSFERENCIAS, no renglones.
     expect(pagina).toContain('{imp.r.transferencias ?? imp.r.filas}')
