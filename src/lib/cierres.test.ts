@@ -281,20 +281,27 @@ describe('cierres · dónde vive', () => {
   })
 
   it('Transferencias abiertas se importa de su CSV: vacío de recepción = falta', () => {
-    // La MISMA máquina, con SU regla: toda fila sin «Fecha Recepción»
-    // cuenta como falta y el punto es binario.
+    // La MISMA máquina, con SU regla: una transferencia es un «N°
+    // Transferencia» —los renglones que comparten número son la misma y se
+    // cuentan una sola vez— y el punto es binario.
     expect(pagina).toContain('transferenciasAbiertasDelCsv')
     expect(pagina).toContain("'transferencias_abiertas'")
-    expect(pagina).toContain('filas sin fecha de recepción')
+    expect(pagina).toContain('transferencias abiertas')
     const csv = fuente('./cierresCsv.ts')
     expect(csv).toContain("'Fecha Recepción'")
-    expect(csv).toContain('faltas === 0 ? 100 : 0')
-    expect(csv).toContain('porcentaje: filas === 0 ? null : faltas === 0 ? 100 : 0')
+    // LA AGRUPACIÓN POR NÚMERO: es la regla nueva.
+    expect(csv).toContain("'N° Transferencia'")
+    expect(csv).toContain('const porNumero = new Map')
+    expect(csv).toContain('const transferencias = porNumero.size')
+    expect(csv).toContain('porcentaje: transferencias === 0 ? null : faltas === 0 ? 100 : 0')
     // Y el DESGLOSE por «Localizacion Origen» — la misma máquina
     // desplegable de los otros dos puntos.
     expect(csv).toContain("'Localizacion Origen'")
     expect(csv).toContain('SucursalTransferencias')
     expect(pagina).toContain('Por sucursal')
     expect(pagina).toContain('Sin fecha de recepción')
+    // La línea de la fila y la tabla cuentan TRANSFERENCIAS, no renglones.
+    expect(pagina).toContain('{imp.r.transferencias ?? imp.r.filas}')
+    expect(pagina).toContain('{s.transferencias ?? s.filas}')
   })
 })

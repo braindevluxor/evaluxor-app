@@ -80,7 +80,7 @@ function resumenDeImportacion(imp: Importado): string {
     const d = imp.r.vencidas === 0 ? 'ninguna pasó de 25 días' : `${imp.r.vencidas} pasaron de 25 días`
     return `CSV importado: ${imp.r.devoluciones} devoluciones · ${d} → ${imp.r.porcentaje} %.`
   }
-  return `CSV importado: ${imp.r.filas} filas · ${imp.r.faltas} sin fecha de recepción → ${imp.r.porcentaje} %.`
+  return `CSV importado: ${imp.r.transferencias ?? imp.r.filas} transferencias · ${imp.r.faltas} abiertas → ${imp.r.porcentaje} %.`
 }
 
 /**
@@ -787,7 +787,8 @@ export function CierresPage() {
                                 ) : (
                                   <>
                                     <b className="font-bold text-slate-700">{imp.r.faltas}</b> de{' '}
-                                    {imp.r.filas} filas sin fecha de recepción · {fechaCorta(imp.creado)}
+                                    {imp.r.transferencias ?? imp.r.filas} transferencias abiertas ·{' '}
+                                    {fechaCorta(imp.creado)}
                                   </>
                                 )}
                               </p>
@@ -1225,7 +1226,7 @@ export function CierresPage() {
                                     <thead>
                                       <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
                                         <th className="py-1 pr-4">Sucursal origen</th>
-                                        <th className="py-1 pr-4 text-right">Filas</th>
+                                        <th className="py-1 pr-4 text-right">Transferencias</th>
                                         <th className="py-1 pr-4 text-right">Sin fecha de recepción</th>
                                         <th className="py-1 pr-4 text-right">Con fecha</th>
                                         <th className="py-1 text-right">Resultado</th>
@@ -1239,7 +1240,7 @@ export function CierresPage() {
                                           Total del período
                                         </td>
                                         <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
-                                          {imp.r.filas}
+                                          {imp.r.transferencias ?? imp.r.filas}
                                         </td>
                                         <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
                                           {imp.r.faltas}
@@ -1263,7 +1264,7 @@ export function CierresPage() {
                                             {s.sucursal}
                                           </td>
                                           <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
-                                            {s.filas}
+                                            {s.transferencias ?? s.filas}
                                           </td>
                                           <td
                                             className={cn(
@@ -1289,10 +1290,13 @@ export function CierresPage() {
                                   </table>
                                 </div>
                                 <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
-                                  Cada <b>fila</b> es un renglón de la transferencia; <b>sin fecha de
-                                  recepción</b> = transferencia abierta, una <b>falta</b>. El punto es{' '}
-                                  <b>binario</b>: 100 % sólo si en el total no hay ninguna falta. Las
-                                  sucursales van de la que más faltas tiene a la que menos.
+                                  Una <b>transferencia</b> es un «N° Transferencia»: los renglones que
+                                  comparten número son la <b>misma</b> transferencia (uno por artículo) y
+                                  se cuentan <b>una sola vez</b>. Está <b>recibida</b> si algún renglón trae{' '}
+                                  <b>Fecha Recepción</b>; si ningún renglón la trae, está <b>abierta</b> y
+                                  es una <b>falta</b>. El punto es <b>binario</b>: 100 % sólo si no hay
+                                  ninguna abierta. Las sucursales van de la que más faltas tiene a la que
+                                  menos.
                                 </p>
                               </>
                             )}

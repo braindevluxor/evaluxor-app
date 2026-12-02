@@ -272,64 +272,90 @@ describe('transferenciasAbiertasDelCsv', () => {
   const CABECERA =
     'Localizacion Origen;Localizacion Destino;Fecha Solicitud;Fecha Hábíl;Fecha Recepción;Fecha De Envío;N° Recepción;N° Transferencia;Artículo;Descripción del Artículo;Departamento;Categoría;Subcategoría;Unidades por empaque;Cantidad Solicitada;Cantidad empacada;Cantidad Recibida ;Diferencia;Tipo De Operación;Motivo;Costo Unitario;Costo Total;Tasa;Aprobado Por'
 
-  /** Una fila completa: la recepción va en la 5ª columna. */
-  function fila(recepcion: string, origen = '002 Supermercado Casa San Juan C.A.'): string {
+  const SAN_JUAN = '002 Supermercado Casa San Juan C.A.'
+  const CIRCULO = '009 Supermercado Luxor C.A. (Circulo Militar)'
+
+  /**
+   * Una fila completa: la recepción va en la 5ª columna y el N° de
+   * transferencia en la 8ª (tal cual el reporte real).
+   */
+  function fila(recepcion: string, origen = SAN_JUAN, numero = '300038860'): string {
     const c = new Array<string>(24).fill('0')
     c[0] = origen
     c[1] = '003 Supermercados Luxor, C.A. (Sta. Rita)'
     c[2] = '9/11/2026'
     c[3] = '9/11/2026'
     c[4] = recepcion
-    c[7] = '300038860'
+    c[7] = numero
     c[8] = '100008827'
     return c.join(';')
   }
 
-  it('TODA fila con Fecha Recepción vacía es falta (binario)', () => {
-    const texto = [CABECERA, fila(''), fila('9/11/2026'), fila('')].join('\n')
-    const r = transferenciasAbiertasDelCsv(texto)
+  it('los renglones del MISMO N° de transferencia cuentan como UNA sola', () => {
+    // Tres renglones (tres artículos) de la transferencia 300038860, todos
+    // sin fecha: es UNA transferencia abierta, no tres faltas.
+    const r = transferenciasAbiertasDelCsv([CABECERA, fila(''), fila(''), fila('')].join('\n'))
     expect(r).toEqual({
       filas: 3,
-      recibidas: 1,
-      faltas: 2,
+      transferencias: 1,
+      recibidas: 0,
+      faltas: 1,
       porcentaje: 0,
-      sucursales: [{ sucursal: '002 Supermercado Casa San Juan C.A.', filas: 3, recibidas: 1, faltas: 2 }]
+      sucursales: [{ sucursal: SAN_JUAN, filas: 3, transferencias: 1, recibidas: 0, faltas: 1 }]
+    })
+  })
+
+  it('está recibida si ALGÚN renglón trae Fecha Recepción', () => {
+    // La fecha se carga una vez por transferencia y no siempre en todos sus
+    // renglones: con que uno la traiga, la transferencia llegó.
+    const r = transferenciasAbiertasDelCsv([CABECERA, fila(''), fila('9/11/2026'), fila('')].join('\n'))
+    expect(r).toEqual({
+      filas: 3,
+      transferencias: 1,
+      recibidas: 1,
+      faltas: 0,
+      porcentaje: 100,
+      sucursales: [{ sucursal: SAN_JUAN, filas: 3, transferencias: 1, recibidas: 1, faltas: 0 }]
     })
   })
 
   it('ninguna falta → 100 %', () => {
-    const r = transferenciasAbiertasDelCsv([CABECERA, fila('9/11/2026'), fila('10/11/2026')].join('\n'))
+    const texto = [CABECERA, fila('9/11/2026', SAN_JUAN, 'A1'), fila('10/11/2026', SAN_JUAN, 'A2')].join('\n')
+    const r = transferenciasAbiertasDelCsv(texto)
     expect(r).toEqual({
       filas: 2,
+      transferencias: 2,
       recibidas: 2,
       faltas: 0,
       porcentaje: 100,
-      sucursales: [{ sucursal: '002 Supermercado Casa San Juan C.A.', filas: 2, recibidas: 2, faltas: 0 }]
+      sucursales: [{ sucursal: SAN_JUAN, filas: 2, transferencias: 2, recibidas: 2, faltas: 0 }]
     })
   })
 
   it('desglosa por Localizacion Origen, de la que más faltas tiene', () => {
-    const sanJuan = '002 Supermercado Casa San Juan C.A.'
-    const circulo = '009 Supermercado Luxor C.A. (Circulo Militar)'
+    // San Juan: la T1 con DOS renglones (una transferencia) + la T2 → 2
+    // transferencias abiertas. Circulo: una recibida.
     const texto = [
       CABECERA,
-      fila('', sanJuan),
-      fila('', sanJuan),
-      fila('9/11/2026', sanJuan),
-      fila('', circulo),
-      fila('9/11/2026', circulo)
+      fila('', SAN_JUAN, 'T1'),
+      fila('', SAN_JUAN, 'T1'),
+      fila('', SAN_JUAN, 'T2'),
+      fila('9/11/2026', CIRCULO, 'T3')
     ].join('\n')
     const r = transferenciasAbiertasDelCsv(texto)
+    expect(r.transferencias).toBe(3)
+    expect(r.faltas).toBe(2)
     expect(r.sucursales).toEqual([
-      // San Juan tiene más faltas (2) y va primero; en empate manda más filas.
-      { sucursal: sanJuan, filas: 3, recibidas: 1, faltas: 2 },
-      { sucursal: circulo, filas: 2, recibidas: 1, faltas: 1 }
+      // San Juan tiene más faltas (2) y va primero.
+      { sucursal: SAN_JUAN, filas: 3, transferencias: 2, recibidas: 0, faltas: 2 },
+      { sucursal: CIRCULO, filas: 1, transferencias: 1, recibidas: 1, faltas: 0 }
     ])
   })
 
   it('sin filas (o sólo continuaciones) no inventa un número', () => {
     expect(transferenciasAbiertasDelCsv(CABECERA)).toEqual({
       filas: 0,
+      transferencias: 0,
       recibidas: 0,
       faltas: 0,
       porcentaje: null,
@@ -346,6 +372,11 @@ describe('transferenciasAbiertasDelCsv', () => {
     )
     expect(() => transferenciasAbiertasDelCsv('Fecha Recepción;Destino\n;X')).toThrow(
       /no tiene la columna «Localizacion Origen»/
+    )
+    // Sin el N° no se pueden agrupar los renglones: se avisa en vez de
+    // contar cada renglón como una transferencia distinta.
+    expect(() => transferenciasAbiertasDelCsv('Fecha Recepción;Localizacion Origen\n;X')).toThrow(
+      /no tiene la columna «N° Transferencia»/
     )
   })
 })

@@ -320,11 +320,16 @@ export function devoluciones25DelCsv(texto: string, corte: string): ResultadoDev
 
 /** Lo que se calcula del reporte de transferencias. */
 export interface ResultadoTransferencias {
-  /** Filas (renglones) del reporte. */
+  /** Renglones del reporte (uno por artículo): lo que trae el archivo. */
   filas: number
-  /** Con «Fecha Recepción»: la transferencia ya llegó. */
+  /**
+   * TRANSFERENCIAS distintas: los renglones que comparten «N° Transferencia»
+   * son la MISMA transferencia (uno por artículo) y se cuentan una sola vez.
+   */
+  transferencias: number
+  /** Con «Fecha Recepción» en algún renglón: la transferencia ya llegó. */
   recibidas: number
-  /** Sin «Fecha Recepción»: ABIERTAS — las faltas. */
+  /** Sin «Fecha Recepción» en ningún renglón: ABIERTAS — las faltas. */
   faltas: number
   /** 100 si no hay faltas, 0 si hay al menos una; null = sin datos. */
   porcentaje: number | null
@@ -336,8 +341,10 @@ export interface ResultadoTransferencias {
 export interface SucursalTransferencias {
   /** El texto tal cual de la columna «Localizacion Origen». */
   sucursal: string
-  /** Filas de esa sucursal. */
+  /** Renglones de esa sucursal (lo que trae el archivo). */
   filas: number
+  /** Transferencias distintas de esa sucursal. */
+  transferencias: number
   /** Con «Fecha Recepción». */
   recibidas: number
   /** Sin «Fecha Recepción»: las faltas. */
@@ -345,11 +352,21 @@ export interface SucursalTransferencias {
 }
 
 /**
- * EL PUNTO, del *Transferencias y devoluciones sucursales* (`;`, ANSI). La
- * regla es la que pidió el usuario: **TODA fila con «Fecha Recepción»
- * vacía cuenta como FALTA** —si hay al menos una, el punto da 0 %; sólo
- * sin ninguna falta da 100 % (el mismo molde binario de los otros dos
- * puntos CSV). Sin filas no hay de dónde calcular: `porcentaje` en null.
+ * EL PUNTO, del *Transferencias y devoluciones sucursales* (`;`, ANSI).
+ *
+ * DOS REGLAS:
+ *
+ *  1. **UNA TRANSFERENCIA = un «N° Transferencia»**: los renglones que
+ *     comparten número son la misma transferencia (cada fila es un artículo),
+ *     así que se cuentan UNA sola vez. Es el mismo criterio que ya usa el
+ *     punto de devoluciones con su N°.
+ *  2. **Binaria**: 100 % sólo si ninguna transferencia está abierta; si hay
+ *     al menos una, 0 %. Una transferencia está RECIBIDA si ALGÚN renglón
+ *     trae «Fecha Recepción» —la fecha se carga una vez por transferencia y
+ *     no siempre en todos sus renglones—; si ningún renglón la trae, está
+ *     ABIERTA (falta).
+ *
+ * Sin transferencias no hay de dónde calcular: `porcentaje` en null.
  *
  * Sólo se leen renglones completos (24 columnas): una línea partida por
  * un campo multilínea no es una transferencia.
@@ -372,37 +389,57 @@ export function transferenciasAbiertasDelCsv(texto: string): ResultadoTransferen
       'El archivo no tiene la columna «Localizacion Origen»: usá el reporte de Transferencias y devoluciones sucursales.'
     )
   }
+  const colNumero = cabecera.findIndex((h) => h.includes('N° Transferencia'))
+  if (colNumero === -1) {
+    throw new Error(
+      'El archivo no tiene la columna «N° Transferencia»: sin el número no se pueden agrupar los renglones de la misma transferencia.'
+    )
+  }
 
   let filas = 0
-  let recibidas = 0
-  let faltas = 0
-  const porOrigen = new Map<string, { filas: number; recibidas: number; faltas: number }>()
+  // N° → la transferencia. Se queda con el PRIMER renglón (su sucursal) y
+  // con la fecha si la trae en cualquiera de los suyos.
+  const porNumero = new Map<string, { sucursal: string; recibida: boolean }>()
+  const filasPorSucursal = new Map<string, number>()
+
   for (let i = 1; i < lineas.length; i++) {
     const c = lineas[i].split(';')
     if (c.length !== cabecera.length) continue
     filas++
     const sucursal = (c[colOrigen] ?? '').trim() || 'Sin sucursal'
-    const grupo = porOrigen.get(sucursal) ?? { filas: 0, recibidas: 0, faltas: 0 }
-    grupo.filas++
-    if ((c[colRecepcion] ?? '').trim() === '') {
-      faltas++
-      grupo.faltas++
-    } else {
-      recibidas++
-      grupo.recibidas++
-    }
-    porOrigen.set(sucursal, grupo)
+    filasPorSucursal.set(sucursal, (filasPorSucursal.get(sucursal) ?? 0) + 1)
+    // Sin número no se puede agrupar: cada renglón queda como una suya.
+    const numero = (c[colNumero] ?? '').trim() || `fila-${i}`
+    const conFecha = (c[colRecepcion] ?? '').trim() !== ''
+    const actual = porNumero.get(numero)
+    if (actual) actual.recibida = actual.recibida || conFecha
+    else porNumero.set(numero, { sucursal, recibida: conFecha })
   }
 
+  let recibidas = 0
+  let faltas = 0
+  const porOrigen = new Map<string, { transferencias: number; recibidas: number; faltas: number }>()
+  for (const t of porNumero.values()) {
+    if (t.recibida) recibidas++
+    else faltas++
+    const grupo = porOrigen.get(t.sucursal) ?? { transferencias: 0, recibidas: 0, faltas: 0 }
+    grupo.transferencias++
+    if (t.recibida) grupo.recibidas++
+    else grupo.faltas++
+    porOrigen.set(t.sucursal, grupo)
+  }
+
+  const transferencias = porNumero.size
   const sucursales = [...porOrigen.entries()]
-    .map(([sucursal, g]) => ({ sucursal, ...g }))
-    .sort((a, b) => b.faltas - a.faltas || b.filas - a.filas)
+    .map(([sucursal, g]) => ({ sucursal, filas: filasPorSucursal.get(sucursal) ?? 0, ...g }))
+    .sort((a, b) => b.faltas - a.faltas || b.transferencias - a.transferencias)
 
   return {
     filas,
+    transferencias,
     recibidas,
     faltas,
-    porcentaje: filas === 0 ? null : faltas === 0 ? 100 : 0,
+    porcentaje: transferencias === 0 ? null : faltas === 0 ? 100 : 0,
     sucursales
   }
 }
