@@ -171,7 +171,11 @@ export function VersionProvider({ children }: { children: ReactNode }) {
   return (
     <VersionContext.Provider value={value}>
       {hayActualizacion && !descartada ? (
-        <div className="flex items-start gap-2 border-b border-blue-200 bg-blue-50 px-4 py-2 text-xs font-semibold text-blue-900">
+        // z-50: por ENCIMA de la barra lateral flotante (z-40) — si no, la
+        // tarjeta del menú le tapa el ícono y el comienzo del texto y el
+        // cartel no se lee entero. Es transitorio (se va sola o con la X),
+        // así que tapar la esquina de arriba del menú mientras dura no cuesta nada.
+        <div className="relative z-50 flex items-start gap-2 border-b border-blue-200 bg-blue-50 px-4 py-2 text-xs font-semibold text-blue-900">
           <RefreshCw className={cn('mt-px h-4 w-4 shrink-0', actualizando && 'animate-spin')} />
           <span className="min-w-0 flex-1">
             Hay una versión nueva{versionRemota ? ` (${versionCorta(versionRemota)})` : ''}.{' '}

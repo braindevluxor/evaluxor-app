@@ -120,6 +120,14 @@ describe('actualización de versión', () => {
     expect(limpiar).not.toContain("delete('queue'")
   })
 
+  it('el cartel pinta por ENCIMA de la barra lateral flotante (z-50 > z-40)', () => {
+    // Sin esto, la tarjeta del menú (fixed z-40) le tapaba el ícono y el
+    // comienzo del texto: el cartel existía pero no se leía entero.
+    expect(versionCtx).toContain('relative z-50')
+    // Y la barra lateral sigue siendo z-40: el cartel es el que está arriba.
+    expect(fuente('../components/layouts/ConsoleLayout.tsx')).toContain('z-40')
+  })
+
   it('el perfil muestra la build y el botón de restaurar', () => {
     expect(fuente('../pages/PerfilPage.tsx')).toContain('<TarjetaVersionApp />')
     expect(card).toContain('versionCorta()')
