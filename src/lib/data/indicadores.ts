@@ -33,6 +33,7 @@ import {
   type VeredictoItem
 } from '../scoring'
 import { lineasDeComentario, textoDeComentarios } from '../comentariosPunto'
+import { quitarPathDeValor } from '../evidencias'
 
 export interface FiltrosIndicadores {
   sucursal_ids: string[] | null
@@ -1880,6 +1881,47 @@ export function matrizModuloSucursal(
       }
     })
   }))
+}
+
+/**
+ * Borrar UNA foto de una evaluación desde el detalle (Sólo el Líder: el
+ * permiso real es el RLS `fotos_delete` + `evidencias_delete`).
+ *
+ * La foto vive en TRES lados y hay que sacarla de los tres, si no vuelve a
+ * aparecer en el próximo reload:
+ *
+ *  1. `respuestas.valor` — los paths guardados adentro del ítem (evidencias,
+ *     productos escaneados…). Se reescribe el valor SIN ese path; la RLS
+ *     `respuestas_update` deja pasar al Líder.
+ *  2. la tabla `fotos` — la fila que registra el subido.
+ *  3. el archivo del bucket `evidencias`.
+ *
+ * El orden importa: primero lo que la pantalla LEE (valor y tabla), y al
+ * final el archivo — si el paso 3 falla queda un huérfano en storage, que es
+ * el mismo criterio que `eliminarEvaluacion`. Si falla un paso antes, la foto
+ * sigue visible y se reintenta.
+ */
+export async function eliminarFotoDeEvaluacion(evaluacionId: string, path: string): Promise<void> {
+  const { data: respuestas, error: eLeer } = await supabase
+    .from('respuestas')
+    .select('id, valor')
+    .eq('evaluacion_id', evaluacionId)
+  if (eLeer) throw new Error(eLeer.message)
+  for (const r of (respuestas ?? []) as { id: string; valor: unknown }[]) {
+    const sinFoto = quitarPathDeValor(r.valor, path)
+    if (sinFoto === r.valor) continue // este valor no la traía
+    const { error } = await supabase.from('respuestas').update({ valor: sinFoto }).eq('id', r.id)
+    if (error) throw new Error(error.message)
+  }
+
+  const { error: eFila } = await supabase
+    .from('fotos')
+    .delete()
+    .eq('evaluacion_id', evaluacionId)
+    .eq('path', path)
+  if (eFila) throw new Error(eFila.message)
+
+  await supabase.storage.from('evidencias').remove([path]).catch(() => null)
 }
 
 export async function eliminarEvaluacion(id: string): Promise<void> {

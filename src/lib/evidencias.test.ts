@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { evidenciasDeFalla, pathsDeFotosFalla } from './evidencias'
+import { evidenciasDeFalla, pathsDeFotosFalla, quitarPathDeValor } from './evidencias'
 
 /** Un ítem de lista: cada punto tiene su responsable y su propia foto. */
 const valorChecklist = {
@@ -163,5 +163,56 @@ describe('evidenciasDeFalla · la foto Y la observación de cada punto, juntas',
     })
 
     expect(bloques.flatMap((b) => b.fotos)).toEqual(['ev/a.jpg'])
+  })
+})
+
+/**
+ * Quitar UNA foto del `valor` de una respuesta: es el paso que hace el
+ * Líder desde el detalle. Si la foto vive en más de una forma según el tipo
+ * de ítem, hay que sacarla de TODAS, o vuelve a aparecer en el próximo
+ * reload.
+ */
+describe('quitarPathDeValor · sacar una foto del valor de la respuesta', () => {
+  it('la saca de la lista de evidencias (CUMPLE_NO_CUMPLE)', () => {
+    const valor = { value: false, evidencias: [{ paths: ['ev/a.jpg', 'ev/b.jpg'], comentario: 'x' }] }
+    expect(quitarPathDeValor(valor, 'ev/a.jpg')).toEqual({
+      value: false,
+      evidencias: [{ paths: ['ev/b.jpg'], comentario: 'x' }]
+    })
+  })
+
+  it('la saca del diccionario por punto (CHECKLIST)', () => {
+    const valor = { selected: ['c1'], evidencias: { c1: { paths: ['ev/a.jpg'] }, c2: { paths: ['ev/b.jpg'] } } }
+    expect(quitarPathDeValor(valor, 'ev/b.jpg')).toEqual({
+      selected: ['c1'],
+      evidencias: { c1: { paths: ['ev/a.jpg'] }, c2: { paths: [] } }
+    })
+  })
+
+  it('la saca de los productos escaneados (CONCILIACION)', () => {
+    const valor = { productos: [{ sku: 'X', paths: ['ev/a.jpg'] }, { sku: 'Y', paths: ['ev/b.jpg'] }] }
+    expect(quitarPathDeValor(valor, 'ev/a.jpg')).toEqual({
+      productos: [{ sku: 'X', paths: [] }, { sku: 'Y', paths: ['ev/b.jpg'] }]
+    })
+  })
+
+  it('la saca de photoIds, que en datos viejos guardaban paths', () => {
+    expect(quitarPathDeValor({ photoIds: ['ev/a.jpg'] }, 'ev/a.jpg')).toEqual({ photoIds: [] })
+  })
+
+  it('devuelve la MISMA referencia si no estaba: así no se reescribe nada', () => {
+    const valor = { evidencias: [{ paths: ['ev/otra.jpg'] }] }
+    expect(quitarPathDeValor(valor, 'ev/a.jpg')).toBe(valor)
+    expect(quitarPathDeValor(null, 'ev/a.jpg')).toBe(null)
+    expect(quitarPathDeValor('ev/a.jpg', 'ev/a.jpg')).toBe('ev/a.jpg')
+  })
+
+  it('no toca los comentarios ni los demás campos', () => {
+    const valor = { value: true, informativo: false, evidencias: [{ paths: ['ev/a.jpg'], comentario: 'queda' }] }
+    expect(quitarPathDeValor(valor, 'ev/a.jpg')).toEqual({
+      value: true,
+      informativo: false,
+      evidencias: [{ paths: [], comentario: 'queda' }]
+    })
   })
 })

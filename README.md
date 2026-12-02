@@ -13,7 +13,7 @@ Vite + React 19 + TypeScript, Tailwind CSS (color primario azul oscuro `#0B2545`
 
 | Rol | Describe |
 |---|---|
-| `LIDER` | Gestiona usuarios, sucursales, módulos/ítems, asignaciones, los bonos por desempeño y ve el dashboard global. |
+| `LIDER` | Gestiona usuarios, sucursales, módulos/ítems, asignaciones, los bonos por desempeño y ve el dashboard global. **Borra fotos de una evaluación desde su vista de detalle** (la papelera en cada miniatura, siempre con confirmación): sale el path de `respuestas.valor`, la fila de `fotos` y el archivo del bucket — RLS `fotos_delete` + `evidencias_delete`, sólo Líder; el resto de los roles ve la galería de sólo lectura. |
 | `EVALUADOR` | Evalúa solo las sucursales asignadas, con la vista móvil, y **aperturar evaluaciones** desde el Historial de Resultados (crear la programada o la de hoy, en cualquier unidad; abrirla, reabrirla, cerrarla o borrarla sigue siendo del Líder — RLS `evaluaciones_insert`). |
 | `GERENTE_S` | Gerente de sucursal: ve sólo los resultados de su sucursal, consulta el menú de su tienda en **sólo lectura** (lo edita el Líder), no entra a los proyectos de Gran Cosecha y en la Mesa de Ayuda su dashboard es **sólo de su tienda** (sin el gráfico que compara sucursales). |
 | `GERENTE_C` | Gerente corporativo: ve todas las sucursales. |

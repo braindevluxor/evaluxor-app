@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, Check, ChevronRight, FileDown, FileSpreadsheet, FolderOpen, Pencil, RefreshCw, Tag, Users, X } from 'lucide-react'
 import { useOffline } from '../context/OfflineContext'
 import { useAuth } from '../context/AuthContext'
-import { obtenerEvaluacion, resumirEvaluacion, puntajeModuloDeRespuestas, unidadDe, consultarEvaluaciones, type DetalleEvaluacion } from '../lib/data/indicadores'
+import { obtenerEvaluacion, resumirEvaluacion, puntajeModuloDeRespuestas, unidadDe, consultarEvaluaciones, eliminarFotoDeEvaluacion, type DetalleEvaluacion } from '../lib/data/indicadores'
 import { compartirCargos, urlCompartidaCargos } from '../lib/data/compartirCargos'
 import { copiarAlPortapapeles } from '../lib/copiar'
 import { avisar } from '../lib/aviso'
@@ -18,7 +18,7 @@ import { causaSubida, detalleTecnico, mensajeSubida } from '../lib/subida'
 import { fallasDeResponsable, etiquetaTipo, itemsProporcion, proporcionItem, conciliacionTotal, totalConciliacion, desgloseSku, conciliacionComparable, agruparPorDepartamento, esSinHablador, productosParaConciliar, totalesConciliacion, formatearMontoPerdida, colaboradorCumple, colaboradoresQueCuentan, esColaboradorRevisado, opcionesAplicablesColaborador, opcionesAplicablesUnidad, checkMarcado, opcionCumplida, responsablesDeOpcion, unidadCumple, valorPorResponsable, veredictoItem, formatearLastSync, formatearPrecioBase, montoSobranteConciliacion, perdidaGuardadaConciliacion, resumenPerdidaConciliacion, type ValorConciliacion, type ValorCumple, type ValorChecklist, type ValorListaColaboradores, type ValorUnidadChecklist, type VeredictoItem, type FallaResponsable } from '../lib/scoring'
 import { esColorHex, etiquetaDeCampo, formatearValorConsulta } from '../lib/data/apis'
 import type { Foto, Item, Opcion, SucursalOpcion } from '../lib/types'
-import { Badge, BOTON_CABECERA, Button, Card, InfoTooltip, Modal, ProgressBar, Skeleton, cn, colorFondoBadge } from '../components/ui'
+import { Badge, BOTON_CABECERA, Button, Card, Confirmar, InfoTooltip, Modal, ProgressBar, Skeleton, cn, colorFondoBadge } from '../components/ui'
 import { Descripcion } from '../components/Descripcion'
 
 import { IncidenciasEvaluacion, ListaIncidencias, incidenciaEsDeCargo, useIncidenciasEvaluacion } from '../components/IncidenciasEvaluacion'
@@ -122,11 +122,14 @@ function Pendientes({ titulo, etiquetas }: { titulo: string; etiquetas: string[]
 export function ValorRespuesta({
   item,
   valor,
-  soloIncumplimientos = false
+  soloIncumplimientos = false,
+  onEliminarFoto
 }: {
   item: Item
   valor: unknown
   soloIncumplimientos?: boolean
+  /** Quitar una foto del ítem; sólo el detalle del Líder lo trae. */
+  onEliminarFoto?: (path: string) => void
 }) {
   switch (item.tipo) {
     case 'CUMPLE_NO_CUMPLE': {
@@ -226,7 +229,7 @@ export function ValorRespuesta({
                     ) : null}
                     <td className="px-2 py-2 align-top">
                       {fotos.length
-                        ? <FotogaleriaRutas paths={fotos} compacta />
+                        ? <FotogaleriaRutas paths={fotos} compacta onEliminar={onEliminarFoto} />
                         : <span className="text-slate-300">—</span>}
                     </td>
                   </tr>
@@ -643,7 +646,7 @@ export function ValorRespuesta({
                 Evidencia fotográfica · {producto.sku}
                 {producto.nombre ? ` · ${producto.nombre}` : ''}
               </p>
-              <FotogaleriaRutas paths={paths} compacta />
+              <FotogaleriaRutas paths={paths} compacta onEliminar={onEliminarFoto} />
             </div>
           ))}
           {esPrecio ? (
@@ -818,6 +821,13 @@ export function EvaluacionDetalle() {
   /** ¿El modal de todas las incidencias está abierto? */
   const [incidenciasAbiertas, setIncidenciasAbiertas] = useState(false)
   /**
+   * Foto que el Líder está por borrar (null = sin borrado en curso). El
+   * borrado SIEMPRE pasa por acá: la papelera de la miniatura sólo abre este
+   * `Confirmar`, y el que confirma llama a `borrarFoto`.
+   */
+  const [fotoAEliminar, setFotoAEliminar] = useState<string | null>(null)
+  const [borrandoFoto, setBorrandoFoto] = useState(false)
+  /**
    * Centro de operaciones whose cargos se están viendo. Arranca en la sucursal
    * evaluada porque es la que se está mirando: la central casi siempre aparece
    * después y con menos gente.
@@ -886,6 +896,38 @@ export function EvaluacionDetalle() {
     const t = window.setTimeout(() => setAviso(null), 6000)
     return () => window.clearTimeout(t)
   }, [aviso])
+
+  /**
+   * Borra la foto confirmada y recarga el detalle.
+   *
+   * El permiso real es el RLS (`fotos_delete` + `evidencias_delete`, sólo
+   * Líder): acá sólo se pinta el botón para el Líder y se avisa si el servo
+   * rechaza. Se recarga DESPUÉS de borrar para que la miniatura no quede
+   * colgada de una URL firmada de un archivo que ya no existe.
+   */
+  const borrarFoto = async () => {
+    const path = fotoAEliminar
+    if (!path) return
+    setBorrandoFoto(true)
+    try {
+      await eliminarFotoDeEvaluacion(evaluacionId, path)
+      setFotoAEliminar(null)
+      await recargar()
+      avisar('Foto eliminada.', 'ok')
+    } catch (e) {
+      avisar(`No se pudo eliminar la foto. Detalle: ${detalleTecnico(e)}`, 'error')
+    } finally {
+      setBorrandoFoto(false)
+    }
+  }
+
+  /**
+   * El que se le pasa a las galerías del detalle: `undefined` para todos los
+   * roles salvo el Líder, y en ese caso la papelera de cada miniatura abre el
+   * `Confirmar`. Es el mismo corte que la RLS (`fotos_delete` /
+   * `evidencias_delete`): el botón no pinta el permiso, sólo lo refleja.
+   */
+  const onEliminarFoto = profile?.rol === 'LIDER' ? setFotoAEliminar : undefined
 
   // Sincronización manual: sube lo que quedó pendiente en el dispositivo (el
   // Líder también puede haber respondido algo) y vuelve a traer la evaluación
@@ -1654,6 +1696,17 @@ export function EvaluacionDetalle() {
             compartiendo={compartiendo}
             generando={generandoReporte}
           />
+
+          {/* Borrar una foto del detalle: sólo el Líder llega acá (la
+              papelera no se pinta para nadie más), y siempre con
+              confirmación — la foto sale de la evaluación y del bucket. */}
+          <Confirmar
+            open={fotoAEliminar !== null}
+            texto="¿Borrar esta foto? Sale de la evaluación y no se puede deshacer."
+            textoConfirmar={borrandoFoto ? 'Borrando…' : 'Sí, borrar'}
+            onConfirm={() => void borrarFoto()}
+            onCancel={() => setFotoAEliminar(null)}
+          />
         </div>
 
         <div className="min-w-0 space-y-4 pt-4 lg:col-start-2 lg:row-start-1 lg:space-y-5 lg:pt-0">
@@ -1841,8 +1894,8 @@ export function EvaluacionDetalle() {
                       <Badge color={0}>{etiquetaTipo(item.tipo)}</Badge>
                     </div>
                   </div>
-                  <ValorRespuesta item={item} valor={res.valor} soloIncumplimientos={filtro === 'no-cumple'} />
-                  {item.tipo !== 'CHECKLIST' ? <Fotogaleria fotos={fotosRespuesta} /> : null}
+                  <ValorRespuesta item={item} valor={res.valor} soloIncumplimientos={filtro === 'no-cumple'} onEliminarFoto={onEliminarFoto} />
+                  {item.tipo !== 'CHECKLIST' ? <Fotogaleria fotos={fotosRespuesta} onEliminar={onEliminarFoto} /> : null}
                 </div>
               )
             }

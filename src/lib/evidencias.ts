@@ -42,6 +42,45 @@ export function pathsEvidenciaConciliacion(valor: unknown): string[] {
 }
 
 /**
+ * Quita UN path de todo un `valor` de respuesta, sin tocar lo demás.
+ *
+ * El path puede vivir en varias formas según el tipo de ítem —`evidencias`
+ * como lista (cumple/no cumple), como diccionario por punto (check list),
+ * `productos[].paths` (conciliación) o `paths` a nivel raíz—, así que la
+ * forma segura es recorrer el JSON entero y sacar el string exacto de
+ * cualquier arreglo donde aparezca.
+ *
+ * Devuelve la MISMA referencia si no había nada que quitar: así el que llama
+ * compara con `!==` y se ahorra el update de una respuesta intacta.
+ */
+export function quitarPathDeValor(valor: unknown, path: string): unknown {
+  if (Array.isArray(valor)) {
+    let hubo = false
+    const salida = valor.flatMap((v) => {
+      if (v === path) {
+        hubo = true
+        return []
+      }
+      const hijo = quitarPathDeValor(v, path)
+      if (hijo !== v) hubo = true
+      return [hijo]
+    })
+    return hubo ? salida : valor
+  }
+  if (valor && typeof valor === 'object') {
+    let hubo = false
+    const salida: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(valor)) {
+      const hijo = quitarPathDeValor(v, path)
+      if (hijo !== v) hubo = true
+      salida[k] = hijo
+    }
+    return hubo ? salida : valor
+  }
+  return valor
+}
+
+/**
  * TODAS las fotos que le corresponden a UNA FALLA: las del punto que le
  * fallaron a ese responsable, no las del ítem entero.
  *

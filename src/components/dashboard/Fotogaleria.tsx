@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Pencil, Play } from 'lucide-react'
+import { Pencil, Play, Trash2 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { esVideoPath } from '../../lib/fotos'
 import type { Foto } from '../../lib/types'
@@ -7,12 +7,25 @@ import { Button, Skeleton } from '../ui'
 import { ModalImagen } from '../ModalImagen'
 import { useMarcadorNube } from '../MarcadorNube'
 
-export function Fotogaleria({ fotos }: { fotos: Foto[] }) {
+export function Fotogaleria({ fotos, onEliminar }: { fotos: Foto[]; onEliminar?: (path: string) => void }) {
   const paths = useMemo(() => fotos.map((foto) => foto.path), [fotos])
-  return <FotogaleriaRutas paths={paths} />
+  return <FotogaleriaRutas paths={paths} onEliminar={onEliminar} />
 }
 
-export function FotogaleriaRutas({ paths: pathsEntrada, compacta = false }: { paths: string[]; compacta?: boolean }) {
+export function FotogaleriaRutas({
+  paths: pathsEntrada,
+  compacta = false,
+  onEliminar
+}: {
+  paths: string[]
+  compacta?: boolean
+  /**
+   * Quitar UNA foto (Líder, sólo desde el detalle de la evaluación). Si no
+   * viene, la galería es de sólo lectura —que es como la ven el evaluador y
+   * las pantallas públicas—: el botón ni se pinta.
+   */
+  onEliminar?: (path: string) => void
+}) {
   const paths = useMemo(() => {
     const unicos = Array.from(new Set(pathsEntrada))
     return compacta ? unicos : unicos.slice(0, 30)
@@ -85,13 +98,15 @@ export function FotogaleriaRutas({ paths: pathsEntrada, compacta = false }: { pa
       {paths
         .filter((p) => urls[p])
         .map((p) => (
-          <button
-            key={p}
-            type="button"
-            onClick={() => setImagenAbierta(p)}
-            aria-label={esVideoPath(p) ? 'Reproducir video' : 'Ampliar evidencia'}
-            className={compacta ? 'relative block min-w-0' : 'relative'}
-          >
+          /* Envoltorio `relative`: el botón de borrar va como HERMANO del de
+             ampliar, porque no se puede anidar un `<button>` en otro. */
+          <div key={p} className="relative min-w-0">
+            <button
+              type="button"
+              onClick={() => setImagenAbierta(p)}
+              aria-label={esVideoPath(p) ? 'Reproducir video' : 'Ampliar evidencia'}
+              className="block w-full"
+            >
             {/* El video se pinta como `<video>` (no como `<img>`): así trae su
                 primer cuadro de póster, y la cruz de «play» encima avisa de
                 qué es. El tipo se colige de la extensión del path: una URL
@@ -123,7 +138,25 @@ export function FotogaleriaRutas({ paths: pathsEntrada, compacta = false }: { pa
                 loading="lazy"
               />
             )}
-          </button>
+            </button>
+            {/* Papelera encima de la miniatura: sólo si la galería vino con
+                `onEliminar` (el detalle, del Líder). `stopPropagation` para
+                que no abra el visor además de borrar. */}
+            {onEliminar ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onEliminar(p)
+                }}
+                aria-label="Eliminar foto"
+                title="Eliminar foto"
+                className="absolute right-0.5 top-0.5 grid h-6 w-6 place-items-center rounded-full bg-slate-900/70 text-white transition-colors hover:bg-red-600"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+          </div>
         ))}
       {errorCarga ? (
         <p role="alert" className="col-span-full text-xs text-red-700">

@@ -44,3 +44,36 @@ describe('detalle de evaluación · el resultado por ítem', () => {
     expect(pagina).toContain('${punteo}%')
   })
 })
+
+/**
+ * BORRAR FOTOS: sólo el Líder, y sólo desde el detalle.
+ *
+ * El permiso real es el RLS (`fotos_delete` + `evidencias_delete`, ver
+ * `permisos-sql.test.ts`). Acá está el otro lado del corte: la pantalla no
+ * le ofrece la papelera a nadie más, y siempre pasa por confirmación.
+ */
+describe('detalle de evaluación · borrar fotos', () => {
+  it('la galería sólo recibe el handler si el rol es LIDER', () => {
+    expect(pagina).toContain("profile?.rol === 'LIDER' ? setFotoAEliminar : undefined")
+    // Las DOS galerías del detalle (la del ítem y la de ValorRespuesta).
+    expect(pagina).toContain('<Fotogaleria fotos={fotosRespuesta} onEliminar={onEliminarFoto} />')
+    expect(pagina).toContain('onEliminarFoto={onEliminarFoto}')
+  })
+
+  it('borrar pasa por confirmación y recarga el detalle', () => {
+    expect(pagina).toContain('textoConfirmar={borrandoFoto')
+    expect(pagina).toContain('await eliminarFotoDeEvaluacion(evaluacionId, path)')
+    // Sin recarga la miniatura quedaría colgada de una URL de un archivo ya borrado.
+    expect(pagina).toContain('await recargar()')
+  })
+
+  it('la papelera no se pinta en la galería sin handler', () => {
+    // Fotogaleria sólo pinta el botón si vino `onEliminar`: el evaluador y
+    // las pantallas públicas siguen viendo la galería de sólo lectura.
+    const galeria = fuente('../components/dashboard/Fotogaleria.tsx')
+    expect(galeria).toContain('{onEliminar ? (')
+    expect(galeria).toContain('aria-label="Eliminar foto"')
+    // El handler vive en la galería, no en la imagen: no se anida un button en otro.
+    expect(galeria).toContain('e.stopPropagation()')
+  })
+})

@@ -1019,6 +1019,16 @@ create policy fotos_select on public.fotos for select using (
 );
 drop policy if exists fotos_insert on public.fotos;
 create policy fotos_insert on public.fotos for insert with check (public.puede_responder(evaluacion_id, item_id));
+-- BORRAR una foto de una evaluación: sólo el Líder y sólo una que puede ver.
+-- Es el permiso del botón de «Eliminar» del DETALLE; el Evaluador no borra.
+drop policy if exists fotos_delete on public.fotos;
+create policy fotos_delete on public.fotos for delete using (
+  public.es_lider()
+  and exists (
+    select 1 from public.evaluaciones e
+    where e.id = evaluacion_id and public.puede_ver_evaluacion(e)
+  )
+);
 
 -- REALTIME ----------------------------------------------------------------------
 -- Publica respuestas para que el LIDER vea en vivo lo que los evaluadores registran.
@@ -1052,6 +1062,20 @@ create policy "evidencias_insert" on storage.objects for insert to authenticated
   bucket_id = 'evidencias'
   and exists (select 1 from public.profiles p where p.id = auth.uid() and p.activo and p.rol in ('EVALUADOR','LIDER'))
 );
+-- BORRAR el archivo de una foto de evidencia: sólo el Líder y sólo de una
+-- evaluación que puede ver (mismo corte `ev/<evaluacion>/...` que UPDATE).
+drop policy if exists "evidencias_delete" on storage.objects;
+create policy "evidencias_delete" on storage.objects for delete to authenticated
+  using (
+    bucket_id = 'evidencias'
+    and name like 'ev/%'
+    and public.es_lider()
+    and exists (
+      select 1 from public.evaluaciones e
+      where e.id::text = split_part(storage.objects.name, '/', 2)
+        and public.puede_ver_evaluacion(e)
+    )
+  );
 -- Marcar fotos a mano (FotoEditor) re-graba el MISMO path: es un UPDATE, y sin
 -- esta politica la marca volvia con "no tenes permiso". Solo quien puede VER la
 -- evaluacion toca su evidencia (ev/<evaluacion>/...), la misma regla con la que
@@ -4234,7 +4258,7 @@ create policy evaluaciones_update on public.evaluaciones for update using (publi
 drop policy if exists "evaluaciones_delete" on public.evaluaciones;
 create policy evaluaciones_delete on public.evaluaciones for delete using (public.es_lider());
 
--- public.fotos (2 polÃ­ticas)
+-- public.fotos (3 polÃ­ticas)
 alter table public.fotos enable row level security;
 drop policy if exists "fotos_select" on public.fotos;
 create policy fotos_select on public.fotos for select using (
@@ -4245,6 +4269,16 @@ create policy fotos_select on public.fotos for select using (
 );
 drop policy if exists "fotos_insert" on public.fotos;
 create policy fotos_insert on public.fotos for insert with check (public.puede_responder(evaluacion_id, item_id));
+-- BORRAR una foto de una evaluación: sólo el Líder y sólo una que puede ver.
+-- Es el permiso del botón de «Eliminar» del DETALLE; el Evaluador no borra.
+drop policy if exists "fotos_delete" on public.fotos;
+create policy fotos_delete on public.fotos for delete using (
+  public.es_lider()
+  and exists (
+    select 1 from public.evaluaciones e
+    where e.id = evaluacion_id and public.puede_ver_evaluacion(e)
+  )
+);
 
 -- public.incidencias (3 polÃ­ticas)
 alter table public.incidencias enable row level security;
@@ -4381,8 +4415,8 @@ create policy departamentos_centralizados_select on public.departamentos_central
 drop policy if exists "departamentos_centralizados_lider" on public.departamentos_centralizados;
 create policy departamentos_centralizados_lider on public.departamentos_centralizados for all using (public.es_lider()) with check (public.es_lider());
 
--- storage.objects (35 políticas: 11 distintas de fotos, cada una re-declarada
--- por el bloque que la trae y por `reactivar-politicas.sql` —7 de evidencias
+-- storage.objects (37 políticas: 12 distintas de fotos, cada una re-declarada
+-- por el bloque que la trae y por `reactivar-politicas.sql` —8 de evidencias
 -- e incidencias + 4 de la pre-entrega—, y 13 que sólo se declaran en su
 -- propio bloque: 3 de la Gran Cosecha (la página y las fotos de proyecto),
 -- 2 del menú, 2 de fotos de módulos, 4 de Acuerdos Comerciales y 2 de Cierres)
@@ -4394,6 +4428,20 @@ create policy "evidencias_insert" on storage.objects for insert to authenticated
   bucket_id = 'evidencias'
   and exists (select 1 from public.profiles p where p.id = auth.uid() and p.activo and p.rol in ('EVALUADOR','LIDER'))
 );
+-- BORRAR el archivo de una foto de evidencia: sólo el Líder y sólo de una
+-- evaluación que puede ver (mismo corte `ev/<evaluacion>/...` que UPDATE).
+drop policy if exists "evidencias_delete" on storage.objects;
+create policy "evidencias_delete" on storage.objects for delete to authenticated
+  using (
+    bucket_id = 'evidencias'
+    and name like 'ev/%'
+    and public.es_lider()
+    and exists (
+      select 1 from public.evaluaciones e
+      where e.id::text = split_part(storage.objects.name, '/', 2)
+        and public.puede_ver_evaluacion(e)
+    )
+  );
 -- Marcar fotos de evidencia (re-graba el mismo path): misma regla que arriba.
 drop policy if exists "evidencias_update" on storage.objects;
 create policy "evidencias_update" on storage.objects for update to authenticated
@@ -4913,7 +4961,7 @@ order by c.relrowsecurity, n.nspname || '.' || c.relname;
 -- ----------------------------------------------------------------------------
 -- 2) Las politicas del repo, una por fila
 -- ----------------------------------------------------------------------------
--- Si esta consulta NO devuelve filas, estan las 72. Cada fila que aparezca es
+-- Si esta consulta NO devuelve filas, estan las 74. Cada fila que aparezca es
 -- una politica que falta: se creo la tabla pero no su regla, y queda abierta o
 -- inaccesible segun el caso.
 with esperadas (politica, tabla) as (
@@ -4928,6 +4976,7 @@ with esperadas (politica, tabla) as (
     ('evaluaciones_insert', 'public.evaluaciones'),
     ('evaluaciones_select', 'public.evaluaciones'),
     ('evaluaciones_update', 'public.evaluaciones'),
+    ('fotos_delete', 'public.fotos'),
     ('fotos_insert', 'public.fotos'),
     ('fotos_select', 'public.fotos'),
     ('incidencias_insert', 'public.incidencias'),
@@ -4956,6 +5005,7 @@ with esperadas (politica, tabla) as (
     ('sucursal_opciones_select', 'public.sucursal_opciones'),
     ('sucursales_lider', 'public.sucursales'),
     ('sucursales_select', 'public.sucursales'),
+    ('evidencias_delete', 'storage.objects'),
     ('evidencias_insert', 'storage.objects'),
     ('evidencias_select', 'storage.objects'),
     ('evidencias_update', 'storage.objects'),

@@ -407,6 +407,43 @@ describe('schema.sql · corre limpio', () => {
   })
 })
 
+describe('schema.sql · borrar fotos desde el detalle (sólo Líder)', () => {
+  /**
+   * El Líder pide poder borrar fotos de una evaluación, pero SÓLO desde la
+   * vista de detalle. El botón es UX: el corte real son estas dos políticas
+   * —una por cada lado donde vive la foto (la tabla y el bucket)—.
+   */
+  const sql = fuente('../../supabase/schema.sql')
+
+  it('fotos_delete: sólo el Líder y sólo una evaluación que puede ver', () => {
+    expect(sql).toContain('create policy fotos_delete on public.fotos for delete using (')
+    expect(sql).toContain('public.es_lider()')
+    expect(sql).toContain('public.puede_ver_evaluacion(e)')
+    // Las DOS secciones del archivo (definición y reponer políticas).
+    expect(sql.match(/create policy fotos_delete on public\.fotos for delete/g)?.length).toBe(2)
+    // Y está en la consulta de verificación que revisa la base.
+    expect(sql).toContain("('fotos_delete', 'public.fotos')")
+  })
+
+  it('evidencias_delete: borra el ARCHIVO sólo en ev/<evaluacion>/... y sólo el Líder', () => {
+    expect(sql).toContain('create policy "evidencias_delete" on storage.objects for delete')
+    expect(sql).toContain("name like 'ev/%'")
+    expect(sql).toContain('public.es_lider()')
+    expect(sql).toContain('public.puede_ver_evaluacion(e)')
+    // Las DOS secciones del archivo.
+    expect(sql.match(/create policy "evidencias_delete"/g)?.length).toBe(2)
+    expect(sql).toContain("('evidencias_delete', 'storage.objects')")
+  })
+
+  it('el Evaluador no tiene delete: sólo SELECT e INSERT en fotos', () => {
+    // Si algún día se abre el delete al Evaluador, este test obliga a pensarlo
+    // en vez de que pase solo.
+    const deletes = sql.match(/create policy fotos_delete[\s\S]*?\);/g) ?? []
+    expect(deletes.length).toBe(2)
+    for (const d of deletes) expect(d).not.toContain('es_evaluador')
+  })
+})
+
 describe('schema.sql · marcar fotos que ya estan en el bucket', () => {
   const sql = fuente('../../supabase/schema.sql')
 
