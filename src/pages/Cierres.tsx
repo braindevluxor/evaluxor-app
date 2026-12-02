@@ -42,6 +42,11 @@ function fechaLocalDe(iso: string): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+/** `3116.707` → `3.116,71`: las unidades en negativo, sin símbolo. */
+function nUnidades(n: number): string {
+  return new Intl.NumberFormat('es-VE', { maximumFractionDigits: 2 }).format(n)
+}
+
 /**
  * Una celda de conteo de SKU en el desglose por sucursal.
  *
@@ -556,6 +561,9 @@ export function CierresPage() {
                   const numero = leerPorcentaje(crudo)
                   const aprobado = numero !== null && numero >= i.objetivo
                   const sinDeclarar = numero === null
+                  // Este punto NO se teclea: su % queda pegado al resultado
+                  // de la importación del CSV (ver `importarCsv`).
+                  const soloImportacion = i.clave === 'saldos_negativos'
                   const prom = promedios[i.clave]
                   const sucursalesDelPeriodo = prom?.sucursales ?? []
                   const desplegada = esAutomatico(i) && desplegado === i.clave
@@ -631,15 +639,31 @@ export function CierresPage() {
                               ) : null}
                             </div>
                             {csvImportado ? (
-                              <p
-                                className="text-[11px] leading-tight text-slate-500"
-                                title={`Importado el ${fechaCorta(csvImportado.creado)} · ${csvImportado.nombre}`}
-                              >
-                                <b className="font-bold text-slate-700">{csvImportado.r.rezagados}</b> de{' '}
-                                {csvImportado.r.conFecha} registros no cumplen
-                                {csvImportado.r.sinFecha > 0 ? ` · ${csvImportado.r.sinFecha} sin fecha` : ''} ·{' '}
-                                {fechaCorta(csvImportado.creado)}
-                              </p>
+                              <>
+                                <p
+                                  className="text-[11px] leading-tight text-slate-500"
+                                  title={`Importado el ${fechaCorta(csvImportado.creado)} · ${csvImportado.nombre}`}
+                                >
+                                  <b className="font-bold text-slate-700">{csvImportado.r.rezagados}</b> de{' '}
+                                  {csvImportado.r.conFecha} registros no cumplen
+                                  {csvImportado.r.sinFecha > 0 ? ` · ${csvImportado.r.sinFecha} sin fecha` : ''} ·{' '}
+                                  {fechaCorta(csvImportado.creado)}
+                                </p>
+                                {/* EL DESGLOSE POR LOCALIZACIÓN: SKU y
+                                    unidades en negativo, de la que más
+                                    debe a la que menos. */}
+                                {csvImportado.r.localizaciones.length ? (
+                                  <ul className="space-y-0.5">
+                                    {csvImportado.r.localizaciones.map((l) => (
+                                      <li key={l.localizacion} className="text-[11px] leading-tight text-slate-500">
+                                        <span className="font-semibold text-slate-600">{l.localizacion}</span>
+                                        {' · '}
+                                        {l.skus} SKU · {nUnidades(l.unidades)} unidades en negativo
+                                      </li>
+                                    ))}
+                                  </ul>
+                                ) : null}
+                              </>
                             ) : null}
                           </div>
                         ) : (
@@ -681,16 +705,21 @@ export function CierresPage() {
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {esAutomatico(i) ? (
-                          // Se declara SOLO con el promedio del período: no hay
-                          // campo que tipear (el valor guardado es el que lee
-                          // la nota y el que se congela al cerrar).
+                        {esAutomatico(i) || soloImportacion ? (
+                          // SIN campo que tipear: el valor sale del promedio
+                          // del período (automático) o del resultado de la
+                          // importación (saldos negativos) — es el que lee la
+                          // nota y el que se congela al cerrar.
                           <span
                             className={cn(
                               'text-xs font-bold tabular-nums',
                               crudo ? 'text-slate-800' : 'text-slate-400'
                             )}
-                            title={detalleAutomatico(i)}
+                            title={
+                              esAutomatico(i)
+                                ? detalleAutomatico(i)
+                                : 'Se declara sólo con la importación del CSV: no se edita a mano.'
+                            }
                           >
                             {crudo || '—'}
                           </span>

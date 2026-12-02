@@ -16,9 +16,9 @@ const CABECERA =
   'Localización;Proveedor;Artículo;Descripción;Estatus;Empaque;Cantidad en Mano;Inventario Neto;Cant. Tránsito;Cant. Reservada;Cant. Dev.;Cant. no Disponible;Cant. Recibida;Ult. Cant. Recibida;Departamento'
 
 /** Una fila en la posición exacta de la cabecera: cantidad en la 7ª, fecha en la 14ª. */
-function fila(cantidad: string, fecha: string): string {
+function fila(cantidad: string, fecha: string, localizacion = '001 Supermercados Luxor C.A. (Acacias)'): string {
   const c = new Array<string>(15).fill('0')
-  c[0] = '001 Supermercados Luxor C.A. (Acacias)'
+  c[0] = localizacion
   c[3] = 'Cuello De Pollo El Kg'
   c[4] = 'A'
   c[5] = '1'
@@ -33,9 +33,18 @@ function csv(...filas: string[]): string {
 }
 
 describe('saldosNegativosDelCsv', () => {
+  const ACACIAS = '001 Supermercados Luxor C.A. (Acacias)'
+
   it('todo procesado a tiempo → 100 %', () => {
     const r = saldosNegativosDelCsv(csv(fila('-2349,407', '28/11/2026'), fila('-1334', '1/12/2026')), HOY)
-    expect(r).toEqual({ negativos: 2, conFecha: 2, sinFecha: 0, rezagados: 0, porcentaje: 100 })
+    expect(r).toEqual({
+      negativos: 2,
+      conFecha: 2,
+      sinFecha: 0,
+      rezagados: 0,
+      porcentaje: 100,
+      localizaciones: [{ localizacion: ACACIAS, skus: 2, unidades: 3683.41 }]
+    })
   })
 
   it('al menos uno con MÁS de 3 días → 0 % (el punto es binario)', () => {
@@ -54,7 +63,14 @@ describe('saldosNegativosDelCsv', () => {
 
   it('los sin fecha quedan FUERA: no entran ni al total ni a los rezagados', () => {
     const r = saldosNegativosDelCsv(csv(fila('-767,3', ''), fila('-62,4', '1/12/2026')), HOY)
-    expect(r).toEqual({ negativos: 2, conFecha: 1, sinFecha: 1, rezagados: 0, porcentaje: 100 })
+    expect(r).toEqual({
+      negativos: 2,
+      conFecha: 1,
+      sinFecha: 1,
+      rezagados: 0,
+      porcentaje: 100,
+      localizaciones: [{ localizacion: ACACIAS, skus: 2, unidades: 829.7 }]
+    })
 
     // Y con uno rezagado entre los que sí tienen fecha, el punto es 0.
     const conRezago = saldosNegativosDelCsv(
@@ -70,7 +86,14 @@ describe('saldosNegativosDelCsv', () => {
 
   it('si nadie trae fecha no hay de dónde calcular → null', () => {
     const r = saldosNegativosDelCsv(csv(fila('-732,4', ''), fila('-154,8', '')), HOY)
-    expect(r).toEqual({ negativos: 2, conFecha: 0, sinFecha: 2, rezagados: 0, porcentaje: null })
+    expect(r).toEqual({
+      negativos: 2,
+      conFecha: 0,
+      sinFecha: 2,
+      rezagados: 0,
+      porcentaje: null,
+      localizaciones: [{ localizacion: ACACIAS, skus: 2, unidades: 887.2 }]
+    })
   })
 
   it('sólo los NEGATIVOS cuentan, y la coma decimal se lee', () => {
@@ -91,7 +114,33 @@ describe('saldosNegativosDelCsv', () => {
     const r = saldosNegativosDelCsv(texto, HOY)
     // 8/12/2025 está lejísimos del corte → rezagado; el segundo no tiene
     // fecha → fuera del cálculo. Con al menos uno rezagado, el punto es 0.
-    expect(r).toEqual({ negativos: 2, conFecha: 1, sinFecha: 1, rezagados: 1, porcentaje: 0 })
+    expect(r).toEqual({
+      negativos: 2,
+      conFecha: 1,
+      sinFecha: 1,
+      rezagados: 1,
+      porcentaje: 0,
+      localizaciones: [{ localizacion: '001 Supermercados Luxor C.A. (Acacias)', skus: 2, unidades: 3116.71 }]
+    })
+  })
+
+  it('desglosa por localización la cantidad de SKU y las unidades en negativo', () => {
+    const norte = '002 Supermercados Luxor C.A. (Norte)'
+    const r = saldosNegativosDelCsv(
+      csv(
+        fila('-10,5', '1/12/2026', ACACIAS), // con fecha
+        fila('-20', '', ACACIAS), // SIN fecha: igual cuenta en el desglose
+        fila('-300', '1/12/2026', norte),
+        fila('50', '1/12/2026', norte) // positivo: ni es negativo ni suma SKU
+      ),
+      HOY
+    )
+    expect(r.negativos).toBe(3)
+    // De la que MÁS unidades debe a la que menos.
+    expect(r.localizaciones).toEqual([
+      { localizacion: norte, skus: 1, unidades: 300 },
+      { localizacion: ACACIAS, skus: 2, unidades: 30.5 }
+    ])
   })
 
   it('si el archivo no es el esperado, falla con mensaje claro', () => {

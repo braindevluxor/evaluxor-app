@@ -204,6 +204,13 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('bg-primary px-2.5 py-1')
     expect(pagina).toContain('registros no cumplen')
     expect(pagina).toContain('Descargar')
+    // El % de este punto NO se teclea: queda pegado al resultado de la
+    // importación (mismo tratamiento visual que un punto automático).
+    expect(pagina).toContain('soloImportacion')
+    expect(pagina).toContain('no se edita a mano')
+    // Y la fila desglosa por LOCALIZACIÓN: SKU y unidades en negativo.
+    expect(csv).toContain('localizaciones')
+    expect(pagina).toContain('unidades en negativo')
     // El archivo queda en el bucket privado `cierres` y baja desde ahí.
     expect(datos).toContain("from('cierres')")
     expect(datos).toContain('subirCsvCierros')

@@ -29,6 +29,23 @@ export interface ResultadoSaldosNegativos {
   rezagados: number
   /** 100 si no hay rezagados, 0 si hay al menos uno; null = sin datos. */
   porcentaje: number | null
+  /**
+   * EL DESGLOSE POR LOCALIZACIÓN de los negativos —SKU (renglones) y la
+   * suma de sus unidades en valor absoluto—, de la que más debe a la que
+   * menos. Incluye los que no tienen fecha: la deuda es la misma, aunque
+   * no entre al cálculo del %.
+   */
+  localizaciones: LocalizacionSaldos[]
+}
+
+/** Los negativos de una localización del reporte. */
+export interface LocalizacionSaldos {
+  /** El texto tal cual de la columna «Localización». */
+  localizacion: string
+  /** Cuántos SKU de esa localización están en negativo. */
+  skus: number
+  /** Unidades en negativo, en valor absoluto (redondeada a 2 decimales). */
+  unidades: number
 }
 
 /** `8/12/2025` o `08/12/2025` → `2025-12-08`; null si no es una fecha. */
@@ -76,6 +93,9 @@ export function saldosNegativosDelCsv(texto: string, hoy: string): ResultadoSald
     const falta = colCantidad === -1 ? 'Cantidad en Mano' : 'Ult. Cant. Recibida'
     throw new Error(`El archivo no tiene la columna «${falta}»: usá el Reporte de disponibilidad de inventario.`)
   }
+  // El desglose es por ESTA columna; si el reporte no la trae, todo va a un
+  // solo grupo genérico en vez de romper la importación.
+  const colLocalizacion = cabecera.indexOf('Localización')
 
   // «Más de 3 días»: el corte es hoy MENOS 3 — el día exacto del corte
   // todavía cuenta como procesado a tiempo, el anterior ya no.
@@ -84,13 +104,24 @@ export function saldosNegativosDelCsv(texto: string, hoy: string): ResultadoSald
   let conFecha = 0
   let sinFecha = 0
   let rezagados = 0
+  const porLocalizacion = new Map<string, { skus: number; unidades: number }>()
 
   for (const linea of lineas.slice(1)) {
     const c = linea.split(';')
     // El reporte ya viene con negativos, pero el filtro es la regla: sólo
     // un saldo NEGATIVO puede ser «saldo negativo sin procesar».
-    if (!(numeroDe(c[colCantidad] ?? '') < 0)) continue
+    const cantidad = numeroDe(c[colCantidad] ?? '')
+    if (!(cantidad < 0)) continue
     negativos++
+    // EL DESGLOSE: cada negativo suma a su localización (aunque no tenga
+    // fecha — la deuda es la misma, aunque no entre al cálculo del %).
+    const nombre =
+      (colLocalizacion === -1 ? '' : c[colLocalizacion] ?? '').trim().replace(/^"|"$/g, '') || 'Sin localización'
+    const grupo = porLocalizacion.get(nombre) ?? { skus: 0, unidades: 0 }
+    grupo.skus += 1
+    grupo.unidades += Math.abs(cantidad)
+    porLocalizacion.set(nombre, grupo)
+
     const iso = isoDe(c[colFecha] ?? '')
     if (!iso) {
       sinFecha++
@@ -100,11 +131,21 @@ export function saldosNegativosDelCsv(texto: string, hoy: string): ResultadoSald
     if (iso < corte) rezagados++
   }
 
+  const localizaciones = [...porLocalizacion.entries()]
+    .map(([localizacion, g]) => ({
+      localizacion,
+      skus: g.skus,
+      // Redondeado acá para que el número que se pinta sea exacto.
+      unidades: Math.round(g.unidades * 100) / 100
+    }))
+    .sort((a, b) => b.unidades - a.unidades)
+
   return {
     negativos,
     conFecha,
     sinFecha,
     rezagados,
-    porcentaje: conFecha === 0 ? null : rezagados === 0 ? 100 : 0
+    porcentaje: conFecha === 0 ? null : rezagados === 0 ? 100 : 0,
+    localizaciones
   }
 }
