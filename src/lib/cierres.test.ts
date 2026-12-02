@@ -16,9 +16,9 @@ const sql = fuente('../../supabase/schema.sql')
 
 /** Tres puntos de mentira: 25 + 15 + 60 = 100. El primero es automático. */
 const indicadores: CierreIndicador[] = [
-  { id: 'i1', departamento: 'Inventario', clave: 'conciliacion', nombre: 'Conciliación', fuente: 'EVALUACION', modulo: 'Movimientos del Inventario en sucursal', item: 'Muestra de conciliación', peso: 25, objetivo: 95, orden: 1, activo: true },
-  { id: 'i2', departamento: 'Inventario', clave: 'saldos', nombre: 'Saldos negativos', fuente: 'CSV', modulo: null, item: null, peso: 15, objetivo: 100, orden: 2, activo: true },
-  { id: 'i3', departamento: 'Inventario', clave: 'botes', nombre: 'Botes', fuente: 'EVALUACION', modulo: null, item: null, peso: 60, objetivo: 95, orden: 3, activo: true }
+  { id: 'i1', departamento: 'Inventario', clave: 'conciliacion', nombre: 'Conciliación', fuente: 'EVALUACION', modulo: 'Movimientos del Inventario en sucursal', item: 'Muestra de conciliación', peso: 25, objetivo: 95, proporcional: false, orden: 1, activo: true },
+  { id: 'i2', departamento: 'Inventario', clave: 'saldos', nombre: 'Saldos negativos', fuente: 'CSV', modulo: null, item: null, peso: 15, objetivo: 100, proporcional: false, orden: 2, activo: true },
+  { id: 'i3', departamento: 'Inventario', clave: 'botes', nombre: 'Botes', fuente: 'EVALUACION', modulo: null, item: null, peso: 60, objetivo: 95, proporcional: false, orden: 3, activo: true }
 ]
 
 /** Los valores declarados, por CLAVE (que es como los guarda la pantalla). */
@@ -67,6 +67,25 @@ describe('cierres · la regla de la nota', () => {
     // Los inactivos no cuentan ni en la nota ni en la suma.
     const sinBotes = indicadores.map((i) => (i.clave === 'botes' ? { ...i, activo: false } : i))
     expect(notaDeCierre(sinBotes, {}).pesosTotal).toBe(40)
+  })
+
+  it('un punto PROPORCIONAL aporta peso × %/100, y sólo si llega al objetivo', () => {
+    // El caso de «Gestión de botes»: peso 9, objetivo 70.
+    const gestor = indicadores.map((i) =>
+      i.clave === 'botes' ? { ...i, nombre: 'Gestión de botes', peso: 9, objetivo: 70, proporcional: true } : i
+    )
+    const declarar = (botes: number) => notaDeCierre(gestor, { [gestor[2].id]: botes })
+
+    // 85% de un peso 9 → 7,65 (no el peso completo).
+    expect(declarar(85)).toMatchObject({ nota: 7.65, aprobados: 1 })
+    // En el objetivo exacto → 70% del peso.
+    expect(declarar(70).nota).toBe(6.3)
+    // Por debajo del objetivo → 0, igual que cualquier otro punto.
+    expect(declarar(69)).toMatchObject({ nota: 0, aprobados: 0 })
+    // Los demás siguen con la regla de siempre: un punto NO proporcional de
+    // peso 60 que llega aporta 60, no 60 × %/100.
+    const mixto = gestor.map((i) => (i.clave === 'conciliacion' ? i : i))
+    expect(notaDeCierre(mixto, { [mixto[0].id]: 100, [mixto[2].id]: 85 }).nota).toBe(25 + 7.65)
   })
 })
 

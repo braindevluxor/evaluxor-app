@@ -34,6 +34,13 @@ export interface CierreIndicador {
   peso: number
   /** % mínimo que hay que declarar para que apruebe. */
   objetivo: number
+  /**
+   * PUNTO PROPORCIONAL: en vez de aportar su peso COMPLETO al llegar al
+   * objetivo, aporta peso × %/100 —un peso 9 con 85% aporta 7,65—, y sólo
+   * si llega al objetivo (si no, 0). La MISMA regla vive en
+   * `cerrar_indicadores`; sólo la marcan los puntos que la necesitan.
+   */
+  proporcional: boolean
   orden: number
   activo: boolean
 }
@@ -69,6 +76,14 @@ export interface PromedioAutomatico {
    *  marcadas «No aplica» no cuentan (una tienda con dos evaluaciones y una
    *  sola con datos cuenta UNA). */
   evaluaciones: number
+  /**
+   * De qué tipo es el ítem que alimenta el punto: `CONCILIACION` (promedia
+   * Match / Total SKU y trae el desglose) o `CUMPLE_NO_CUMPLE` (cuenta las
+   * evaluaciones donde cumple; no hay SKU que desglosar). `null` = el ítem
+   * no está en el catálogo. Si la RPC no lo manda (versión vieja), la
+   * pantalla muestra el desglose como hasta ahora.
+   */
+  tipoItem: string | null
   /** Los SKU SUMADOS de todas las tiendas (los conteos sí se suman). */
   sku: SkuConciliacion
   /**
@@ -134,7 +149,10 @@ export function notaDeCierre(
       continue
     }
     if (valor >= i.objetivo) {
-      nota += Number(i.peso) || 0
+      // Los puntos PROPORCIONALES aportan peso × %/100 en vez del peso
+      // completo: un punto de peso 9 que saca 85% aporta 7,65. Si no llega
+      // al objetivo, 0 —igual que el resto.
+      nota += i.proporcional ? ((Number(i.peso) || 0) * valor) / 100 : Number(i.peso) || 0
       aprobados += 1
     }
   }
@@ -161,7 +179,7 @@ export async function listarDepartamentosCierre(): Promise<string[]> {
 export async function listarIndicadores(departamento: string): Promise<CierreIndicador[]> {
   const { data, error } = await supabase
     .from('cierre_indicador')
-    .select('id, departamento, clave, nombre, fuente, modulo, item, peso, objetivo, orden, activo')
+    .select('id, departamento, clave, nombre, fuente, modulo, item, peso, objetivo, proporcional, orden, activo')
     .eq('departamento', departamento)
     .eq('activo', true)
     .order('orden')

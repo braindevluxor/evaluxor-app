@@ -660,6 +660,11 @@ export function CierresPage() {
                   const imp = importes[i.clave]
                   const prom = promedios[i.clave]
                   const sucursalesDelPeriodo = prom?.sucursales ?? []
+                  // El desglose de SKU es SÓLO de conciliación: un punto
+                  // Cumple/No cumple (Gestión de botes) cuenta evaluaciones y
+                  // no tiene SKU que desglosar. Si la RPC no manda
+                  // `tipo_item` (versión vieja), se muestra como hasta ahora.
+                  const esConciliacion = (prom?.tipoItem ?? 'CONCILIACION') === 'CONCILIACION'
                   const desplegada = esAutomatico(i) && desplegado === i.clave
                   // El DESGLOSE del CSV importado, con el mismo estado (un
                   // detalle a la vez) y sólo si hay archivo.
@@ -895,11 +900,20 @@ export function CierresPage() {
                                     <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
                                       <th className="py-1 pr-4">Sucursal</th>
                                       <th className="py-1 pr-4 text-right">Evaluaciones con datos</th>
-                                      <th className="py-1 pr-4 text-right">SKU escaneados</th>
-                                      <th className="py-1 pr-4 text-right">Conciliados</th>
-                                      <th className="py-1 pr-4 text-right">Sobrantes</th>
-                                      <th className="py-1 pr-4 text-right">Faltantes</th>
-                                      <th className="py-1 pr-4 text-right">Conciliación</th>
+                                      {/* Las cuatro columnas de SKU son de CONCILIACIÓN: en
+                                          un punto Cumple/No cumple no hay SKU que contar,
+                                          y `tipo_item` es lo que lo dice. */}
+                                      {esConciliacion ? (
+                                        <>
+                                          <th className="py-1 pr-4 text-right">SKU escaneados</th>
+                                          <th className="py-1 pr-4 text-right">Conciliados</th>
+                                          <th className="py-1 pr-4 text-right">Sobrantes</th>
+                                          <th className="py-1 pr-4 text-right">Faltantes</th>
+                                        </>
+                                      ) : null}
+                                      <th className="py-1 pr-4 text-right">
+                                        {esConciliacion ? 'Conciliación' : '% que cumple'}
+                                      </th>
                                       <th className="py-1 text-right">Resultado</th>
                                     </tr>
                                   </thead>
@@ -916,10 +930,14 @@ export function CierresPage() {
                                       <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
                                         {prom?.evaluaciones ?? 0}
                                       </td>
-                                      {celdaSku(prom?.sku?.escaneados)}
-                                      {celdaSku(prom?.sku?.conciliados)}
-                                      {celdaSku(prom?.sku?.sobrantes)}
-                                      {celdaSku(prom?.sku?.faltantes)}
+                                      {esConciliacion ? (
+                                        <>
+                                          {celdaSku(prom?.sku?.escaneados)}
+                                          {celdaSku(prom?.sku?.conciliados)}
+                                          {celdaSku(prom?.sku?.sobrantes)}
+                                          {celdaSku(prom?.sku?.faltantes)}
+                                        </>
+                                      ) : null}
                                       <td className="py-1.5 pr-4 text-right font-black tabular-nums text-slate-900">
                                         {prom?.promedio ?? '—'}%
                                       </td>
@@ -942,10 +960,14 @@ export function CierresPage() {
                                           <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
                                             {s.evaluaciones}
                                           </td>
-                                          {celdaSku(s.sku?.escaneados)}
-                                          {celdaSku(s.sku?.conciliados)}
-                                          {celdaSku(s.sku?.sobrantes)}
-                                          {celdaSku(s.sku?.faltantes)}
+                                          {esConciliacion ? (
+                                            <>
+                                              {celdaSku(s.sku?.escaneados)}
+                                              {celdaSku(s.sku?.conciliados)}
+                                              {celdaSku(s.sku?.sobrantes)}
+                                              {celdaSku(s.sku?.faltantes)}
+                                            </>
+                                          ) : null}
                                           <td
                                             className={cn(
                                               'py-1.5 pr-4 text-right font-bold tabular-nums',
@@ -981,12 +1003,19 @@ export function CierresPage() {
                               si una tienda tiene dos evaluaciones y sólo una tiene datos, cuenta{' '}
                               <b>una</b>.
                             </p>
-                            <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-                              Los SKU se <b>suman</b> entre tiendas (no se promedian). Conciliados +
-                              sobrantes + faltantes puede dar menos que los escaneados: quedan los{' '}
-                              <b>sin datos</b> (sin número cargado) y los <b>No Match</b> (sin hablador),
-                              que no se pueden comparar.
-                            </p>
+                            {esConciliacion ? (
+                              <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                                Los SKU se <b>suman</b> entre tiendas (no se promedian). Conciliados +
+                                sobrantes + faltantes puede dar menos que los escaneados: quedan los{' '}
+                                <b>sin datos</b> (sin número cargado) y los <b>No Match</b> (sin
+                                hablador), que no se pueden comparar.
+                              </p>
+                            ) : (
+                              <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                                Este punto no se declara: cuenta las <b>evaluaciones con datos</b> donde
+                                el ítem <b>cumple</b> y promedia por sucursal —cada tienda pesa lo mismo—.
+                              </p>
+                            )}
                           </div>
                         </td>
                       </tr>

@@ -5972,6 +5972,11 @@ create table if not exists public.cierre_indicador (
 -- Va con el `alter idempotente` de siempre: la tabla ya puede existir.
 alter table public.cierre_indicador add column if not exists modulo text;
 alter table public.cierre_indicador add column if not exists item text;
+-- PUNTO QUE PAGA PROPORCIONAL: en vez de aportar su peso COMPLETO al llegar
+-- al objetivo, aporta peso × %/100 (un punto de peso 9 que saca 85% aporta
+-- 7,65). Lo usa `cerrar_indicadores` y la misma regla en `notaDeCierre`;
+-- sólo lo marcan los puntos que lo necesan, el resto sigue como siempre.
+alter table public.cierre_indicador add column if not exists proporcional boolean not null default false;
 
 create table if not exists public.cierre (
   id uuid primary key default gen_random_uuid(),
@@ -6140,7 +6145,12 @@ begin
   end if;
 
   -- LA NOTA: suma de los PESOS de los puntos aprobados (declarado >= objetivo).
-  select coalesce(sum(i.peso), 0) into v_nota
+  -- Los marcados como PROPORCIONALES aportan peso × %/100 en vez del peso
+  -- completo —un punto de peso 9 que saca 85% aporta 7,65—, y sólo si llegan
+  -- a su objetivo: por debajo, 0, igual que el resto.
+  select round(coalesce(sum(
+           case when i.proporcional then i.peso * v.porcentaje / 100
+                else i.peso end), 0), 2) into v_nota
     from public.cierre_indicador i
     join public.cierre_valor v on v.cierre_id = v_cierre_id and v.indicador_id = i.id
    where i.departamento = p_departamento
@@ -6230,6 +6240,31 @@ update public.cierre_indicador
    and clave = 'conciliacion_devoluciones'
    and modulo is null;
 
+-- GESTIÓN DE BOTES: el punto sale de un ítem CUMPLE/NO CUMPLE («Botes
+-- registrados», del mismo módulo) y cuenta las EVALUACIONES donde cumple:
+-- N = las que tienen datos del ítem y el % = las que cumplen / N. Paga
+-- PROPORCIONAL (peso × %/100) desde su objetivo de 70.
+--
+-- Los `where` hacen que la corrida no pise lo que ya se cambió a mano: el
+-- apuntado sólo se llena si sigue vacío, y el nombre/objetivo sólo se
+-- tocan si todavía están los de la semilla.
+update public.cierre_indicador
+   set modulo = 'Movimientos del Inventario en sucursal',
+       item = 'Botes registrados',
+       proporcional = true,
+       updated_at = now()
+ where departamento = 'Inventario'
+   and clave = 'conciliacion_botes'
+   and modulo is null;
+
+update public.cierre_indicador
+   set nombre = 'Gestión de botes',
+       objetivo = 70,
+       updated_at = now()
+ where departamento = 'Inventario'
+   and clave = 'conciliacion_botes'
+   and nombre = 'Conciliación de los botes';
+
 -- LOS PROMEDIOS DEL PERÍODO: para cada indicador que tenga módulo e ítem
 -- cargados, por qué sucursal y en total.
 --
@@ -6268,6 +6303,7 @@ declare
   v_promedio numeric := null;
   v_sucursales jsonb := '[]'::jsonb;
   v_sku jsonb := '{}'::jsonb;
+  v_tipo text := null;
 begin
   if not (public.es_lider() or public.es_evaluador()) then
     raise exception 'No tenés permiso para leer los indicadores.';
@@ -6284,20 +6320,23 @@ begin
        and modulo is not null
        and item is not null
   loop
-    -- El ítem, por su nombre DENTRO del módulo: si no está, no hay de dónde
+    -- ¿DE QUÉ TIPO ES EL ÍTEM? La regla de cálculo cambia: la CONCILIACIÓN
+    -- promedia (Match / Total SKU) y el CUMPLE/NO CUMPLE cuenta las
+    -- evaluaciones donde el ítem cumple. Si el ítem no está, no hay de dónde
     -- promediar y la pantalla lo dice (no se inventa un cero).
-    select count(*) into v_items
+    select count(*), max(i.tipo) into v_items, v_tipo
       from public.items i
       join public.modulos m on m.id = i.modulo_id
      where m.nombre = v_ind.modulo
        and i.texto = v_ind.item
-       and i.tipo = 'CONCILIACION'
+       and i.tipo in ('CONCILIACION', 'CUMPLE_NO_CUMPLE')
        and i.activo;
 
     if v_items = 0 then
       v_resultado := v_resultado || jsonb_build_object(
         v_ind.clave, jsonb_build_object(
           'promedio', null, 'items', 0, 'evaluaciones', 0,
+          'tipo_item', null,
           'sku', jsonb_build_object(
             'escaneados', 0, 'conciliados', 0, 'faltantes', 0,
             'sobrantes', 0, 'sinDatos', 0, 'noMatch', 0
@@ -6320,7 +6359,7 @@ begin
         join public.modulos m on m.id = i.modulo_id
        where m.nombre = v_ind.modulo
          and i.texto = v_ind.item
-         and i.tipo = 'CONCILIACION'
+         and i.tipo = v_tipo
          and i.activo
     ),
     productos as (
@@ -6332,6 +6371,24 @@ begin
          and jsonb_typeof(r.valor -> 'productos') = 'array'
          -- Un ítem marcado «No aplica» no aporta información del período.
          and not coalesce((r.valor ->> 'informativo')::boolean, false)
+    ),
+    -- CUMPLE/NO CUMPLE: un renglón por EVALUACIÓN, con1 si el ítem cumple.
+    -- Sólo cuenta lo respondido con un booleano: sin respuesta o a medias no
+    -- es «no cumple», es una evaluación SIN DATOS para este punto. Si el ítem
+    -- es de conciliación este CTE queda vacío (no hay `value` booleano), y al
+    -- revés `productos` queda vacío si es Cumple/No cumple: las dos reglas no
+    -- se pisan.
+    binarias as (
+      select b.evaluacion_id,
+             e.sucursal_id,
+             case when (b.valor ->> 'value')::boolean then 1 else 0 end as ok
+        from public.respuestas b
+        join public.evaluaciones e on e.id = b.evaluacion_id
+       where b.item_id in (select id from its)
+         and b.evaluacion_id in (select id from evs)
+         and b.instancia_id is null
+         and jsonb_typeof(b.valor -> 'value') = 'boolean'
+         and not coalesce((b.valor ->> 'informativo')::boolean, false)
     ),
     por_evaluacion as (
       select p.evaluacion_id,
@@ -6380,6 +6437,20 @@ begin
                    or jsonb_typeof(p.pro -> 'fisica') = 'number'
                    or coalesce((p.pro ->> 'sinHablador')::boolean, false) = true
               ) > 0
+      union all
+      -- CUMPLE/NO CUMPLE: una fila por evaluación, con1 si el ítem cumple.
+      -- `total` es 1, así que el promedio de la tienda es el % de SUS
+      -- evaluaciones donde cumple. Las cinco cubetas de SKU quedan en cero
+      -- (no hay SKU que contar) y la pantalla no las pinta para este tipo.
+      select b.evaluacion_id,
+             b.sucursal_id,
+             1 as total,
+             b.ok as ok,
+             0 as faltantes,
+             0 as sobrantes,
+             0 as sin_datos,
+             0 as no_match
+        from binarias b
     ),
     -- POR SUCURSAL: el promedio de cada tienda con su cantidad de
     -- evaluaciones y LOS SKU SUMADOS (los conteos sí se suman, no se
@@ -6449,11 +6520,24 @@ begin
       into v_promedio, v_evals, v_sku, v_sucursales
       from del_periodo d;
 
+    -- El desglose de SKU sólo tiene sentido para CONCILIACIÓN: en un ítem
+    -- Cumple/No cumple no hay SKU que contar (lo que se sumaría serían las
+    -- evaluaciones), así que se saca. La pantalla lo sabe por `tipo_item` y
+    -- no pinta esas columnas para este punto.
+    if v_tipo <> 'CONCILIACION' then
+      v_sku := null;
+      v_sucursales := coalesce((
+        select jsonb_agg(o - 'sku')
+          from jsonb_array_elements(v_sucursales) as o
+      ), '[]'::jsonb);
+    end if;
+
     v_resultado := v_resultado || jsonb_build_object(
       v_ind.clave, jsonb_build_object(
         'promedio', v_promedio,
         'items', v_items,
         'evaluaciones', coalesce(v_evals, 0),
+        'tipo_item', v_tipo,
         'sku', v_sku,
         'sucursales', v_sucursales
       )

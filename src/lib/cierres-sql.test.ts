@@ -433,6 +433,8 @@ describe('cierres-indicadores.sql · los promedios', () => {
   const EV_NO_APLICA = '00000000-0000-0000-0000-000000000e07'
   const SUC_A = '00000000-0000-0000-0000-00000000f001'
   const SUC_B = '00000000-0000-0000-0000-00000000f002'
+  // El ítem de «Gestión de botes»: CUMPLE/NO CUMPLE, no conciliación.
+  const ITEM_BOTES = '00000000-0000-0000-0000-00000000f003'
   const NOMBRE_ITEM = 'Muestra de conciliación del inventario "No Perecedero"'
   // El SEGUNDO punto automático: la conciliación de devoluciones, del mismo
   // módulo y con el mismo tipo — su propio ítem, «Devoluciones».
@@ -535,6 +537,8 @@ describe('cierres-indicadores.sql · los promedios', () => {
         // Las evaluaciones CON INFORMACIÓN de todo el período: 2 de Central
         // (las otras dos están en blanco / «No aplica») + 1 de Norte.
         evaluaciones: 3,
+        // De qué tipo es el ítem: manda el desglose de SKU.
+        tipo_item: 'CONCILIACION',
         // Los SKU, en cambio, se SUMAN entre tiendas: 4 + 2 escaneados,
         // 3 + 1 conciliados, 1 faltante, 1 No Match (el «sin hablador»).
         sku: {
@@ -584,6 +588,7 @@ describe('cierres-indicadores.sql · los promedios', () => {
         // Las dos evaluaciones CON datos del ítem (las de noviembre): la de
         // Central con 1 de 2 cuadrado y la de Norte con todo cuadrado.
         evaluaciones: 2,
+        tipo_item: 'CONCILIACION',
         sku: { escaneados: 3, conciliados: 2, faltantes: 1, sobrantes: 0, sinDatos: 0, noMatch: 0 },
         // El PROMEDIO DE LA LISTA: (50 + 100) / 2 = 75 — misma regla que el
         // punto de inventario, que sigue intacto con SU ítem. La lista viene
@@ -656,8 +661,58 @@ describe('cierres-indicadores.sql · los promedios', () => {
         promedio: null,
         items: 0,
         evaluaciones: 0,
+        tipo_item: null,
         sku: { escaneados: 0, conciliados: 0, faltantes: 0, sobrantes: 0, sinDatos: 0, noMatch: 0 },
         sucursales: []
+      })
+    })
+  })
+
+  it('Gestión de botes cuenta las EVALUACIONES donde el ítem cumple (CUMPLE/NO CUMPLE)', async () => {
+    // El ítem es de tipo CUMPLE/NO CUMPLE, no de conciliación: N = las
+    // evaluaciones con datos y el % = las que cumplen / N. La semilla ya
+    // apuntó `conciliacion_botes` a este ítem, así que sólo hay que crearlo
+    // y responderlo.
+    await db.query(
+      `insert into public.items (id, modulo_id, tipo, texto) values ($1, $2, 'CUMPLE_NO_CUMPLE', 'Botes registrados')`,
+      [ITEM_BOTES, MODULO]
+    )
+    // De las cuatro evaluaciones de noviembre, DOS responden: una cumple y
+    // la otra no. Las otras no tienen datos de este ítem y no cuentan en N.
+    await db.query(
+      `insert into public.respuestas (evaluacion_id, item_id, valor) values
+         ($1, $2, '{"value": true}'),
+         ($3, $2, '{"value": false}')`,
+      [EV_NOV_1, ITEM_BOTES, EV_NOV_2]
+    )
+
+    await conRol(EVALUADOR, async () => {
+      const r = await db.query<{
+        r: Record<
+          string,
+          {
+            promedio: number | null
+            items: number
+            evaluaciones: number
+            tipo_item: string | null
+            sku: unknown
+            sucursales: unknown[]
+          }
+        >
+      }>(`select public.cierre_promedios($1, $2) as r`, [PERIODO, DEPTO])
+      expect(r.rows[0].r.conciliacion_botes).toEqual({
+        // (100 + 0) / 2 = 50: el PROMEDIO DE LA LISTA, la misma regla que el
+        // resto de los puntos — pero acá el % es de EVALUACIONES donde cumple.
+        promedio: 50,
+        items: 1,
+        evaluaciones: 2,
+        tipo_item: 'CUMPLE_NO_CUMPLE',
+        // Sin SKU que desglosar: la pantalla no pinta esas columnas.
+        sku: null,
+        sucursales: [
+          { id: SUC_A, sucursal: 'Luxor Central', promedio: 100, evaluaciones: 1 },
+          { id: SUC_B, sucursal: 'Luxor Norte', promedio: 0, evaluaciones: 1 }
+        ]
       })
     })
   })
