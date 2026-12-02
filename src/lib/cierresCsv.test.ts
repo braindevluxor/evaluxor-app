@@ -273,9 +273,9 @@ describe('transferenciasAbiertasDelCsv', () => {
     'Localizacion Origen;Localizacion Destino;Fecha Solicitud;Fecha Hábíl;Fecha Recepción;Fecha De Envío;N° Recepción;N° Transferencia;Artículo;Descripción del Artículo;Departamento;Categoría;Subcategoría;Unidades por empaque;Cantidad Solicitada;Cantidad empacada;Cantidad Recibida ;Diferencia;Tipo De Operación;Motivo;Costo Unitario;Costo Total;Tasa;Aprobado Por'
 
   /** Una fila completa: la recepción va en la 5ª columna. */
-  function fila(recepcion: string): string {
+  function fila(recepcion: string, origen = '002 Supermercado Casa San Juan C.A.'): string {
     const c = new Array<string>(24).fill('0')
-    c[0] = '002 Supermercado Casa San Juan C.A.'
+    c[0] = origen
     c[1] = '003 Supermercados Luxor, C.A. (Sta. Rita)'
     c[2] = '9/11/2026'
     c[3] = '9/11/2026'
@@ -288,12 +288,43 @@ describe('transferenciasAbiertasDelCsv', () => {
   it('TODA fila con Fecha Recepción vacía es falta (binario)', () => {
     const texto = [CABECERA, fila(''), fila('9/11/2026'), fila('')].join('\n')
     const r = transferenciasAbiertasDelCsv(texto)
-    expect(r).toEqual({ filas: 3, recibidas: 1, faltas: 2, porcentaje: 0 })
+    expect(r).toEqual({
+      filas: 3,
+      recibidas: 1,
+      faltas: 2,
+      porcentaje: 0,
+      sucursales: [{ sucursal: '002 Supermercado Casa San Juan C.A.', filas: 3, recibidas: 1, faltas: 2 }]
+    })
   })
 
   it('ninguna falta → 100 %', () => {
     const r = transferenciasAbiertasDelCsv([CABECERA, fila('9/11/2026'), fila('10/11/2026')].join('\n'))
-    expect(r).toEqual({ filas: 2, recibidas: 2, faltas: 0, porcentaje: 100 })
+    expect(r).toEqual({
+      filas: 2,
+      recibidas: 2,
+      faltas: 0,
+      porcentaje: 100,
+      sucursales: [{ sucursal: '002 Supermercado Casa San Juan C.A.', filas: 2, recibidas: 2, faltas: 0 }]
+    })
+  })
+
+  it('desglosa por Localizacion Origen, de la que más faltas tiene', () => {
+    const sanJuan = '002 Supermercado Casa San Juan C.A.'
+    const circulo = '009 Supermercado Luxor C.A. (Circulo Militar)'
+    const texto = [
+      CABECERA,
+      fila('', sanJuan),
+      fila('', sanJuan),
+      fila('9/11/2026', sanJuan),
+      fila('', circulo),
+      fila('9/11/2026', circulo)
+    ].join('\n')
+    const r = transferenciasAbiertasDelCsv(texto)
+    expect(r.sucursales).toEqual([
+      // San Juan tiene más faltas (2) y va primero; en empate manda más filas.
+      { sucursal: sanJuan, filas: 3, recibidas: 1, faltas: 2 },
+      { sucursal: circulo, filas: 2, recibidas: 1, faltas: 1 }
+    ])
   })
 
   it('sin filas (o sólo continuaciones) no inventa un número', () => {
@@ -301,7 +332,8 @@ describe('transferenciasAbiertasDelCsv', () => {
       filas: 0,
       recibidas: 0,
       faltas: 0,
-      porcentaje: null
+      porcentaje: null,
+      sucursales: []
     })
     // Una línea partida (menos columnas que la cabecera) no es una fila.
     expect(transferenciasAbiertasDelCsv([CABECERA, '002;003'].join('\n')).filas).toBe(0)
@@ -311,6 +343,9 @@ describe('transferenciasAbiertasDelCsv', () => {
     expect(() => transferenciasAbiertasDelCsv('')).toThrow(/vacío/)
     expect(() => transferenciasAbiertasDelCsv('Localizacion Origen;Destino\nX;Y')).toThrow(
       /no tiene la columna «Fecha Recepción»/
+    )
+    expect(() => transferenciasAbiertasDelCsv('Fecha Recepción;Destino\n;X')).toThrow(
+      /no tiene la columna «Localizacion Origen»/
     )
   })
 })

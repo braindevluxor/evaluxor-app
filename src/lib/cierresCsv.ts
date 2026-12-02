@@ -328,6 +328,20 @@ export interface ResultadoTransferencias {
   faltas: number
   /** 100 si no hay faltas, 0 si hay al menos una; null = sin datos. */
   porcentaje: number | null
+  /** El MISMO conteo partido por «Localizacion Origen», de la que más falta. */
+  sucursales: SucursalTransferencias[]
+}
+
+/** Las transferencias de una sucursal de origen. */
+export interface SucursalTransferencias {
+  /** El texto tal cual de la columna «Localizacion Origen». */
+  sucursal: string
+  /** Filas de esa sucursal. */
+  filas: number
+  /** Con «Fecha Recepción». */
+  recibidas: number
+  /** Sin «Fecha Recepción»: las faltas. */
+  faltas: number
 }
 
 /**
@@ -352,17 +366,43 @@ export function transferenciasAbiertasDelCsv(texto: string): ResultadoTransferen
       'El archivo no tiene la columna «Fecha Recepción»: usá el reporte de Transferencias y devoluciones sucursales.'
     )
   }
+  const colOrigen = cabecera.findIndex((h) => h.includes('Localizacion Origen'))
+  if (colOrigen === -1) {
+    throw new Error(
+      'El archivo no tiene la columna «Localizacion Origen»: usá el reporte de Transferencias y devoluciones sucursales.'
+    )
+  }
 
   let filas = 0
   let recibidas = 0
   let faltas = 0
+  const porOrigen = new Map<string, { filas: number; recibidas: number; faltas: number }>()
   for (let i = 1; i < lineas.length; i++) {
     const c = lineas[i].split(';')
     if (c.length !== cabecera.length) continue
     filas++
-    if ((c[colRecepcion] ?? '').trim() === '') faltas++
-    else recibidas++
+    const sucursal = (c[colOrigen] ?? '').trim() || 'Sin sucursal'
+    const grupo = porOrigen.get(sucursal) ?? { filas: 0, recibidas: 0, faltas: 0 }
+    grupo.filas++
+    if ((c[colRecepcion] ?? '').trim() === '') {
+      faltas++
+      grupo.faltas++
+    } else {
+      recibidas++
+      grupo.recibidas++
+    }
+    porOrigen.set(sucursal, grupo)
   }
 
-  return { filas, recibidas, faltas, porcentaje: filas === 0 ? null : faltas === 0 ? 100 : 0 }
+  const sucursales = [...porOrigen.entries()]
+    .map(([sucursal, g]) => ({ sucursal, ...g }))
+    .sort((a, b) => b.faltas - a.faltas || b.filas - a.filas)
+
+  return {
+    filas,
+    recibidas,
+    faltas,
+    porcentaje: filas === 0 ? null : faltas === 0 ? 100 : 0,
+    sucursales
+  }
 }

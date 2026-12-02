@@ -641,10 +641,8 @@ export function CierresPage() {
                   const sucursalesDelPeriodo = prom?.sucursales ?? []
                   const desplegada = esAutomatico(i) && desplegado === i.clave
                   // El DESGLOSE del CSV importado, con el mismo estado (un
-                  // detalle a la vez), sólo si hay archivo y el punto TRAE
-                  // desplegable (transferencias no tiene).
-                  const desplegadoImportacion =
-                    importable && !!imp && imp.tipo !== 'transferencias' && desplegado === i.clave
+                  // detalle a la vez) y sólo si hay archivo.
+                  const desplegadoImportacion = importable && !!imp && desplegado === i.clave
                   const totalUnidades =
                     imp?.tipo === 'saldos'
                       ? Math.round(imp.r.localizaciones.reduce((s, l) => s + l.unidades, 0) * 100) / 100
@@ -658,9 +656,8 @@ export function CierresPage() {
                         <span className="block font-semibold text-slate-800">{i.nombre}</span>
                         {/* DEPLEGABLE del desglose: el mismo modelo del
                             «Por sucursal» de las conciliaciones — un botón
-                            en la fila y la tabla debajo. Sólo para los
-                            puntos que TRAEN desglose. */}
-                        {importable && imp && imp.tipo !== 'transferencias' ? (
+                            en la fila y la tabla debajo. */}
+                        {importable && imp ? (
                           <button
                             type="button"
                             onClick={() => setDesplegado((d) => (d === i.clave ? null : i.clave))}
@@ -1082,7 +1079,7 @@ export function CierresPage() {
                               Las localizaciones van de la que más unidades debe a la que menos.
                             </p>
                               </>
-                            ) : (
+                            ) : imp.tipo === 'devoluciones' ? (
                               <>
                                 <div className="-mx-1 overflow-x-auto px-1">
                                   <table className="w-full min-w-[640px] text-xs">
@@ -1169,6 +1166,83 @@ export function CierresPage() {
                                   <b>último día del período</b>. El punto es <b>binario</b>: 100 % sólo si en
                                   el total no hay ninguna vencida. Las sucursales van de la que más vencidas
                                   tiene a la que menos.
+                                </p>
+                              </>
+                            ) : (
+                              <>
+                                <div className="-mx-1 overflow-x-auto px-1">
+                                  <table className="w-full min-w-[560px] text-xs">
+                                    <thead>
+                                      <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+                                        <th className="py-1 pr-4">Sucursal origen</th>
+                                        <th className="py-1 pr-4 text-right">Filas</th>
+                                        <th className="py-1 pr-4 text-right">Sin fecha de recepción</th>
+                                        <th className="py-1 pr-4 text-right">Con fecha</th>
+                                        <th className="py-1 text-right">Resultado</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {/* EL TOTAL: los MISMOS números que
+                                          muestra la línea de la fila. */}
+                                      <tr className="border-b-2 border-slate-300">
+                                        <td className="py-1.5 pr-4 font-black text-slate-900">
+                                          Total del período
+                                        </td>
+                                        <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                          {imp.r.filas}
+                                        </td>
+                                        <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                          {imp.r.faltas}
+                                        </td>
+                                        <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                          {imp.r.recibidas}
+                                        </td>
+                                        <td className="py-1.5 text-right">
+                                          {imp.r.porcentaje === null ? (
+                                            <Badge color={0}>Sin datos</Badge>
+                                          ) : imp.r.porcentaje >= i.objetivo ? (
+                                            <Badge color={2}>Aprueba</Badge>
+                                          ) : (
+                                            <Badge color={4}>No aprueba</Badge>
+                                          )}
+                                        </td>
+                                      </tr>
+                                      {imp.r.sucursales.map((s) => (
+                                        <tr key={s.sucursal} className="border-t border-slate-100">
+                                          <td className="py-1.5 pr-4 font-semibold text-slate-700">
+                                            {s.sucursal}
+                                          </td>
+                                          <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                            {s.filas}
+                                          </td>
+                                          <td
+                                            className={cn(
+                                              'py-1.5 pr-4 text-right font-bold tabular-nums',
+                                              s.faltas === 0 ? 'text-emerald-600' : 'text-red-600'
+                                            )}
+                                          >
+                                            {s.faltas}
+                                          </td>
+                                          <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                            {s.recibidas}
+                                          </td>
+                                          <td className="py-1.5 text-right">
+                                            {s.faltas === 0 ? (
+                                              <Badge color={2}>Aprueba</Badge>
+                                            ) : (
+                                              <Badge color={4}>No aprueba</Badge>
+                                            )}
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                                <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                                  Cada <b>fila</b> es un renglón de la transferencia; <b>sin fecha de
+                                  recepción</b> = transferencia abierta, una <b>falta</b>. El punto es{' '}
+                                  <b>binario</b>: 100 % sólo si en el total no hay ninguna falta. Las
+                                  sucursales van de la que más faltas tiene a la que menos.
                                 </p>
                               </>
                             )}

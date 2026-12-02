@@ -253,7 +253,12 @@ describe('cierres · dónde vive', () => {
     const csv = fuente('./cierresCsv.ts')
     expect(csv).toContain("'Fecha Recepción'")
     expect(csv).toContain('faltas === 0 ? 100 : 0')
-    // Este punto NO trae desplegable: sólo la línea de resultado.
     expect(csv).toContain('porcentaje: filas === 0 ? null : faltas === 0 ? 100 : 0')
+    // Y el DESGLOSE por «Localizacion Origen» — la misma máquina
+    // desplegable de los otros dos puntos.
+    expect(csv).toContain("'Localizacion Origen'")
+    expect(csv).toContain('SucursalTransferencias')
+    expect(pagina).toContain('Por sucursal')
+    expect(pagina).toContain('Sin fecha de recepción')
   })
 })
