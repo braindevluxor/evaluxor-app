@@ -481,9 +481,17 @@ export function ItemsPage() {
                 setBorrando(true)
                 setError('')
                 try {
-                  await eliminarItem(aBorrar.id)
+                  const resultado = await eliminarItem(aBorrar.id)
                   setABorrar(null)
                   await cargar()
+                  // Con respuestas no se borra: se desactiva, y eso se cuenta
+                  // — el usuario tiene que saber que el ítem sigue ahí.
+                  if (resultado === 'desactivado') {
+                    avisar(
+                      'Este ítem ya tiene respuestas en evaluaciones: se desactivó en vez de borrarlo, para no perder lo contestado.',
+                      'aviso'
+                    )
+                  }
                 } catch (e) {
                   setError(mensajeError(e, 'No se pudo eliminar el ítem.'))
                   setABorrar(null)

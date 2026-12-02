@@ -29,14 +29,20 @@ function fnUpsert(): string {
 }
 
 const DDL = `
-  -- Espejo mínimo: sólo lo que la función toca —la tabla y los DOS índices
-  -- parciales que el "on conflict ... where" tiene que inferir—. Sin RLS:
+  -- Espejo mínimo: sólo lo que la función toca —la tabla, los DOS índices
+  -- parciales que el "on conflict ... where" tiene que inferir, y items,
+  -- de donde la función toma el TIPO con el que se contestó. Sin RLS:
   -- la guarda es de datos, no de permisos (eso lo cubre permisos-sql).
+  create table public.items (
+    id uuid primary key,
+    tipo text not null default 'CHECKLIST'
+  );
   create table public.respuestas (
     id uuid primary key default gen_random_uuid(),
     evaluacion_id uuid not null,
     item_id uuid not null,
     instancia_id uuid,
+    tipo text,
     valor jsonb not null default 'null'::jsonb,
     respondido_por uuid,
     created_at timestamptz not null default now()
@@ -58,6 +64,8 @@ let db: PGlite
 beforeAll(async () => {
   db = new PGlite()
   await db.exec(DDL)
+  // El ítem del que la función toma el TIPO con el que se contesta.
+  await db.exec(`insert into public.items (id, tipo) values ('${ITEM}', 'CHECKLIST')`)
   await db.exec(fnUpsert())
   await db.exec(fnUpsert())
 })
@@ -130,5 +138,50 @@ describe('upsert_respuestas · la guarda de cambios', () => {
     expect(await xminDe(INSTANCIA)).toBe(antes)
     await upsert({ ...conInstancia, valor: { p: 2 } })
     expect(await xminDe(INSTANCIA)).not.toBe(antes)
+  })
+})
+
+/**
+ * EL TIPO CON EL QUE SE CONTESTÓ, guardado en la propia respuesta.
+ *
+ * `items.tipo` es UNA fila compartida por todas las evaluaciones: cambiarle
+ * el tipo a un ítem ya creado dejaba las respuestas viejas con un valor que
+ * el tipo nuevo no sabía leer y la pantalla las mostraba vacías — parecía
+ * que se había borrado todo, cuando los datos seguían ahí.
+ */
+describe('upsert_respuestas · el tipo con el que se contestó', () => {
+  /** El tipo guardado en la respuesta directa del ítem. */
+  async function tipoDeRespuesta(): Promise<string | null> {
+    const r = await db.query<{ tipo: string | null }>(
+      `select tipo from public.respuestas
+        where evaluacion_id = '${EVAL}' and item_id = '${ITEM}' and instancia_id is null`
+    )
+    return r.rows[0]?.tipo ?? null
+  }
+
+  it('al insertar guarda el tipo del ítem', async () => {
+    expect(await tipoDeRespuesta()).toBe('CHECKLIST')
+  })
+
+  it('cambiar el tipo del ítem NO toca la respuesta vieja', async () => {
+    // El caso real: alguien cambia el tipo del ítem en Configuración.
+    await db.query(`update public.items set tipo = 'CONCILIACION' where id = '${ITEM}'`)
+    expect(await tipoDeRespuesta()).toBe('CHECKLIST')
+  })
+
+  it('un guardado que no cambió nada tampoco refresca el tipo', async () => {
+    // Misma guarda de siempre: el lote llega igual, la fila no se toca
+    // (ni el valor ni el tipo), así que no hay evento de realtime.
+    const antes = await xminDe(null)
+    await upsert(directa({ v: 2 }, USER_B))
+    expect(await xminDe(null)).toBe(antes)
+    expect(await tipoDeRespuesta()).toBe('CHECKLIST')
+  })
+
+  it('cuando la respuesta CAMBIA, el tipo se refresca al del ítem', async () => {
+    // El evaluador contestó de nuevo, ya con el tipo nuevo: su respuesta es
+    // del tipo nuevo y así queda guardada.
+    await upsert(directa({ v: 3 }, USER_B))
+    expect(await tipoDeRespuesta()).toBe('CONCILIACION')
   })
 })

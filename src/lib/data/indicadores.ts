@@ -181,7 +181,21 @@ export async function obtenerEvaluacion(id: string): Promise<DetalleEvaluacion |
     supabase.from('instancias_grupo').select('*').eq('evaluacion_id', id).order('orden')
   ])
 
-  const items = (itemsResp ?? []) as Item[]
+  // EL TIPO CON EL QUE SE CONTESTÓ. `items.tipo` es UNA fila compartida por
+  // todas las evaluaciones: si alguien cambia el tipo de un ítem ya creado,
+  // las respuestas viejas quedan con un valor que el tipo nuevo no sabe
+  // leer y la pantalla las mostraba vacías — parecía que se había borrado
+  // todo, cuando los datos seguían ahí. Cada respuesta se lee con el tipo
+  // con el que se contestó; `tipo` null (filas anteriores a este campo)
+  // manda el del ítem, como hasta ahora.
+  const tipoContestado = new Map<string, string>()
+  for (const r of (resp.data ?? []) as { item_id: string; tipo?: string | null }[]) {
+    if (r.tipo) tipoContestado.set(r.item_id, r.tipo)
+  }
+  const items = ((itemsResp ?? []) as Item[]).map((it) => {
+    const t = tipoContestado.get(it.id)
+    return t && t !== it.tipo ? { ...it, tipo: t as TipoItem } : it
+  })
   const modulos = ((mods.data ?? []) as Modulo[]).filter((m) => items.some((i) => i.modulo_id === m.id))
 
   return {

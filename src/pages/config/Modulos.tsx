@@ -9,6 +9,7 @@ import { IconoModulo } from '../../components/IconoModulo'
 import { ICONOS_MODULO } from '../../lib/iconosModulo'
 import { useAuth } from '../../context/AuthContext'
 import { puedeConfigurar } from '../../lib/roles'
+import { avisar } from '../../lib/aviso'
 
 export function ModulosPage() {
   const { profile, accesos } = useAuth()
@@ -207,10 +208,18 @@ export function ModulosPage() {
               onClick={async () => {
                 if (!aBorrar) return
                 setBorrando(true)
-                await eliminarModulo(aBorrar.id)
-                setBorrando(false)
-                setABorrar(null)
-                await cargar()
+                try {
+                  await eliminarModulo(aBorrar.id)
+                  setABorrar(null)
+                  await cargar()
+                } catch (e) {
+                  // Un módulo con respuestas no se borra (`on delete restrict`
+                  // en `respuestas.item_id`): se explica, en vez de dejar el
+                  // error crudo de la base o el botón trabado.
+                  avisar(e instanceof Error ? e.message : 'No se pudo eliminar el módulo.', 'error')
+                } finally {
+                  setBorrando(false)
+                }
               }}
             >
               {borrando ? 'Eliminando…' : 'Eliminar módulo'}

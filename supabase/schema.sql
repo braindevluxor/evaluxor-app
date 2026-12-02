@@ -643,6 +643,41 @@ create index if not exists idx_fotos_evaluacion on public.fotos(evaluacion_id);
 alter table public.respuestas add column if not exists instancia_id uuid references public.instancias_grupo(id) on delete cascade;
 alter table public.respuestas drop constraint if exists respuestas_evaluacion_id_item_id_key;
 alter table public.fotos add column if not exists instancia_id uuid references public.instancias_grupo(id) on delete cascade;
+
+-- EL TIPO CON EL QUE SE CONTESTÓ, guardado en la propia respuesta.
+--
+-- POR QUÉ EXISTE: `items.tipo` es UNA fila compartida por todas las
+-- evaluaciones, así que cambiarle el tipo a un ítem ya creado rompía las
+-- viejas —los datos seguían en `respuestas`, pero la pantalla los leía con
+-- el tipo nuevo y no sabía interpretarlos: parecía que se había borrado
+-- todo. Con el tipo guardado por respuesta, cada evaluación se lee con el
+-- con el que se contestó.
+--
+-- `null` = se toma el del ítem (las respuestas anteriores a este cambio);
+-- el UPDATE de abajo lo llena con el de HOY, y sólo una vez —es
+-- idempotente, el `where tipo is null` no vuelve a tocar nada—.
+alter table public.respuestas add column if not exists tipo text;
+update public.respuestas r
+   set tipo = i.tipo
+  from public.items i
+ where i.id = r.item_id
+   and r.tipo is null;
+
+-- NO SE BORRA UN ÍTEM QUE YA TIENE RESPUESTAS.
+--
+-- `respuestas.item_id` venía con `on delete cascade`: borrar el ítem se
+-- llevaba lo contestado en TODAS las evaluaciones —y un módulo entero, por
+-- la cascada `modulos` → `items` → `respuestas`—, para siempre. Con
+-- `restrict` el borrado se NIEGA en la base, sin depender de quién lo
+-- intente ni de qué pueda leer su RLS.
+--
+-- Lo que queda es DESACTIVAR el ítem: el detalle de la evaluación trae los
+-- ítems por sus respuestas y NO filtra por `activo`, así que las
+-- evaluaciones viejas siguen mostrándolo igual, y en las nuevas ya no entra
+-- (el catálogo sí filtra).
+alter table public.respuestas drop constraint if exists respuestas_item_id_fkey;
+alter table public.respuestas add constraint respuestas_item_id_fkey
+  foreign key (item_id) references public.items(id) on delete restrict;
 -- La migraciÃ³n anterior a un Ãºnico Ã­ndice `NULLS NOT DISTINCT` no funciona en
 -- todas las versiones de Postgres (no se infiere en ON CONFLICT). Se revierte al
 -- estado correcto: dos Ã­ndices parciales que sÃ­ se infieren declarando su
@@ -676,17 +711,30 @@ declare
 begin
   for r in select jsonb_array_elements(rows) loop
     if (r->>'instancia_id') is null then
-      insert into public.respuestas (evaluacion_id, item_id, valor, respondido_por)
-      values ((r->>'evaluacion_id')::uuid, (r->>'item_id')::uuid, r->'valor', (r->>'respondido_por')::uuid)
+      -- El `tipo` se toma DEL ÍTEM en el momento de contestar: es el que
+      -- después usa la pantalla para leer esa respuesta, aunque a alguien le
+      -- cambie el tipo del ítem más adelante. En el `do update` sólo se
+      -- refresca cuando algo cambió de verdad (misma guarda de siempre): si
+      -- el lote llega igual, la fila no se toca y no manda eventos de realtime.
+      insert into public.respuestas (evaluacion_id, item_id, tipo, valor, respondido_por)
+      values ((r->>'evaluacion_id')::uuid, (r->>'item_id')::uuid,
+              (select i.tipo from public.items i where i.id = (r->>'item_id')::uuid),
+              r->'valor', (r->>'respondido_por')::uuid)
       on conflict (evaluacion_id, item_id) where instancia_id is null
-      do update set valor = excluded.valor, respondido_por = excluded.respondido_por
+      do update set valor = excluded.valor,
+                    respondido_por = excluded.respondido_por,
+                    tipo = excluded.tipo
       where respuestas.valor is distinct from excluded.valor
          or respuestas.respondido_por is distinct from excluded.respondido_por;
     else
-      insert into public.respuestas (evaluacion_id, item_id, instancia_id, valor, respondido_por)
-      values ((r->>'evaluacion_id')::uuid, (r->>'item_id')::uuid, (r->>'instancia_id')::uuid, r->'valor', (r->>'respondido_por')::uuid)
+      insert into public.respuestas (evaluacion_id, item_id, instancia_id, tipo, valor, respondido_por)
+      values ((r->>'evaluacion_id')::uuid, (r->>'item_id')::uuid, (r->>'instancia_id')::uuid,
+              (select i.tipo from public.items i where i.id = (r->>'item_id')::uuid),
+              r->'valor', (r->>'respondido_por')::uuid)
       on conflict (evaluacion_id, item_id, instancia_id) where instancia_id is not null
-      do update set valor = excluded.valor, respondido_por = excluded.respondido_por
+      do update set valor = excluded.valor,
+                    respondido_por = excluded.respondido_por,
+                    tipo = excluded.tipo
       where respuestas.valor is distinct from excluded.valor
          or respuestas.respondido_por is distinct from excluded.respondido_por;
     end if;

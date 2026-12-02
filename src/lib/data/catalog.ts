@@ -108,7 +108,19 @@ export async function guardarModulo(m: Partial<Modulo> & { nombre: string }): Pr
 }
 
 export async function eliminarModulo(id: string): Promise<void> {
-  await supabase.from('modulos').delete().eq('id', id)
+  const { error } = await supabase.from('modulos').delete().eq('id', id)
+  if (!error) return
+  // Los ítems cuelgan del módulo y las respuestas de los ítems: con el
+  // `on delete restrict` de `respuestas.item_id`, un módulo que ya se
+  // contestó no se puede borrar — se perdería lo contestado. Se explica en
+  // vez de dejar pasar el error crudo de la base (y lo que hay que hacer es
+  // desactivarlo: en las evaluaciones nuevas ya no entra).
+  if (error.code === '23503') {
+    throw new Error(
+      'Este módulo tiene respuestas en evaluaciones: no se puede borrar, porque se perdería lo contestado. Desactívalo en su lugar.'
+    )
+  }
+  throw new Error(error.message)
 }
 
 export async function guardarItem(i: Partial<Item> & { modulo_id: string; tipo: Item['tipo']; texto: string }): Promise<string | null> {
@@ -146,9 +158,32 @@ export async function guardarItem(i: Partial<Item> & { modulo_id: string; tipo: 
   return data?.id ?? null
 }
 
-export async function eliminarItem(id: string): Promise<void> {
+export async function eliminarItem(id: string): Promise<'borrado' | 'desactivado'> {
+  // Las respuestas cuelgan de `items` con `on delete restrict` (schema.sql):
+  // borrar un ítem ya contestado se NIEGA en la base, porque se llevaría lo
+  // contestado en todas las evaluaciones para siempre. En ese caso se
+  // DESACTIVA: el detalle de la evaluación trae los ítems por sus respuestas
+  // y no filtra por `activo`, así que las viejas siguen mostrándolo y en las
+  // nuevas ya no entra (el catálogo sí filtra).
+  const { count, error: errorConteo } = await supabase
+    .from('respuestas')
+    .select('id', { count: 'exact', head: true })
+    .eq('item_id', id)
+  if (errorConteo) throw errorConteo
+  if (count) {
+    const { error } = await supabase.from('items').update({ activo: false }).eq('id', id)
+    if (error) throw error
+    return 'desactivado'
+  }
   const { error } = await supabase.from('items').delete().eq('id', id)
-  if (error) throw error
+  if (!error) return 'borrado'
+  // La RLS puede haber dejado el conteo en 0 aunque haya respuestas (hay
+  // sesiones que no las pueden leer): el `restrict` de la base lo iguala y
+  // acá se traduce al mismo resultado — desactivar, no borrar.
+  if (error.code !== '23503') throw error
+  const { error: alDesactivar } = await supabase.from('items').update({ activo: false }).eq('id', id)
+  if (alDesactivar) throw alDesactivar
+  return 'desactivado'
 }
 
 export async function listarSucursalConfigAdmin(sucursalId: string): Promise<{ modulos: string[]; items: string[]; opciones: { item_id: string; opcion_id: string }[] }> {

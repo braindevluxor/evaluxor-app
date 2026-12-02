@@ -325,6 +325,13 @@ export interface Respuesta {
   item_id: string
   /** Instancia (registro) del ítem CONTENEDOR al que pertenece esta respuesta. null = ítem respondido directamente. */
   instancia_id?: string | null
+  /**
+   * El TIPO del ítem con el que se contestó. Si alguien cambia el tipo del
+   * ítem después, la pantalla lee esta respuesta con el suyo y no con el
+   * actual — sin esto, las evaluaciones viejas parecían vaciarse.
+   * `null` en filas anteriores a este campo: manda el tipo actual.
+   */
+  tipo?: string | null
   valor: unknown
   respondido_por: string | null
   created_at: string
