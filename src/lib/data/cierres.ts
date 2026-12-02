@@ -333,7 +333,19 @@ export async function promediosDe(
       p_departamento: departamento
     })
     if (error) throw error
-    return (data ?? {}) as Record<string, PromedioAutomatico>
+    // LA RPC MANDA `tipo_item` (snake_case, como la columna de la base) y la
+    // pantalla lo lee como `tipoItem`. Sin este mapeo el campo llegaba
+    // `undefined` y `esConciliacion` caía siempre al default «CONCILIACION»:
+    // un punto de MÓDULO se pintaba con las columnas de SKU (todas en 0) en
+    // vez de con las de sus ítems. Se mapea acá, en el único punto por donde
+    // entra la respuesta de la RPC.
+    const crudo = (data ?? {}) as Record<string, Record<string, unknown>>
+    const salida: Record<string, PromedioAutomatico> = {}
+    for (const [clave, fila] of Object.entries(crudo)) {
+      const { tipo_item, ...resto } = fila
+      salida[clave] = { ...resto, tipoItem: (tipo_item as string | null) ?? null } as PromedioAutomatico
+    }
+    return salida
   } catch {
     return {}
   }

@@ -43,6 +43,18 @@ describe('ítems del cierre de KPI · la capa de datos', () => {
       /export async function usosEnCierreKpi[\s\S]*catch \{\s*return new Map\(\)/
     )
   })
+
+  it('mapea `tipo_item` de la RPC a `tipoItem`, que es lo que lee la pantalla', () => {
+    /* LA RPC devuelve `tipo_item` (snake_case, como la columna de la base) y
+       la interfaz se llama `tipoItem`. Sin el mapeo el campo llegaba
+       `undefined`, `esConciliacion` caía al default «CONCILIACION» y un
+       punto de MÓDULO se pintaba con las columnas de SKU —todas en 0— en
+       vez de con las de sus ítems. */
+    expect(datos).toContain('const { tipo_item, ...resto } = fila')
+    expect(datos).toContain('tipoItem: (tipo_item as string | null) ?? null')
+    // Y la RPC SÍ manda snake_case (si algún día cambia, lo dice acá).
+    expect(sql).toContain("'tipo_item', 'MODULO'")
+  })
 })
 
 describe('ítems del cierre de KPI · quién lo puede ver', () => {
