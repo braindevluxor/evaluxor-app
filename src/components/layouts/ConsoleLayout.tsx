@@ -44,7 +44,7 @@ interface SeccionMenu {
 
 const enlaces: SeccionMenu[] = [
   { seccion: 'Resultados', items: [
-    { to: '/dashboard', label: 'Indicadores', end: true, icon: <Gauge className="h-5 w-5" /> },
+    { to: '/dashboard', label: 'Dashboard', end: true, icon: <Gauge className="h-5 w-5" /> },
     { to: '/dashboard/responsables', label: 'Seguimiento por cargo', icon: <Users className="h-5 w-5" /> },
     { to: '/dashboard/historial', label: 'Historial', icon: <History className="h-5 w-5" /> }
   ], submenu: { label: 'Resultados', icon: <BarChart3 className="h-5 w-5" /> } },
