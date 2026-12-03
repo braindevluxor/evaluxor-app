@@ -101,6 +101,19 @@ function esExcelClave(clave: string): boolean {
   return (CLAVES_EXCEL as readonly string[]).includes(clave)
 }
 
+/**
+ * Lee un `.xlsx` y devuelve la matriz de SU hoja con datos.
+ *
+ * `readXlsxFile` (read-excel-file 9.x) devuelve `Sheet[]` — `{sheet, data}`—
+ * y NO la matriz cruda: si se le pasa eso a los parsers, la fila 1 es un
+ * objeto y no encuentran sus columnas («no trae la columna Rotación»).
+ * El importador de menú ya trabajaba así; acá se sigue el mismo patrón.
+ */
+async function matrizDeExcel(archivo: Blob): Promise<unknown[][]> {
+  const hojas = await readXlsxFile(archivo)
+  return hojas.find((h) => h.data?.length)?.data ?? []
+}
+
 /** El título del botón de importación, que nombra el reporte esperado. */
 function tituloDeImportacion(clave: string): string {
   switch (clave) {
@@ -283,7 +296,7 @@ export function CierresPage() {
           } else if (/\.xlsx$/i.test(archivo.nombre)) {
             // Los TRES Excel de Talento Humano se leen como matriz, igual
             // que en la importación.
-            const m = (await readXlsxFile(archivo.blob)) as unknown as unknown[][]
+            const m = await matrizDeExcel(archivo.blob)
             const r =
               clave === 'rotacion_personal'
                 ? rotacionDelExcel(m)
@@ -452,7 +465,7 @@ export function CierresPage() {
       // Los TRES Excel de Talento Humano se leen como matriz; el resto
       // (y el CSV de presupuesto) como texto, como siempre.
       const esExcel = /\.xlsx$/i.test(archivo.name)
-      const matriz = esExcel ? ((await readXlsxFile(archivo)) as unknown as unknown[][]) : null
+      const matriz = esExcel ? await matrizDeExcel(archivo) : null
       const texto = esExcel ? '' : textoDeCsv(new Uint8Array(await archivo.arrayBuffer()))
       let imp: Importado
       if (esExcel) {

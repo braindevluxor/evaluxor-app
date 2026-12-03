@@ -437,7 +437,10 @@ describe('cierres · dónde vive', () => {
     // La restauración recorre TODOS los puntos con resultado (importables Y
     // API) y decide el parser por la EXTENSIÓN del archivo en el bucket.
     expect(pagina).toContain('[...CLAVES_IMPORTABLES, ...CLAVES_API]')
-    expect(pagina).toContain('readXlsxFile(archivo.blob)')
+    // read-excel-file 9.x devuelve Sheet[] ({sheet, data}), no la matriz:
+    // sin pasar por `matrizDeExcel`, los parsers no encuentran sus columnas.
+    expect(pagina).toContain('async function matrizDeExcel')
+    expect(pagina).toContain('matrizDeExcel(archivo.blob)')
     expect(pagina).toContain('presupuestoDelCsv(texto)')
     expect(pagina).toContain('permisosDeLaApi(JSON.parse(')
     // Cada punto se restaura POR SEPARADO: un archivo ilegible borra SÓLO
