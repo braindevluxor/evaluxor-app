@@ -88,7 +88,10 @@ describe('evidencias · lo que distingue a un video de una foto', () => {
 
     const galeria = fuente('../components/dashboard/Fotogaleria.tsx')
     expect(galeria).toContain('esVideoPath(p)')
-    expect(galeria).toContain('<video\n                  src={urls[p]}')
+    // `\r?\n`: el contrato es el TAG en su propia línea con el src abajo,
+    // no el fin de línea con el que lo haya guardado la máquina que hizo
+    // el commit (autocrlf).
+    expect(galeria).toMatch(/<video\r?\n\s+src=\{urls\[p\]\}/)
     expect(galeria).toContain('esVideo={!!imagenAbierta && esVideoPath(imagenAbierta)}')
     // Dibujar sobre la foto sólo aplica a fotos.
     expect(galeria).toContain('footer={imagenAbierta && !esVideoPath(imagenAbierta) ? (')

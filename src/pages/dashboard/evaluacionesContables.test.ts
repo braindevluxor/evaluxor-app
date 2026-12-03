@@ -23,7 +23,9 @@ describe('los dashboards sólo cuentan evaluaciones que son resultados', () => {
     expect(datos).toContain("query = query.eq('estado', 'CERRADA')")
     expect(datos).toContain("query = query.is('departamento_id', null)")
     // Opt-in: los listados necesitan las evaluaciones abiertas tal cual están.
-    expect(datos).toMatch(/if \(f\.soloCerradas\) query = query\.eq\('estado', 'CERRADA'\)\n/)
+    // `\r?\n`: el fin de línea depende de la máquina que chequea (autocrlf),
+    // y el contrato es la LÍNEA, no el EOL con el que se guardó.
+    expect(datos).toMatch(/if \(f\.soloCerradas\) query = query\.eq\('estado', 'CERRADA'\)\r?\n/)
   })
 
   it('el dashboard del módulo descarta las abiertas pero cuenta cualquier unidad', () => {
