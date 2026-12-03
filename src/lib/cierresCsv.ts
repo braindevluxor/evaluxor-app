@@ -521,15 +521,50 @@ const UMBRAL_DIAS_CENTRO = 90
 const LOCALIZACION_DE_CENTRO = 'Centro de Distribución'
 
 /**
- * Lo que puede acotar la rotación: el FILTRO de localización y el TOPE.
- * Los dos juntos cubren el punto de Almacén y logística (sólo Centro de
- * Distribución, con tope de 14 días); sin opciones se comporta como siempre.
+ * Los departamentos FUERA DEL CÁLCULO de los dos puntos de Almacén y
+ * logística: IMPORTADOS, SERVICIOS GENERALES y MERCADEO.
+ *
+ * Los usa el CRONOGRAMA DE DESPACHOS (no son ni perecederos ni no
+ * perecederos) y la ROTACIÓN DEL CENTRO (no se miden ahí). La lista vive
+ * acá y no junto al cronograma porque la comparten los dos.
+ */
+const FUERA_DEL_CALCULO = ['IMPORTADOS', 'SERVICIOS GENERALES', 'MERCADEO']
+
+/**
+ * Lo que puede acotar la rotación: el FILTRO de localización, el TOPE y los
+ * departamentos que quedan FUERA. Los tres juntos cubren el punto de
+ * Almacén y logística (sólo Centro de Distribución, con tope de 14 días y
+ * sin Importados, Servicios Generales ni Mercadeo); sin opciones se
+ * comporta como siempre.
  */
 export interface OpcionesRotacion {
   /** Sólo localizaciones que contengan este texto (p. ej. «Centro de Distribución»). */
   soloLocalizacion?: string
   /** Tope de días para TODAS las localizaciones evaluadas (ignora el tope por localización). */
   umbralDias?: number
+  /**
+   * Departamentos que NO entran al cálculo: sus renglones ni se cuentan ni
+   * se juzgan. Se comparan sin distinguir mayúsculas ni acentos, porque el
+   * reporte los trae en mayúsculas y el texto de la lista puede venir
+   * distinto.
+   */
+  excluirDepartamentos?: string[]
+}
+
+/** ¿Este departamento está en la lista de excluidos? (sin mayúsculas ni acentos) */
+function departamentoExcluido(departamento: string, excluidos: readonly string[] | undefined): boolean {
+  if (!excluidos?.length) return false
+  const normalizar = (t: string) =>
+    t
+      // El reporte trae los campos entre comillas, como el resto de columnas.
+      .trim()
+      .replace(/^"|"$/g, '')
+      .trim()
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+  const yo = normalizar(departamento)
+  return excluidos.some((e) => normalizar(e) === yo)
 }
 
 /**
@@ -546,6 +581,9 @@ export interface OpcionesRotacion {
  * CON OPCIONES (`soloLocalizacion`) sólo entran las localizaciones que la
  * contengan y `umbralDias` fija el tope para todas ellas —así Almacén y
  * logística juzga SÓLO el Centro de Distribución con tope de 14 días—.
+ * `excluirDepartamentos` tira los renglones de esos departamentos antes de
+ * contarlos (Almacén y logística deja afuera IMPORTADOS, SERVICIOS
+ * GENERALES y MERCADEO, los mismos que el cronograma).
  *
  * LOS QUE NO TRAEN FECHA también cuentan: la migración no les cargó la
  * `Ult. Cant. Recibida` y el stock está desde antes del 08/12/2025, así que
@@ -574,6 +612,13 @@ export function rotacionDelCsv(
     const falta = colStock === -1 ? 'Cantidad en Mano' : 'Ult. Cant. Recibida'
     throw new Error(`El archivo no tiene la columna «${falta}»: usá el Reporte de disponibilidad de inventario.`)
   }
+  // Los departamentos excluidos (Almacén y logística no mide IMPORTADOS,
+  // SERVICIOS GENERALES ni MERCADEO): si el reporte no trae la columna,
+  // no hay nada que excluir y se sigue adelante — avisar y frenar por eso
+  // sería peor que medir de más.
+  const colDepartamento = opciones.excluirDepartamentos?.length
+    ? cabecera.findIndex((h) => h.includes('Departamento'))
+    : -1
   // El desglose es por ESTA columna; si el reporte no la trae, todo va a un
   // solo grupo genérico en vez de romper la importación. Con FILTRO no hay
   // nada que acotar: se avisa en vez de devolver «sin datos» engañoso.
@@ -598,6 +643,15 @@ export function rotacionDelCsv(
     // FILTRO (Almacén y logística): sólo entran las localizaciones que la
     // contengan; el resto ni se cuenta ni se juzga.
     if (opciones.soloLocalizacion && !nombre.includes(opciones.soloLocalizacion)) continue
+    // FILTRO DE DEPARTAMENTO (Almacén y logística): IMPORTADOS, SERVICIOS
+    // GENERALES y MERCADEO no se miden en la Rotación del Centro —tampoco
+    // en el cronograma—, así que su renglón ni se cuenta ni se juzga.
+    if (
+      colDepartamento !== -1 &&
+      departamentoExcluido(c[colDepartamento] ?? '', opciones.excluirDepartamentos)
+    ) {
+      continue
+    }
     // Sin stock no hay rotación que medir.
     if (!(numeroDe(c[colStock] ?? '') > 0)) continue
     conStock++
@@ -649,19 +703,23 @@ export function rotacionDelCsv(
 
 /**
  * ROTACIÓN EN EL CENTRO DE DISTRIBUCIÓN — Almacén y logística: el MISMO
- * reporte, pero juzgando SÓLO las localizaciones de Centro de Distribución
- * y con tope de **14 días** desde la última recepción (no 30/90).
+ * reporte, pero juzgando SÓLO las localizaciones de Centro de Distribución,
+ * con tope de **14 días** desde la última recepción (no 30/90), y SIN los
+ * departamentos de IMPORTADOS, SERVICIOS GENERALES y MERCADEO —los mismos
+ * que deja afuera el cronograma (`FUERA_DEL_CALCULO`).
  */
 export function rotacionCentroDelCsv(texto: string, corte: string): ResultadoRotacion {
-  return rotacionDelCsv(texto, corte, { soloLocalizacion: LOCALIZACION_DE_CENTRO, umbralDias: 14 })
+  return rotacionDelCsv(texto, corte, {
+    soloLocalizacion: LOCALIZACION_DE_CENTRO,
+    umbralDias: 14,
+    excluirDepartamentos: FUERA_DEL_CALCULO
+  })
 }
 
 /* --- CUMPLIMIENTO DEL CRONOGRAMA DE DESPACHOS ------------------------------ */
 
 /** Los departamentos PERECEDEROS: sus despachos cuentan para esa mitad. */
 const PERECEDEROS = ['CARNICERIA', 'FRUTAS VERDURAS Y HORTALIZAS', 'PESCADERIA', 'CHARCUTERIA']
-/** Fuera del cálculo del cronograma: ni perecederos ni no perecederos. */
-const FUERA_DEL_CALCULO = ['IMPORTADOS', 'SERVICIOS GENERALES', 'MERCADEO']
 /** Mínimo de despachos de cada tipo por sucursal y semana. */
 const MINIMO_DESPACHOS = 2
 

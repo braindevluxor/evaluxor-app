@@ -507,13 +507,13 @@ describe('rotacionCentroDelCsv · Almacén y logistica', () => {
   const ACACIAS = '001 Supermercados Luxor C.A. (Acacias)'
   const CD = '893 Centro de Distribución Supermercados Luxor'
 
-  /** Stock en la 7ª columna y la recepción en la 14ª (tal cual el reporte). */
-  function fila(stock: string, recepcion: string, localizacion = ACACIAS): string {
+  /** Stock en la 7ª columna, recepción en la 14ª y departamento en la 15ª. */
+  function fila(stock: string, recepcion: string, localizacion = ACACIAS, depto = 'CARNICERIA'): string {
     const c = new Array<string>(30).fill('0')
     c[0] = localizacion
     c[6] = stock
     c[13] = recepcion
-    c[14] = 'CARNICERIA'
+    c[14] = depto
     return c.join(';')
   }
 
@@ -543,6 +543,57 @@ describe('rotacionCentroDelCsv · Almacén y logistica', () => {
     expect(() =>
       rotacionCentroDelCsv('Proveedor;Cantidad en Mano;Ult. Cant. Recibida\nX;10;01/11/2026', CORTE)
     ).toThrow(/no tiene la columna «Localización»/)
+  })
+
+  it('NO contempla IMPORTADOS, SERVICIOS GENERALES ni MERCADEO', () => {
+    // Los tres departamentos quedan FUERA: ni se cuentan ni se juzgan.
+    // Si entraran, IMPORTADOS con stock viejo hundiría el punto.
+    const texto = [
+      CABECERA,
+      fila('10', '01/11/2026', CD, 'IMPORTADOS'), // fuera
+      fila('10', '01/11/2026', CD, 'SERVICIOS GENERALES'), // fuera
+      fila('10', '01/11/2026', CD, 'MERCADEO'), // fuera
+      fila('10', '16/11/2026', CD, 'CARNICERIA') // 14 días: cumple
+    ].join('\n')
+    const r = rotacionCentroDelCsv(texto, CORTE)
+    expect(r.conStock).toBe(1)
+    expect(r.vencidos).toBe(0)
+    expect(r.porcentaje).toBe(100)
+    expect(r.localizaciones).toEqual([
+      { localizacion: CD, conStock: 1, conFecha: 1, sinFecha: 0, vencidos: 0 }
+    ])
+  })
+
+  it('el filtro no distingue mayúsculas ni acentos del reporte', () => {
+    const texto = [
+      CABECERA,
+      fila('10', '01/11/2026', CD, 'importados'),
+      fila('10', '01/11/2026', CD, 'MERCADEO'),
+      fila('10', '16/11/2026', CD, 'CARNICERIA')
+    ].join('\n')
+    expect(rotacionCentroDelCsv(texto, CORTE).conStock).toBe(1)
+  })
+
+  it('con SÓLO departamentos excluidos no hay nada que medir', () => {
+    const texto = [CABECERA, fila('10', '01/11/2026', CD, 'IMPORTADOS')].join('\n')
+    const r = rotacionCentroDelCsv(texto, CORTE)
+    expect(r.conStock).toBe(0)
+    expect(r.porcentaje).toBeNull()
+  })
+
+  it('la Rotación de INVENTARIOS de Importados NO excluye nada: sigue midiendo todo', () => {
+    // `rotacionDelCsv` sin opciones es el punto de siempre, que sí cuenta
+    // IMPORTADOS — el filtro es sólo de Almacén y logística.
+    const texto = [
+      CABECERA,
+      fila('10', '01/01/2020', CD, 'IMPORTADOS'), // años: vencido
+      fila('10', '16/11/2026', CD, 'CARNICERIA') // 14 días: cumple
+    ].join('\n')
+    const r = rotacionDelCsv(texto, CORTE)
+    // Si IMPORTADOS estuviera excluido, `vencidos` sería 0 y el punto 100 %.
+    expect(r.conStock).toBe(2)
+    expect(r.vencidos).toBe(1)
+    expect(r.porcentaje).toBe(0)
   })
 })
 
