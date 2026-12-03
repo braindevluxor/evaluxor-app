@@ -7697,11 +7697,11 @@ end $$;
 -- al juez, y con el check viejo la invitación no se podría emitir.
 alter table public.profiles drop constraint if exists profiles_rol_check;
 alter table public.profiles add constraint profiles_rol_check
-  check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','GERENTE_TI','TECNICO_TI'));
+  check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','GERENTE_TI','TECNICO_TI','COOR_ACU','AUD_EX'));
 
 alter table public.invitaciones drop constraint if exists invitaciones_rol_check;
 alter table public.invitaciones add constraint invitaciones_rol_check
-  check (rol in ('LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','GERENTE_TI','TECNICO_TI'));
+  check (rol in ('LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','GERENTE_TI','TECNICO_TI','COOR_ACU','AUD_EX'));
 
 create table if not exists public.gran_cosecha_proyecto (
   id uuid primary key default gen_random_uuid(),
