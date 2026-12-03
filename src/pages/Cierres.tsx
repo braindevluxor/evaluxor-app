@@ -6,12 +6,16 @@ import { useAuth } from '../context/AuthContext'
 import { hoyISO } from '../lib/acuerdos'
 import { puedeEvaluar } from '../lib/roles'
 import {
+  cronogramaDespachosDelCsv,
   devoluciones25DelCsv,
+  devolucionesCentroDelCsv,
   finDePeriodo,
   rotacionDelCsv,
+  rotacionCentroDelCsv,
   saldosNegativosDelCsv,
   textoDeCsv,
   transferenciasAbiertasDelCsv,
+  type ResultadoCronograma,
   type ResultadoDevoluciones25,
   type ResultadoRotacion,
   type ResultadoSaldosNegativos,
@@ -83,13 +87,21 @@ const CLAVES_IMPORTABLES = [
   'rotacion_personal',
   'ausentismo',
   'cobertura_plantilla',
-  'presupuesto'
+  'presupuesto',
+  // Almacén y logistica: las mismas reglas acotadas al Centro de Distribución
+  // y el cronograma semanal de despachos.
+  'rotacion_centro',
+  'devoluciones_centro',
+  'cronograma_despachos'
 ] as const
 
 /**
  * Los puntos que se declaran CONSULTANDO UNA API (Talento Humano):
  * «Vigencia de los permisos» mira la API de Talento Humano y aprueba si
- * ningún permiso está vencido.
+ * ningún permiso está vencido. Su respuesta se guarda como `consulta.json`
+ * en el bucket: al restaurar hay que buscarla. Si se DECLARA es por
+ * `fuente`, no por ésta lista — Almacén y logistica tiene el mismo
+ * indicador declarado a mano.
  */
 const CLAVES_API = ['permisos_vigencia'] as const
 
@@ -129,6 +141,12 @@ function tituloDeImportacion(clave: string): string {
       return 'Importar el Excel de Cobertura de plantilla'
     case 'presupuesto':
       return 'Importar el CSV de Control del presupuesto (AppSheet)'
+    case 'devoluciones_centro':
+      return 'Importar el reporte de Devoluciones al proveedor (Centro de Distribución)'
+    case 'rotacion_centro':
+      return 'Importar el Reporte de disponibilidad de inventario (Centro de Distribución)'
+    case 'cronograma_despachos':
+      return 'Importar el CSV de Pedidos y despachos desde almacén'
     default:
       return 'Importar el Reporte de disponibilidad de inventario'
   }
@@ -144,7 +162,50 @@ type Importado =
   | { tipo: 'devoluciones'; r: ResultadoDevoluciones25; nombre: string; ruta: string; creado: string }
   | { tipo: 'transferencias'; r: ResultadoTransferencias; nombre: string; ruta: string; creado: string }
   | { tipo: 'rotacion'; r: ResultadoRotacion; nombre: string; ruta: string; creado: string }
+  | { tipo: 'cronograma'; r: ResultadoCronograma; nombre: string; ruta: string; creado: string }
   | { tipo: 'th'; r: ResultadoTH; nombre: string; ruta: string; creado: string }
+
+/**
+ * El resultado de importar o restaurar un CSV de cierre: la MISMA cadena de
+ * parsers para los DOS caminos (la importación y la restauración al abrir),
+ * que antes estaba duplicada —de ahí salió el bug de `presupuesto`, que
+ * sólo existía en la importación.
+ *
+ * Devuelve el resultado AUNQUE el % salga null: el que importa avisa con
+ * `avisoDeSinDatos` y el que restaura simplemente lo salta.
+ */
+function importadoDeCsv(
+  clave: string,
+  texto: string,
+  periodo: string,
+  archivo: { nombre: string; ruta: string; creado: string }
+): Importado {
+  const corte = finDePeriodo(periodo)
+  const { nombre, ruta, creado } = archivo
+  if (clave === 'presupuesto') return { tipo: 'th', r: presupuestoDelCsv(texto), nombre, ruta, creado }
+  if (clave === 'devoluciones_25_dias')
+    return { tipo: 'devoluciones', r: devoluciones25DelCsv(texto, corte), nombre, ruta, creado }
+  if (clave === 'devoluciones_centro')
+    return { tipo: 'devoluciones', r: devolucionesCentroDelCsv(texto, corte), nombre, ruta, creado }
+  if (clave === 'transferencias_abiertas')
+    return { tipo: 'transferencias', r: transferenciasAbiertasDelCsv(texto), nombre, ruta, creado }
+  if (clave === 'rotacion_importados') return { tipo: 'rotacion', r: rotacionDelCsv(texto, corte), nombre, ruta, creado }
+  if (clave === 'rotacion_centro') return { tipo: 'rotacion', r: rotacionCentroDelCsv(texto, corte), nombre, ruta, creado }
+  if (clave === 'cronograma_despachos')
+    return { tipo: 'cronograma', r: cronogramaDespachosDelCsv(texto, periodo), nombre, ruta, creado }
+  // Sin clave conocida: Saldos Negativos, el punto por defecto de siempre.
+  return { tipo: 'saldos', r: saldosNegativosDelCsv(texto, creado), nombre, ruta, creado }
+}
+
+/** Qué avisar cuando el archivo no da de dónde calcular el % del punto. */
+function avisoDeSinDatos(imp: Importado): string {
+  if (imp.tipo === 'th') return imp.r.resumen
+  if (imp.tipo === 'devoluciones') return 'El archivo no trae devoluciones: no hay de dónde calcular el punto.'
+  if (imp.tipo === 'transferencias') return 'El archivo no trae transferencias: no hay de dónde calcular el punto.'
+  if (imp.tipo === 'rotacion') return 'El archivo no trae stock con fecha de última recepción: no hay de dónde calcular el punto.'
+  if (imp.tipo === 'cronograma') return 'El archivo no trae despachos en el período: no hay de dónde calcular el punto.'
+  return 'El archivo no trae negativos con fecha de última recepción: no hay de dónde calcular el punto.'
+}
 
 /** El aviso de la importación, con la cuenta de SU punto. */
 function resumenDeImportacion(imp: Importado): string {
@@ -161,6 +222,11 @@ function resumenDeImportacion(imp: Importado): string {
     const d = imp.r.vencidos === 0 ? 'ninguno se pasa del tope' : `${imp.r.vencidos} fuera de tope`
     const sf = imp.r.sinFecha > 0 ? ` (${imp.r.sinFecha} sin fecha, también cuentan)` : ''
     return `CSV importado: ${imp.r.conStock} con stock · ${imp.r.conFecha} con fecha${sf} · ${d} → ${imp.r.porcentaje} %.`
+  }
+  if (imp.tipo === 'cronograma') {
+    const faltan = imp.r.combinaciones - imp.r.cumplen
+    const d = faltan === 0 ? 'todas las combinaciones cumplen' : `${faltan} combinaciones sin el mínimo`
+    return `CSV importado: ${imp.r.detalle.length} sucursales × ${imp.r.semanas.length} semanas (${imp.r.despachos} despachos) · ${d} → ${imp.r.porcentaje} %.`
   }
   return `CSV importado: ${imp.r.transferencias ?? imp.r.filas} transferencias · ${imp.r.faltas} abiertas → ${imp.r.porcentaje} %.`
 }
@@ -307,29 +373,16 @@ export function CierresPage() {
             imp = { tipo: 'th', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
           } else {
             // El resto son texto: CSV con la MISMA decodificación de la
-            // importación (los reportes salen en Windows-1252).
+            // importación (los reportes salen en Windows-1252). La cadena de
+            // parsers es la MISMA que en la importación (ver `importadoDeCsv`).
             const texto = textoDeCsv(bytes)
-            if (clave === 'presupuesto') {
-              const r = presupuestoDelCsv(texto)
-              if (r.porcentaje === null) return
-              imp = { tipo: 'th', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
-            } else if (clave === 'devoluciones_25_dias') {
-              const r = devoluciones25DelCsv(texto, finDePeriodo(periodo))
-              if (r.porcentaje === null) return
-              imp = { tipo: 'devoluciones', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
-            } else if (clave === 'transferencias_abiertas') {
-              const r = transferenciasAbiertasDelCsv(texto)
-              if (r.porcentaje === null) return
-              imp = { tipo: 'transferencias', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
-            } else if (clave === 'rotacion_importados') {
-              const r = rotacionDelCsv(texto, finDePeriodo(periodo))
-              if (r.porcentaje === null) return
-              imp = { tipo: 'rotacion', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
-            } else {
-              const r = saldosNegativosDelCsv(texto, creado)
-              if (r.porcentaje === null) return
-              imp = { tipo: 'saldos', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
-            }
+            const leido = importadoDeCsv(clave, texto, periodo, {
+              nombre: archivo.nombre,
+              ruta: archivo.ruta,
+              creado
+            })
+            if (leido.r.porcentaje === null) return
+            imp = leido
           }
           mapa[clave] = imp
         } catch {
@@ -466,7 +519,6 @@ export function CierresPage() {
       // (y el CSV de presupuesto) como texto, como siempre.
       const esExcel = /\.xlsx$/i.test(archivo.name)
       const matriz = esExcel ? await matrizDeExcel(archivo) : null
-      const texto = esExcel ? '' : textoDeCsv(new Uint8Array(await archivo.arrayBuffer()))
       let imp: Importado
       if (esExcel) {
         const m = matriz ?? []
@@ -481,47 +533,18 @@ export function CierresPage() {
           return
         }
         imp = { tipo: 'th', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
-      } else if (indicador.clave === 'presupuesto') {
-        const r = presupuestoDelCsv(texto)
-        if (r.porcentaje === null) {
-          avisar(r.resumen, 'aviso')
-          return
-        }
-        imp = { tipo: 'th', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
-      } else if (indicador.clave === 'devoluciones_25_dias') {
-        const r = devoluciones25DelCsv(texto, finDePeriodo(periodo))
-        if (r.porcentaje === null) {
-          avisar('El archivo no trae devoluciones: no hay de dónde calcular el punto.', 'aviso')
-          return
-        }
-        imp = { tipo: 'devoluciones', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
-      } else if (indicador.clave === 'transferencias_abiertas') {
-        const r = transferenciasAbiertasDelCsv(texto)
-        if (r.porcentaje === null) {
-          avisar('El archivo no trae transferencias: no hay de dónde calcular el punto.', 'aviso')
-          return
-        }
-        imp = { tipo: 'transferencias', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
-      } else if (indicador.clave === 'rotacion_importados') {
-        const r = rotacionDelCsv(texto, finDePeriodo(periodo))
-        if (r.porcentaje === null) {
-          avisar(
-            'El archivo no trae stock con fecha de última recepción: no hay de dónde calcular el punto.',
-            'aviso'
-          )
-          return
-        }
-        imp = { tipo: 'rotacion', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
       } else {
-        const r = saldosNegativosDelCsv(texto, hoyISO())
-        if (r.porcentaje === null) {
-          avisar(
-            'El archivo no trae negativos con fecha de última recepción: no hay de dónde calcular el punto.',
-            'aviso'
-          )
+        const texto = textoDeCsv(new Uint8Array(await archivo.arrayBuffer()))
+        const leido = importadoDeCsv(indicador.clave, texto, periodo, {
+          nombre: archivo.name,
+          ruta: '',
+          creado: hoyISO()
+        })
+        if (leido.r.porcentaje === null) {
+          avisar(avisoDeSinDatos(leido), 'aviso')
           return
         }
-        imp = { tipo: 'saldos', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
+        imp = leido
       }
       await declarar(indicador, String(imp.r.porcentaje))
       try {
@@ -906,8 +929,10 @@ export function CierresPage() {
                   // Estos puntos NO se teclean: su % queda pegado al
                   // resultado de la importación del archivo (ver `importarCsv`).
                   const importable = (CLAVES_IMPORTABLES as readonly string[]).includes(i.clave)
-                  // Y éste se declara consultando una API (Talento Humano).
-                  const esApi = (CLAVES_API as readonly string[]).includes(i.clave)
+                  // Y éste se declara consultando una API: manda la FUENTE,
+                  // no la clave (Almacén y logistica tiene «Vigencia de los
+                  // permisos» declarado a mano con la misma clave).
+                  const esApi = i.fuente === 'API'
                   const imp = importes[i.clave]
                   const prom = promedios[i.clave]
                   const sucursalesDelPeriodo = prom?.sucursales ?? []
@@ -951,9 +976,11 @@ export function CierresPage() {
                             title={
                               imp.tipo === 'saldos' || imp.tipo === 'rotacion'
                                 ? 'Ver el detalle por localización'
-                                : imp.tipo === 'th'
-                                  ? 'Ver sólo las filas que no cumplen'
-                                  : 'Ver el detalle por sucursal'
+                                : imp.tipo === 'cronograma'
+                                  ? 'Ver la matriz por sucursal y semana'
+                                  : imp.tipo === 'th'
+                                    ? 'Ver sólo las filas que no cumplen'
+                                    : 'Ver el detalle por sucursal'
                             }
                             className="mt-1 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-primary-700 transition-colors hover:bg-primary-100"
                           >
@@ -1065,6 +1092,14 @@ export function CierresPage() {
                                   <>
                                     <b className="font-bold text-slate-700">{imp.r.vencidos}</b> de{' '}
                                     {imp.r.conStock} con stock fuera de tope · {fechaCorta(imp.creado)}
+                                  </>
+                                ) : imp.tipo === 'cronograma' ? (
+                                  <>
+                                    <b className="font-bold text-slate-700">
+                                      {imp.r.combinaciones - imp.r.cumplen}
+                                    </b>{' '}
+                                    de {imp.r.combinaciones} combinaciones no cumplen ·{' '}
+                                    {fechaCorta(imp.creado)}
                                   </>
                                 ) : imp.tipo === 'th' ? (
                                   <>
@@ -1399,7 +1434,9 @@ export function CierresPage() {
                             <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                               {imp.tipo === 'saldos' || imp.tipo === 'rotacion'
                                 ? `Desglose por localización · ${fechaCorta(imp.creado)}`
-                                : `Desglose por sucursal · ${fechaCorta(imp.creado)}`}
+                                : imp.tipo === 'cronograma'
+                                  ? `Desglose por sucursal y semana · ${fechaCorta(imp.creado)}`
+                                  : `Desglose por sucursal · ${fechaCorta(imp.creado)}`}
                             </p>
                             {imp.tipo === 'saldos' ? (
                               <>
@@ -1822,6 +1859,89 @@ export function CierresPage() {
                                   {imp.r.resumen} El punto es <b>binario</b>: 100 % sólo si la condición se
                                   cumple <b>entera</b>; una sola fila fuera de la regla lo deja en 0 %. En la
                                   lista sólo se muestran las filas que <b>no cumplen</b>.
+                                </p>
+                              </>
+                            ) : imp.tipo === 'cronograma' ? (
+                              /* Matriz SUCURSAL × SEMANA: cada celda es el
+                                 par «pere/noPere» de esa semana, en rojo lo
+                                 que no llega al mínimo de 2 y 2 — con 15
+                                 tiendas × 4 semanas la matriz entra entera
+                                 y las fallas se ven de un vistazo. */
+                              <>
+                                <div className="-mx-1 overflow-x-auto px-1">
+                                  <table className="w-full min-w-[640px] text-xs">
+                                    <thead>
+                                      <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+                                        <th className="py-1 pr-4">Sucursal</th>
+                                        {imp.r.semanas.map((s) => (
+                                          <th
+                                            key={s.desde}
+                                            className="py-1 pr-4 text-right"
+                                            title={`${fechaCorta(s.desde)} – ${fechaCorta(s.hasta)}`}
+                                          >
+                                            {fechaCorta(s.desde).slice(0, 5)}–{fechaCorta(s.hasta).slice(0, 5)}
+                                          </th>
+                                        ))}
+                                        <th className="py-1 text-right">Resultado</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      <tr className="border-b-2 border-slate-300">
+                                        <td className="py-1.5 pr-4 font-black text-slate-900">Total del período</td>
+                                        <td
+                                          colSpan={imp.r.semanas.length}
+                                          className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900"
+                                        >
+                                          {imp.r.cumplen} de {imp.r.combinaciones} combinaciones ·{' '}
+                                          {imp.r.despachos} despachos
+                                        </td>
+                                        <td className="py-1.5 text-right">
+                                          {imp.r.porcentaje === null ? (
+                                            <Badge color={0}>Sin datos</Badge>
+                                          ) : imp.r.porcentaje >= i.objetivo ? (
+                                            <Badge color={2}>Aprueba</Badge>
+                                          ) : (
+                                            <Badge color={4}>No aprueba</Badge>
+                                          )}
+                                        </td>
+                                      </tr>
+                                      {imp.r.detalle.map((d) => (
+                                        <tr key={d.sucursal} className="border-t border-slate-100">
+                                          <td className="py-1.5 pr-4 font-semibold text-slate-700">
+                                            {d.sucursal}
+                                          </td>
+                                          {d.semanas.map((s, idx) => (
+                                            <td
+                                              key={idx}
+                                              title={`${s.pere} despachos de perecederos · ${s.noPere} de no perecederos`}
+                                              className={cn(
+                                                'py-1.5 pr-4 text-right tabular-nums',
+                                                s.ok ? 'text-slate-600' : 'font-bold text-red-600'
+                                              )}
+                                            >
+                                              {s.pere}/{s.noPere}
+                                            </td>
+                                          ))}
+                                          <td className="py-1.5 text-right">
+                                            {d.ok ? (
+                                              <Badge color={2}>Cumple</Badge>
+                                            ) : (
+                                              <Badge color={4}>No cumple</Badge>
+                                            )}
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                                <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                                  Cada celda es <b>despachos de perecederos / no perecederos</b> de esa
+                                  sucursal en esa semana: hacen falta <b>2 y 2</b>. Un despacho es un{' '}
+                                  <b>N° Transferencia</b> distinto y una transferencia mixta cuenta en los
+                                  dos; los departamentos IMPORTADOS, SERVICIOS GENERALES y MERCADEO no
+                                  cuentan. El punto es <b>binario</b>: 100 % sólo si todas las combinaciones
+                                  cumplen. Las semanas son bloques de 7 días desde el inicio del período;
+                                  los días sobrantes que no completan una semana no se evalúan.
                                 </p>
                               </>
                             ) : null}

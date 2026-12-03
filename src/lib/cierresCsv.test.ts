@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  cronogramaDespachosDelCsv,
   devoluciones25DelCsv,
+  devolucionesCentroDelCsv,
   finDePeriodo,
+  rotacionCentroDelCsv,
   rotacionDelCsv,
   saldosNegativosDelCsv,
   textoDeCsv,
@@ -493,5 +496,227 @@ describe('transferenciasAbiertasDelCsv', () => {
     expect(() => transferenciasAbiertasDelCsv('Fecha Recepción;Localizacion Origen\n;X')).toThrow(
       /no tiene la columna «N° Transferencia»/
     )
+  })
+})
+
+describe('rotacionCentroDelCsv · Almacén y logistica', () => {
+  /** La MISMA cabecera real del reporte de disponibilidad (30 columnas). */
+  const CABECERA =
+    'Localización;Proveedor;Artículo;Descripción;Estatus;Empaque;Cantidad en Mano;Inventario Neto;Cant. Tránsito;Cant. Reservada;Cant. Dev.;Cant. no Disponible;Cant. Recibida;Ult. Cant. Recibida;Departamento;Categoría;Subcategoría;Ult. Cant. Vendida;Fecha últ. venta;Fecha últ. Despacho;Costo Unitario;Costo Promedio;Costo Total;Costo Bruto;IVA;Ubicación;PVP con IVA;Precio Sin Iva;Tasa;Consignación'
+  const CORTE = '2026-11-30'
+  const ACACIAS = '001 Supermercados Luxor C.A. (Acacias)'
+  const CD = '893 Centro de Distribución Supermercados Luxor'
+
+  /** Stock en la 7ª columna y la recepción en la 14ª (tal cual el reporte). */
+  function fila(stock: string, recepcion: string, localizacion = ACACIAS): string {
+    const c = new Array<string>(30).fill('0')
+    c[0] = localizacion
+    c[6] = stock
+    c[13] = recepcion
+    c[14] = 'CARNICERIA'
+    return c.join(';')
+  }
+
+  it('juzga SÓLO el Centro de Distribución y con tope de 14 días', () => {
+    const texto = [
+      CABECERA,
+      fila('10', '16/11/2026', CD), // 14 días: cumple (el tope no se sale)
+      fila('5', '15/11/2026', CD), // 15 días: NO cumple
+      fila('3', '01/01/2020', ACACIAS) // sucursal con años: FUERA del filtro
+    ].join('\n')
+    const r = rotacionCentroDelCsv(texto, CORTE)
+    // La sucursal ni se evalúa: si contara con su tope de 30, el punto
+    // sería 0 % por un stock que a este departamento no le compete.
+    expect(r).toMatchObject({ filas: 3, conStock: 2, conFecha: 2, vencidos: 1, porcentaje: 0 })
+    expect(r.localizaciones).toEqual([
+      { localizacion: CD, conStock: 2, conFecha: 2, sinFecha: 0, vencidos: 1 }
+    ])
+  })
+
+  it('14 días exactos CUMPLE: el tope no se sale (es > 14, no >=)', () => {
+    // 16/11 → 30/11 = 14 días exactos.
+    const r = rotacionCentroDelCsv([CABECERA, fila('10', '16/11/2026', CD)].join('\n'), CORTE)
+    expect(r).toMatchObject({ conStock: 1, vencidos: 0, porcentaje: 100 })
+  })
+
+  it('si el archivo no trae Localización, no se puede acotar y avisa', () => {
+    expect(() =>
+      rotacionCentroDelCsv('Proveedor;Cantidad en Mano;Ult. Cant. Recibida\nX;10;01/11/2026', CORTE)
+    ).toThrow(/no tiene la columna «Localización»/)
+  })
+})
+
+describe('devolucionesCentroDelCsv · Almacén y logistica', () => {
+  /** La cabecera REAL del reporte (17 columnas). */
+  const CABECERA =
+    'Fecha:;N° Devolución:;Proveedor;Estatus;Localización;Artículo;Barra;Descripción del Artículo;Unidades por empaque;Cantidad devuelta;Departamento;Categoria;Costo unitario;Costo Total;Fecha De Despacho;Motivo;Observaciones'
+  const CORTE = '2026-11-30'
+  const CD = '893 Centro de Distribución Supermercados Luxor'
+  const SAN_DIEGO = '005 Supermercados Luxor, C.A (San Diego)'
+
+  function fila(fecha: string, numero: string, sucursal: string): string {
+    const c = new Array<string>(17).fill('')
+    c[0] = fecha
+    c[1] = numero
+    c[2] = 'Proveedor X'
+    c[4] = sucursal
+    c[9] = '8'
+    return c.join(';')
+  }
+
+  it('sólo entran las devoluciones del Centro de Distribución', () => {
+    const texto = [
+      CABECERA,
+      fila('04/11/2026', '70001', CD), // 26 días en el CD: vencida y SÍ cuenta
+      fila('01/01/2020', '70002', SAN_DIEGO) // años en una sucursal: FUERA del filtro
+    ].join('\n')
+    const r = devolucionesCentroDelCsv(texto, CORTE)
+    // Si la sucursal entrara con sus años, el punto sería 0 % por una
+    // devolución que a este departamento no le compete.
+    expect(r).toMatchObject({ devoluciones: 1, vencidas: 1, unidades: 8, porcentaje: 0 })
+    expect(r.sucursales).toEqual([
+      { sucursal: CD, devoluciones: 1, unidades: 8, vencidas: 1, pctATiempo: 0 }
+    ])
+  })
+
+  it('si sólo hay devoluciones fuera del CD, no hay de dónde calcular', () => {
+    const r = devolucionesCentroDelCsv([CABECERA, fila('01/01/2020', '70002', SAN_DIEGO)].join('\n'), CORTE)
+    expect(r).toMatchObject({ devoluciones: 0, porcentaje: null, sucursales: [] })
+  })
+
+  it('ninguna del CD pasó de 25 días → 100 %', () => {
+    const r = devolucionesCentroDelCsv([CABECERA, fila('20/11/2026', '70003', CD)].join('\n'), CORTE)
+    expect(r).toMatchObject({ devoluciones: 1, vencidas: 0, porcentaje: 100 })
+  })
+})
+
+describe('cronogramaDespachosDelCsv', () => {
+  /** La cabecera REAL del reporte (22 columnas). */
+  const CABECERA =
+    'Fecha solicitud;Localización Origen;Localización Destino;Fecha envío;Fecha recepción;N° Transferencia;Artículo;Descripción del Artículo;Unidades Por Empaque;Departamento;Categoría;Subcategoría;Estatus;Cantidad solicitada;Cantidad enviada;ID Paleta;Fecha creación de paleta;Cantidad Recibida;Diferencia (Sol-Env);Diferencia (Env-Rec);Costo unitario;Costo Total'
+  /** Noviembre 2026: 4 semanas completas (01-07, 08-14, 15-21, 22-28). */
+  const PERIODO = '2026-11'
+  const ACACIAS = '001 Supermercados Luxor C.A. (Acacias)'
+  const NAGUANAGUA = '014 Supermercado Luxor, C.A (Naguanagua)'
+  /** Los días de inicio de cada semana de noviembre. */
+  const SEMANAS = [1, 8, 15, 22]
+
+  /** Un renglón completo del reporte (22 columnas). */
+  function fila(destino: string, fecha: string, numero: string, dep: string): string {
+    const c = new Array<string>(22).fill('')
+    c[0] = fecha // Fecha solicitud
+    c[1] = '893 Centro de Distribución Supermercados Luxor'
+    c[2] = destino
+    c[3] = fecha // Fecha envío
+    c[5] = numero
+    c[9] = dep
+    return c.join(';')
+  }
+
+  /** Los 4 despachos MÍNIMOS de una semana: 2 perecederos y 2 no perecederos. */
+  function semanaOk(destino: string, dia: number): string[] {
+    const f = (d: number, dep: string) =>
+      fila(destino, `${String(d).padStart(2, '0')}/11/2026`, `${destino.slice(0, 3)}${d}${dep.length}`, dep)
+    return [f(dia, 'CARNICERIA'), f(dia + 1, 'FRUTAS VERDURAS Y HORTALIZAS'), f(dia + 2, 'BAZAR'), f(dia + 3, 'LICORES')]
+  }
+
+  it('las 4 semanas de una sucursal con el mínimo → 100 %', () => {
+    const texto = [CABECERA, ...SEMANAS.flatMap((d) => semanaOk(ACACIAS, d))].join('\n')
+    const r = cronogramaDespachosDelCsv(texto, PERIODO)
+    expect(r).toMatchObject({ porcentaje: 100, combinaciones: 4, cumplen: 4 })
+    expect(r.semanas).toHaveLength(4)
+    expect(r.detalle).toHaveLength(1)
+    expect(r.detalle[0]).toMatchObject({ sucursal: ACACIAS, ok: true })
+    expect(r.detalle[0].semanas.every((s) => s.ok)).toBe(true)
+  })
+
+  it('una semana sin el mínimo hunde el punto (binario)', () => {
+    // Acacias cumple las 4; a Naguanagua le falta un perecedero en la S3.
+    const ok = SEMANAS.flatMap((d) => semanaOk(ACACIAS, d))
+    const corta = [
+      ...semanaOk(NAGUANAGUA, 1),
+      ...semanaOk(NAGUANAGUA, 8),
+      // S3: sólo UN perecedero y los 2 no perecederos.
+      fila(NAGUANAGUA, '15/11/2026', 'N15', 'CARNICERIA'),
+      fila(NAGUANAGUA, '16/11/2026', 'N16', 'BAZAR'),
+      fila(NAGUANAGUA, '17/11/2026', 'N17', 'LICORES'),
+      ...semanaOk(NAGUANAGUA, 22)
+    ]
+    const r = cronogramaDespachosDelCsv([CABECERA, ...ok, ...corta].join('\n'), PERIODO)
+    expect(r).toMatchObject({ porcentaje: 0, combinaciones: 8, cumplen: 7 })
+    // Las fallas van PRIMERO en el desglose.
+    expect(r.detalle[0].sucursal).toBe(NAGUANAGUA)
+    expect(r.detalle[0].ok).toBe(false)
+    expect(r.detalle[0].semanas.map((s) => s.ok)).toEqual([true, true, false, true])
+    expect(r.detalle[1].sucursal).toBe(ACACIAS)
+  })
+
+  it('un despacho MIXTO cuenta en los dos tipos', () => {
+    // 1 transferencia con pere Y no pere + 1 de cada tipo: si la mixta
+    // sólo contara en un lado, faltaría un no perecedero.
+    const texto = [
+      CABECERA,
+      fila(ACACIAS, '02/11/2026', 'M1', 'CARNICERIA'),
+      fila(ACACIAS, '02/11/2026', 'M1', 'BAZAR'), // la MISMA transferencia mixta
+      fila(ACACIAS, '03/11/2026', 'M2', 'CARNICERIA'),
+      fila(ACACIAS, '04/11/2026', 'M3', 'BAZAR')
+    ].join('\n')
+    const r = cronogramaDespachosDelCsv(texto, PERIODO)
+    expect(r.detalle[0].semanas[0]).toMatchObject({ pere: 2, noPere: 2, ok: true })
+    // …pero sólo 3 transferencias distintas, no 4 renglones.
+    expect(r.despachos).toBe(3)
+  })
+
+  it('los departamentos FUERA del cálculo no cuentan ni para un lado ni para el otro', () => {
+    // Sin IMPORTADOS sería 2+2 (cumple); con ellas contando como no
+    // perecederos daría 2+3 → tiene que seguir fallando por el pere que falta…
+    // …y en cambio éstas: 2 pere + 1 noPere + 1 IMPORTADO: si la IMPORTADA
+    // contara, sería 2+2 y pasaría injustamente.
+    const texto = [
+      CABECERA,
+      fila(ACACIAS, '02/11/2026', 'X1', 'CARNICERIA'),
+      fila(ACACIAS, '03/11/2026', 'X2', 'CARNICERIA'),
+      fila(ACACIAS, '04/11/2026', 'X3', 'BAZAR'),
+      fila(ACACIAS, '05/11/2026', 'X4', 'IMPORTADOS')
+    ].join('\n')
+    const r = cronogramaDespachosDelCsv(texto, PERIODO)
+    expect(r.detalle[0].semanas[0]).toMatchObject({ pere: 2, noPere: 1, ok: false })
+    expect(r.porcentaje).toBe(0)
+  })
+
+  it('los despachos fuera del período y en la cola de la semana no cuentan', () => {
+    const texto = [
+      CABECERA,
+      // Dentro de la S1: sí.
+      ...semanaOk(ACACIAS, 1),
+      // 05/12: FUERA del período.
+      fila(ACACIAS, '05/12/2026', 'D1', 'CARNICERIA'),
+      // 30/11: dentro del período pero la última semana (29-30) no
+      // completa los 7 días → no se evalúa.
+      fila(ACACIAS, '30/11/2026', 'D2', 'CARNICERIA')
+    ].join('\n')
+    const r = cronogramaDespachosDelCsv(texto, PERIODO)
+    // Sólo la S1 se evaluó con datos: las otras3 semanas quedan en 0 y
+    // FALLAN (la sucursal no despachó en ellas). `filas` cuenta lo DENTRO
+    // del período (las 4 de la S1 + la del 30/11); la del 05/12 está fuera.
+    expect(r).toMatchObject({ filas: 5, despachos: 4, combinaciones: 4, cumplen: 1, porcentaje: 0 })
+    expect(r.detalle[0].semanas.map((s) => s.ok)).toEqual([true, false, false, false])
+  })
+
+  it('sin despachos en el período no hay de dónde calcular', () => {
+    const r = cronogramaDespachosDelCsv([CABECERA, fila(ACACIAS, '05/12/2026', 'D1', 'CARNICERIA')].join('\n'), PERIODO)
+    expect(r).toMatchObject({ despachos: 0, combinaciones: 0, porcentaje: null, detalle: [] })
+  })
+
+  it('si el archivo no es el esperado, falla con mensaje claro', () => {
+    expect(() => cronogramaDespachosDelCsv('', PERIODO)).toThrow(/vacío/)
+    // Sin «Destino» no hay a qué atribuir el despacho.
+    expect(() =>
+      cronogramaDespachosDelCsv('Fecha solicitud;Fecha envío;N° Transferencia;Departamento\nX;Y;Z;W', PERIODO)
+    ).toThrow(/no tiene la columna «Localización Destino»/)
+    // Con Destino pero sin la fecha que filtra el período.
+    expect(() =>
+      cronogramaDespachosDelCsv('Fecha solicitud;Localización Destino\nX;Y', PERIODO)
+    ).toThrow(/no tiene la columna «Fecha envío»/)
   })
 })

@@ -112,6 +112,24 @@ Los cuatro primeros son **binarios**: **100 %** si la condición se cumple **ent
 
 **«Evaluación en sucursal»** abarca dos módulos, así que vive en la columna nueva **`modulos`** (`text[]`) de `cierre_indicador`, no en `modulo` + `item`. La RPC usa **`puntaje_de_modulo()`**, que replica `agregarPuntaje` de la app —la proporción de cada ítem con el peso de su `puntaje`, y si **ningún** ítem tiene puntaje todos pesan 1— con **`proporcion_item()`**, que es `proporcionItem` escrito en SQL para los tipos CUMPLE_NO_CUMPLE, CONCILIACIÓN, CHECKLIST y LISTA_COLABORADORES (CONTENEDOR, PLANO_XY y UNIDAD_CHECKLIST devuelven `null`: ese punto prefiere no inventar un número). Se puntúa **cada módulo por separado** en cada evaluación y se promedia entre los que traen datos —no se usa `evaluaciones.puntuacion`, que es el puntaje de la evaluación **entera**, con los 4 o 5 módulos que la sucursal tenga asignados.
 
+## Cierres de KPI · Almacén y logistica
+
+El cuarto departamento con cierre: **cinco indicadores** con `departamento = 'Almacén y logistica'` en `cierre_indicador` (ojo: el nombre es el que define el cierre, y es el que tiene que coincidir con el `departamento` del cargo en **Bonos** para que la nota se escriba en sus pagos).
+
+| Indicador | Fuente | Regla |
+|---|---|---|
+| **Evaluación del CENDIS** | `EVALUACION` | El promedio de **`puntaje_de_modulo`** del módulo **«Operaciones del CENDIS»** en las evaluaciones del período que lo contestaron —vive en `modulos`, como el de Talento Humano—. Sólo aporta quien contestó el módulo: en noviembre la evaluación de Importados (que no lo contestó) queda fuera. |
+| **Vigencia de los permisos** | `MANUAL` | Se declara a mano. Usa la **misma clave** `permisos_vigencia` que el de Talento Humano: si se declara manda la **`fuente`**, no la clave — por eso la pantalla decide con `i.fuente === 'API'`. |
+| **Rotación del inventario en Centro de Distribución (hasta 14 días)** | `CSV` | El *Reporte de disponibilidad de inventario*, evaluando **sólo** las localizaciones de Centro de Distribución y con tope de **14 días** desde la última recepción (no 30/90). |
+| **Devoluciones con más de 25 días en Centro de Distribución** | `CSV` | El *Devoluciones al proveedor* con la misma regla de 25 días, pero **sólo** las devoluciones cuya localización es un Centro de Distribución. |
+| **Cumplimiento con el cronograma de despachos** | `CSV` | El *Pedidos y despachos desde almacén*: por **sucursal × semana**, al menos **2 despachos de perecederos y 2 de no perecederos**. Un despacho es un `N° Transferencia` distinto (una mixta cuenta en los dos tipos); los departamentos **IMPORTADOS, SERVICIOS GENERALES y MERCADEO** no cuentan ni para un lado ni para el otro. |
+
+**Los tres CSV** se importan con la máquina de siempre (`CLAVES_IMPORTABLES` + `importadoDeCsv`): la cadena de parsers es **una sola** para importar *y* para restaurar al recargar — antes estaba duplicada en los dos caminos, que era justamente el hueco por el que `presupuesto` no volvía.
+
+**El cronograma** mide semanas de **7 días desde el inicio del período**; los días sobrantes que no completan una semana no se evalúan (un mes no es múltiplo de 7). El desglose es la **matriz sucursal × semana**, con cada celda en `perecederos/no perecederos` y en rojo lo que no llega a 2 y 2. El punto es **binario**: 100 % sólo si todas las combinaciones cumplen.
+
+**Sin datos no es 0 %**: si el archivo no trae filas evaluables —un recorte sin Centro de Distribución, o un período sin despachos— el % queda en `null` y la pantalla avisa que no hay de dónde calcular, en vez de declarar un cero inventado.
+
 ## Acuerdos comerciales
 
 Módulo en el menú lateral (sección **Comercial**, ruta `/acuerdos`) para `COOR_ACU`, `AUD_EX` y `LÍDER` (que **sólo ve**): sus cinco vistas —Dashboard, Planos, Proveedores, Calendario y Historial— cuelgan de un **submenú desplegable «Acuerdos comerciales»**, que nace abierto cuando el menú está parado en alguna de ellas. Además, el detalle de **un proveedor** abre en su propia ruta (`/acuerdos/proveedores/:id`). (La vista **Acuerdos** —la lista— ya no existe: el alta y la gestión pasaron al Historial y su URL vieja, `/acuerdos/acuerdos`, redirige a `/acuerdos/historial`.)

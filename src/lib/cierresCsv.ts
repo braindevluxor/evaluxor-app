@@ -74,11 +74,16 @@ function numeroDe(texto: string): number {
   return Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t)
 }
 
+/** Suma días a una fecha ISO (`YYYY-MM-DD`), en horario local. */
+function sumarDias(iso: string, dias: number): string {
+  const [a, m, d] = iso.split('-').map(Number)
+  const f = new Date(a, (m ?? 1) - 1, (d ?? 1) + dias)
+  return `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, '0')}-${String(f.getDate()).padStart(2, '0')}`
+}
+
 /** Resta días a una fecha ISO (`YYYY-MM-DD`), en horario local. */
 function restarDias(iso: string, dias: number): string {
-  const [a, m, d] = iso.split('-').map(Number)
-  const f = new Date(a, (m ?? 1) - 1, (d ?? 1) - dias)
-  return `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, '0')}-${String(f.getDate()).padStart(2, '0')}`
+  return sumarDias(iso, -dias)
 }
 
 /**
@@ -227,6 +232,16 @@ function diasEntre(desdeISO: string, hastaISO: string): number {
 }
 
 /**
+ * Lo que puede acotar las devoluciones: sólo el FILTRO de localización
+ * (Almacén y logística juzga sólo el Centro de Distribución; la regla de
+ * 25 días es la misma).
+ */
+export interface OpcionesDevoluciones {
+  /** Sólo localizaciones que contengan este texto (p. ej. «Centro de Distribución»). */
+  soloLocalizacion?: string
+}
+
+/**
  * EL PUNTO, del *Devoluciones al proveedor* (`;`, ANSI, primera columna
  * con la fecha). La regla: **por DEVOLUCIÓN** —el N° agrupa sus renglones,
  * con la fecha más vieja del documento— y **BINARIO**: 100 % sólo si
@@ -236,8 +251,15 @@ function diasEntre(desdeISO: string, hastaISO: string): number {
  * Sólo se leen renglones COMPLETOS con fecha válida en la primera
  * columna: el reporte trae líneas de continuación de campos multilínea
  * (327 en el archivo real) que no son devoluciones.
+ *
+ * CON OPCIONES (`soloLocalizacion`) sólo entran las devoluciones de
+ * localizaciones que la contengan.
  */
-export function devoluciones25DelCsv(texto: string, corte: string): ResultadoDevoluciones25 {
+export function devoluciones25DelCsv(
+  texto: string,
+  corte: string,
+  opciones: OpcionesDevoluciones = {}
+): ResultadoDevoluciones25 {
   const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
   if (lineas.length === 0) {
     throw new Error('El archivo está vacío: exportá el reporte de Devoluciones al proveedor.')
@@ -267,6 +289,9 @@ export function devoluciones25DelCsv(texto: string, corte: string): ResultadoDev
     if (!iso) continue
     const numero = (c[colNumero] ?? '').trim() || `fila-${i}`
     const sucursal = (c[colSucursal] ?? '').trim() || 'Sin sucursal'
+    // FILTRO (Almacén y logística): sólo entran las devoluciones del Centro
+    // de Distribución; el resto ni se cuenta ni se juzga.
+    if (opciones.soloLocalizacion && !sucursal.includes(opciones.soloLocalizacion)) continue
     const unidades = numeroDe(c[colUnidades] ?? '')
     unidadesTotales += Number.isFinite(unidades) ? unidades : 0
     const doc = porNumero.get(numero)
@@ -314,6 +339,15 @@ export function devoluciones25DelCsv(texto: string, corte: string): ResultadoDev
     porcentaje: devoluciones === 0 ? null : vencidas === 0 ? 100 : 0,
     sucursales
   }
+}
+
+/**
+ * DEVOLUCIONES EN EL CENTRO DE DISTRIBUCIÓN — Almacén y logística: las
+ * mismas 25 días, pero juzgando SÓLO las devoluciones cuya localización
+ * es un Centro de Distribución.
+ */
+export function devolucionesCentroDelCsv(texto: string, corte: string): ResultadoDevoluciones25 {
+  return devoluciones25DelCsv(texto, corte, { soloLocalizacion: LOCALIZACION_DE_CENTRO })
 }
 
 /* --- TRANSFERENCIAS ABIERTAS ---------------------------------------------- */
@@ -487,6 +521,18 @@ const UMBRAL_DIAS_CENTRO = 90
 const LOCALIZACION_DE_CENTRO = 'Centro de Distribución'
 
 /**
+ * Lo que puede acotar la rotación: el FILTRO de localización y el TOPE.
+ * Los dos juntos cubren el punto de Almacén y logística (sólo Centro de
+ * Distribución, con tope de 14 días); sin opciones se comporta como siempre.
+ */
+export interface OpcionesRotacion {
+  /** Sólo localizaciones que contengan este texto (p. ej. «Centro de Distribución»). */
+  soloLocalizacion?: string
+  /** Tope de días para TODAS las localizaciones evaluadas (ignora el tope por localización). */
+  umbralDias?: number
+}
+
+/**
  * EL PUNTO, del *Reporte de disponibilidad de inventario* (`;`, el mismo
  * archivo que Saldos Negativos pero con OTRA regla).
  *
@@ -496,6 +542,10 @@ const LOCALIZACION_DE_CENTRO = 'Centro de Distribución'
  * localización** hasta el corte: 30 días en las sucursales y 90 en el Centro
  * de Distribución. Si la pasa, ese SKU no cumple. El punto es **BINARIO**:
  * 100 % sólo si NINGUNO se pasa; si hay al menos uno, 0 %.
+ *
+ * CON OPCIONES (`soloLocalizacion`) sólo entran las localizaciones que la
+ * contengan y `umbralDias` fija el tope para todas ellas —así Almacén y
+ * logística juzga SÓLO el Centro de Distribución con tope de 14 días—.
  *
  * LOS QUE NO TRAEN FECHA también cuentan: la migración no les cargó la
  * `Ult. Cant. Recibida` y el stock está desde antes del 08/12/2025, así que
@@ -508,7 +558,11 @@ const LOCALIZACION_DE_CENTRO = 'Centro de Distribución'
  * Sólo se leen renglones completos (30 columnas): una línea partida por un
  * campo multilínea no es un SKU.
  */
-export function rotacionDelCsv(texto: string, corte: string): ResultadoRotacion {
+export function rotacionDelCsv(
+  texto: string,
+  corte: string,
+  opciones: OpcionesRotacion = {}
+): ResultadoRotacion {
   const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
   if (lineas.length === 0) {
     throw new Error('El archivo está vacío: exportá el Reporte de disponibilidad de inventario.')
@@ -521,8 +575,12 @@ export function rotacionDelCsv(texto: string, corte: string): ResultadoRotacion 
     throw new Error(`El archivo no tiene la columna «${falta}»: usá el Reporte de disponibilidad de inventario.`)
   }
   // El desglose es por ESTA columna; si el reporte no la trae, todo va a un
-  // solo grupo genérico en vez de romper la importación.
+  // solo grupo genérico en vez de romper la importación. Con FILTRO no hay
+  // nada que acotar: se avisa en vez de devolver «sin datos» engañoso.
   const colLocalizacion = cabecera.indexOf('Localización')
+  if (opciones.soloLocalizacion && colLocalizacion === -1) {
+    throw new Error('El archivo no tiene la columna «Localización»: no se puede acotar al Centro de Distribución.')
+  }
 
   let filas = 0
   let conStock = 0
@@ -535,11 +593,14 @@ export function rotacionDelCsv(texto: string, corte: string): ResultadoRotacion 
     const c = lineas[i].split(';')
     if (c.length !== cabecera.length) continue
     filas++
+    const nombre =
+      (colLocalizacion === -1 ? '' : c[colLocalizacion] ?? '').trim().replace(/^"|"$/g, '') || 'Sin localización'
+    // FILTRO (Almacén y logística): sólo entran las localizaciones que la
+    // contengan; el resto ni se cuenta ni se juzga.
+    if (opciones.soloLocalizacion && !nombre.includes(opciones.soloLocalizacion)) continue
     // Sin stock no hay rotación que medir.
     if (!(numeroDe(c[colStock] ?? '') > 0)) continue
     conStock++
-    const nombre =
-      (colLocalizacion === -1 ? '' : c[colLocalizacion] ?? '').trim().replace(/^"|"$/g, '') || 'Sin localización'
     const grupo = porLocalizacion.get(nombre) ?? { conStock: 0, conFecha: 0, sinFecha: 0, vencidos: 0 }
     grupo.conStock++
     porLocalizacion.set(nombre, grupo)
@@ -558,9 +619,11 @@ export function rotacionDelCsv(texto: string, corte: string): ResultadoRotacion 
     }
     conFecha++
     grupo.conFecha++
-    // El tope depende de la localización: 30 en las sucursales, 90 en el
-    // Centro de Distribución (es almacén, no góndola).
-    const umbral = nombre.includes(LOCALIZACION_DE_CENTRO) ? UMBRAL_DIAS_CENTRO : UMBRAL_DIAS
+    // El tope: si las opciones lo fijan, manda ése (Almacén y logística
+    // usa 14 para su CD); si no, el de siempre —30 en las sucursales y 90
+    // en el Centro de Distribución (es almacén, no góndola).
+    const umbral =
+      opciones.umbralDias ?? (nombre.includes(LOCALIZACION_DE_CENTRO) ? UMBRAL_DIAS_CENTRO : UMBRAL_DIAS)
     if (diasEntre(iso, corte) > umbral) {
       vencidos++
       grupo.vencidos++
@@ -581,5 +644,178 @@ export function rotacionDelCsv(texto: string, corte: string): ResultadoRotacion 
     // cuentan como fuera de tope, así que el corte es `vencidos`.
     porcentaje: conStock === 0 ? null : vencidos === 0 ? 100 : 0,
     localizaciones
+  }
+}
+
+/**
+ * ROTACIÓN EN EL CENTRO DE DISTRIBUCIÓN — Almacén y logística: el MISMO
+ * reporte, pero juzgando SÓLO las localizaciones de Centro de Distribución
+ * y con tope de **14 días** desde la última recepción (no 30/90).
+ */
+export function rotacionCentroDelCsv(texto: string, corte: string): ResultadoRotacion {
+  return rotacionDelCsv(texto, corte, { soloLocalizacion: LOCALIZACION_DE_CENTRO, umbralDias: 14 })
+}
+
+/* --- CUMPLIMIENTO DEL CRONOGRAMA DE DESPACHOS ------------------------------ */
+
+/** Los departamentos PERECEDEROS: sus despachos cuentan para esa mitad. */
+const PERECEDEROS = ['CARNICERIA', 'FRUTAS VERDURAS Y HORTALIZAS', 'PESCADERIA', 'CHARCUTERIA']
+/** Fuera del cálculo del cronograma: ni perecederos ni no perecederos. */
+const FUERA_DEL_CALCULO = ['IMPORTADOS', 'SERVICIOS GENERALES', 'MERCADEO']
+/** Mínimo de despachos de cada tipo por sucursal y semana. */
+const MINIMO_DESPACHOS = 2
+
+/** Una semana COMPLETA evaluada, con su rango para el encabezado. */
+export interface SemanaCronograma {
+  /** Inicio de la semana (ISO), siempre el día 1 del período. */
+  desde: string
+  /** Fin de la semana (ISO), el día 7 del bloque. */
+  hasta: string
+}
+
+/** Los despachos de una sucursal en una semana (alineada con `semanas`). */
+export interface DespachosSemana {
+  /** Transferencias distintas con al menos un artículo perecedero. */
+  pere: number
+  /** Transferencias distintas con al menos un artículo no perecedero. */
+  noPere: number
+  /** ¿Alcanza el mínimo de 2 y 2? */
+  ok: boolean
+}
+
+/** El desglose por sucursal, con sus semanas en el orden de `semanas`. */
+export interface DetalleCronograma {
+  sucursal: string
+  semanas: DespachosSemana[]
+  /** ¿Cumple en TODAS sus semanas? */
+  ok: boolean
+}
+
+/** Lo que se calcula del reporte de Pedidos y despachos desde almacén. */
+export interface ResultadoCronograma {
+  /** Renglones (uno por artículo) del archivo dentro del período. */
+  filas: number
+  /** Transferencias distintas evaluadas (los despachos del período). */
+  despachos: number
+  /** Las semanas COMPLETAS del período, con su rango. */
+  semanas: SemanaCronograma[]
+  /** Una fila por sucursal destino, con el conteo de cada semana. */
+  detalle: DetalleCronograma[]
+  /** sucursales × semanas: las combinaciones que deben cumplir. */
+  combinaciones: number
+  /** Las combinaciones que cumplen (≥2 pere y ≥2 no pere). */
+  cumplen: number
+  /** 100 si todas cumplen, 0 si falta alguna; null = sin datos. */
+  porcentaje: number | null
+}
+
+/**
+ * EL PUNTO, del *Pedidos y despachos desde almacén* (`;`, ANSI).
+ *
+ * LA REGLA: por SUCURSAL y por SEMANA, la tienda tiene que recibir al menos
+ * **2 despachos de perecederos Y 2 de no perecederos**. Un despacho es un
+ * «N° Transferencia» distinto —los renglones que comparten número son el
+ * mismo despacho (uno por artículo)— y una transferencia MIXTA (que lleva de
+ * los dos tipos) cuenta en los dos. Los departamentos FUERA_DEL_CALCULO
+ * (IMPORTADOS, SERVICIOS GENERALES, MERCADEO) no cuentan ni para un lado ni
+ * para el otro.
+ *
+ * EL PERÍODO es `periodo` (`2026-11`): sólo entran los despachos con
+ * «Fecha envío» dentro de él. LAS SEMANAS son bloques de 7 días desde el
+ * día 1 del período; los días sobrantes que no completan una semana no se
+ * evalúan (un mes no es múltiplo de 7).
+ *
+ * El punto es **BINARIO**: 100 % sólo si TODAS las combinaciones sucursal ×
+ * semana cumplen; si falta una, 0 %. Sin despachos en el período no hay de
+ * dónde calcular: `porcentaje` en null.
+ *
+ * Sólo se leen renglones completos (22 columnas): una línea partida por un
+ * campo multilínea no es un despacho.
+ */
+export function cronogramaDespachosDelCsv(texto: string, periodo: string): ResultadoCronograma {
+  const hasta = finDePeriodo(periodo)
+  const desde = `${periodo}-01`
+  const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
+  if (lineas.length === 0) {
+    throw new Error('El archivo está vacío: exportá Pedidos y despachos desde almacén.')
+  }
+  const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
+  const colDestino = cabecera.findIndex((h) => h.includes('Destino'))
+  const colFecha = cabecera.findIndex((h) => h.startsWith('Fecha env'))
+  const colTransferencia = cabecera.findIndex((h) => h.includes('Transferencia'))
+  const colDep = cabecera.findIndex((h) => h.includes('Departamento'))
+  if (colDestino === -1 || colFecha === -1 || colTransferencia === -1 || colDep === -1) {
+    const falta =
+      colDestino === -1
+        ? 'Localización Destino'
+        : colFecha === -1
+          ? 'Fecha envío'
+          : colTransferencia === -1
+            ? 'N° Transferencia'
+            : 'Departamento'
+    throw new Error(`El archivo no tiene la columna «${falta}»: usá el reporte Pedidos y despachos desde almacén.`)
+  }
+
+  // LAS SEMANAS COMPLETAS desde el día 1 del período.
+  const semanas: SemanaCronograma[] = []
+  for (let d = desde; ; ) {
+    const fin = sumarDias(d, 6)
+    if (fin > hasta) break
+    semanas.push({ desde: d, hasta: fin })
+    d = sumarDias(d, 7)
+  }
+
+  // Por sucursal y semana, los N° de transferencia de cada TIPO.
+  const porClave = new Map<string, { pere: Set<string>; noPere: Set<string> }>()
+  const destinos = new Set<string>()
+  const despachos = new Set<string>()
+  let filas = 0
+
+  for (let i = 1; i < lineas.length; i++) {
+    const c = lineas[i].split(';')
+    if (c.length !== cabecera.length) continue
+    const destino = (c[colDestino] ?? '').trim().replace(/^"|"$/g, '')
+    if (!destino) continue
+    const iso = isoDe(c[colFecha] ?? '')
+    if (!iso || iso < desde || iso > hasta) continue
+    filas++
+    destinos.add(destino)
+    const dep = (c[colDep] ?? '').trim().replace(/^"|"$/g, '').toUpperCase()
+    if (FUERA_DEL_CALCULO.includes(dep)) continue
+    const trans = (c[colTransferencia] ?? '').trim().replace(/^"|"$/g, '') || `fila-${i}`
+    const semana = semanas.findIndex((s) => iso >= s.desde && iso <= s.hasta)
+    if (semana < 0) continue // la cola del período no completa semana
+    despachos.add(`${destino}|${trans}`)
+    const grupo = porClave.get(`${destino}|${semana}`) ?? { pere: new Set<string>(), noPere: new Set<string>() }
+    if (PERECEDEROS.includes(dep)) grupo.pere.add(trans)
+    else grupo.noPere.add(trans)
+    porClave.set(`${destino}|${semana}`, grupo)
+  }
+
+  // El resultado: cada sucursal, semana a semana.
+  let combinaciones = 0
+  let cumplen = 0
+  const detalle: DetalleCronograma[] = []
+  for (const sucursal of destinos) {
+    const filasSemana = semanas.map((_, idx) => {
+      const g = porClave.get(`${sucursal}|${idx}`) ?? { pere: new Set<string>(), noPere: new Set<string>() }
+      const ok = g.pere.size >= MINIMO_DESPACHOS && g.noPere.size >= MINIMO_DESPACHOS
+      combinaciones++
+      if (ok) cumplen++
+      return { pere: g.pere.size, noPere: g.noPere.size, ok }
+    })
+    detalle.push({ sucursal, semanas: filasSemana, ok: filasSemana.every((f) => f.ok) })
+  }
+  // Las que fallan, primero; y de ahí, alfabético.
+  detalle.sort((a, b) => Number(a.ok) - Number(b.ok) || a.sucursal.localeCompare(b.sucursal))
+
+  return {
+    filas,
+    despachos: despachos.size,
+    semanas,
+    detalle,
+    combinaciones,
+    cumplen,
+    porcentaje: combinaciones === 0 || despachos.size === 0 ? null : cumplen === combinaciones ? 100 : 0
   }
 }

@@ -6456,6 +6456,39 @@ update public.cierre_indicador
    and clave = 'rentabilidad'
    and fuente = 'CSV';
 
+-- ============================================================================
+-- ALMACÉN Y LOGISTICA: CINCO INDICADORES
+--
+-- El cuarto departamento de cierre. TRES se importan de un CSV —ROTACIÓN y
+-- DEVOLUCIONES, ambas acotadas al Centro de Distribución, y el CRONOGRAMA
+-- DE DESPACHOS con su regla semanal—, uno se declara a mano (VIGENCIA DE
+-- PERMISOS) y el quinto sale de las EVALUACIONES: el promedio del módulo
+-- «Operaciones del CENDIS».
+--
+-- Los pesos son un EJEMPLO que el Líder ajusta desde «Pesos y objetivos».
+-- ============================================================================
+insert into public.cierre_indicador (departamento, clave, nombre, fuente, peso, objetivo, orden)
+values
+  ('Almacén y logistica', 'evaluacion_cendis', 'Evaluación del CENDIS', 'EVALUACION', 30, 95, 1),
+  ('Almacén y logistica', 'permisos_vigencia', 'Vigencia de los permisos', 'MANUAL', 10, 100, 2),
+  ('Almacén y logistica', 'rotacion_centro', 'Rotación del inventario en Centro de Distribución (hasta 14 días)', 'CSV', 20, 100, 3),
+  ('Almacén y logistica', 'devoluciones_centro', 'Devoluciones con más de 25 días en Centro de Distribución', 'CSV', 20, 100, 4),
+  ('Almacén y logistica', 'cronograma_despachos', 'Cumplimiento con el cronograma de despachos', 'CSV', 20, 100, 5)
+on conflict (departamento, clave) do nothing;
+
+-- «Evaluación del CENDIS» NO es un ítem: es el MÓDULO «Operaciones del
+-- CENDIS» —el que contesta este departamento—, así que el puntero va en
+-- `modulos` (como el de Talento Humano) y `cierre_promedios` puntúa ese
+-- módulo con `puntaje_de_modulo` y promedia entre las evaluaciones que LO
+-- CONTESTARON. Sólo se llena si sigue vacío, por si algún día se cambia a
+-- mano.
+update public.cierre_indicador
+   set modulos = array['Operaciones del CENDIS'],
+       updated_at = now()
+ where departamento = 'Almacén y logistica'
+   and clave = 'evaluacion_cendis'
+   and modulos is null;
+
 -- LOS PROMEDIOS DEL PERÍODO: para cada indicador que tenga módulo e ítem
 -- cargados, por qué sucursal y en total.
 --

@@ -430,6 +430,38 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('{imp.r.cumplen} de {imp.r.total}')
   })
 
+  it('Almacén y logistica: cinco indicadores con sus reglas', () => {
+    // El cuarto departamento: tres CSV —rotación y devoluciones ACOTADAS
+    // al Centro de Distribución, y el cronograma semanal de despachos—,
+    // uno declarado a mano y el de evaluación apuntando al módulo entero.
+    expect(sql).toContain(
+      "('Almacén y logistica', 'evaluacion_cendis', 'Evaluación del CENDIS', 'EVALUACION', 30, 95, 1)"
+    )
+    expect(sql).toContain("('Almacén y logistica', 'permisos_vigencia', 'Vigencia de los permisos', 'MANUAL'")
+    expect(sql).toContain("('Almacén y logistica', 'rotacion_centro'")
+    expect(sql).toContain("('Almacén y logistica', 'devoluciones_centro'")
+    expect(sql).toContain("('Almacén y logistica', 'cronograma_despachos'")
+    // El CENDIS no es un ítem: el puntero va en `modulos` (como el de TH).
+    expect(sql).toContain("set modulos = array['Operaciones del CENDIS']")
+    // Los tres CSV nuevos son importables y cada uno despacha a SU parser.
+    expect(pagina).toContain("'rotacion_centro'")
+    expect(pagina).toContain("'devoluciones_centro'")
+    expect(pagina).toContain("'cronograma_despachos'")
+    expect(pagina).toContain('rotacionCentroDelCsv(')
+    expect(pagina).toContain('devolucionesCentroDelCsv(')
+    expect(pagina).toContain('cronogramaDespachosDelCsv(')
+    // La cadena de parsers es UNA SOLA para importar Y restaurar: era la
+    // duplicación que dejó a `presupuesto` sólo en la importación.
+    expect(pagina).toContain('function importadoDeCsv')
+    // Se DECLARA por la FUENTE, no por la clave: Almacén tiene «Vigencia
+    // de los permisos» a mano con la MISMA clave que la API de Talento
+    // Humano, y con la lista de claves le salía el botón de consultar.
+    expect(pagina).toContain('const esApi = i.fuente')
+    // El desglose del cronograma es la matriz sucursal × semanas.
+    expect(pagina).toContain('Desglose por sucursal y semana')
+    expect(pagina).toContain('despachos de perecederos / no perecederos')
+  })
+
   it('lo importado y lo consultado por API se GUARDAN y se restauran al recargar', () => {
     // La consulta a la API no trae archivo: su respuesta se sube como
     // evidencia (`consulta.json`) —es lo que permite volver a ver el
