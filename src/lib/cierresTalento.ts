@@ -37,14 +37,29 @@ export interface FilaTH {
   ok: boolean
 }
 
-/** La columna de umbral de ROTACIÓN: menos de 5 % en TODAS las sucursales. */
+/** La tolerancia POR DEFECTO de ROTACIÓN: menos de 5 % en TODAS las sucursales. El punto puede traer la suya en `config.tolerancia`. */
 const UMBRAL_ROTACION = 5
-/** La columna de AUSENTISMO: por debajo de 3 % en TODAS las sucursales. */
-const UMBRAL_AUSENTISMO = 3
+/** La tolerancia POR DEFECTO de AUSENTISMO: por debajo de 2 % en TODAS las sucursales. Igual: `config.tolerancia` la cambia. */
+const UMBRAL_AUSENTISMO = 2
 /** COBERTURA: la sucursal está bien desde 95 %. */
 const UMBRAL_COBERTURA = 95
 /** …y hace falta que MÁS DEL 70 % de las sucursales lleguen ahí. */
 const PROPORCION_COBERTURA = 0.7
+
+/**
+ * La TOLERANCIA de un punto con umbral editable — Rotación y Ausentismo:
+ * el % por debajo del cual cada sucursal está bien—. Sale del
+ * `config.tolerancia` del punto (lo que se edita en «Pesos y objetivos»)
+ * y, si no trae, de la semilla (5 % y 2 %). Los demás puntos no tienen
+ * tolerancia: `null`.
+ */
+export function toleranciaDe(clave: string, config: unknown): number | null {
+  const porDefecto =
+    clave === 'rotacion_personal' ? UMBRAL_ROTACION : clave === 'ausentismo' ? UMBRAL_AUSENTISMO : null
+  if (porDefecto === null) return null
+  const t = config && typeof config === 'object' ? (config as Record<string, unknown>).tolerancia : null
+  return typeof t === 'number' && Number.isFinite(t) && t >= 0 && t <= 100 ? t : porDefecto
+}
 
 /** El texto de una celda, sin espacios ni `null`. */
 function texto(c: unknown): string {
@@ -129,9 +144,12 @@ function todasPasan(
  *
  * La API manda `{ params, result: [...] }` con un renglón por sucursal y su
  * `rotation` del mes que se pide (el mismo número que traía el Excel). La
- * regla: **todas las sucursales por debajo de 5 %**.
+ * regla: **todas las sucursales por debajo de la TOLERANCIA** —5 % por
+ * defecto; el punto puede traer la suya en `config.tolerancia` (3,5 %,
+ * por ejemplo), que es la que se edita en «Pesos y objetivos».
  */
-export function rotacionDeLaApi(datos: unknown): ResultadoTH {
+export function rotacionDeLaApi(datos: unknown, tolerancia?: number | null): ResultadoTH {
+  const umbral = tolerancia ?? UMBRAL_ROTACION
   const lista = listaDe(datos, 'rotation', true)
   if (!lista) {
     return {
@@ -142,17 +160,19 @@ export function rotacionDeLaApi(datos: unknown): ResultadoTH {
       filas: []
     }
   }
-  const filas = lista.map((f) => ({ ...f, ok: f.valor !== null && f.valor < UMBRAL_ROTACION }))
-  return todasPasan(filas, 'API consultada', UMBRAL_ROTACION)
+  const filas = lista.map((f) => ({ ...f, ok: f.valor !== null && f.valor < umbral }))
+  return todasPasan(filas, 'API consultada', umbral)
 }
 
 /**
  * AUSENTISMO — la API `monthly_absences`.
  *
  * Array directo con `absence_index` por sucursal. La regla: **todas las
- * sucursales por debajo de 3 %** de horas no laboradas.
+ * sucursales por debajo de la TOLERANCIA** de horas no laboradas —2 % por
+ * defecto; la suya va en `config.tolerancia`, igual que en Rotación.
  */
-export function ausentismoDeLaApi(datos: unknown): ResultadoTH {
+export function ausentismoDeLaApi(datos: unknown, tolerancia?: number | null): ResultadoTH {
+  const umbral = tolerancia ?? UMBRAL_AUSENTISMO
   const lista = listaDe(datos, 'absence_index')
   if (!lista) {
     return {
@@ -163,8 +183,8 @@ export function ausentismoDeLaApi(datos: unknown): ResultadoTH {
       filas: []
     }
   }
-  const filas = lista.map((f) => ({ ...f, ok: f.valor !== null && f.valor < UMBRAL_AUSENTISMO }))
-  return todasPasan(filas, 'API consultada', UMBRAL_AUSENTISMO)
+  const filas = lista.map((f) => ({ ...f, ok: f.valor !== null && f.valor < umbral }))
+  return todasPasan(filas, 'API consultada', umbral)
 }
 
 /**
@@ -206,12 +226,32 @@ export function plantillaDeLaApi(datos: unknown): ResultadoTH {
 }
 
 /**
+ * El ÚNICO área que cuenta en Control del presupuesto: RRHH. Se comparan
+ * variantes —el reporte escribe «RRHH», pero podría venir «RR. HH.» o
+ * «RECURSOS HUMANOS»— sin acentos ni mayúsculas.
+ */
+const AREAS_DE_RRHH = new Set(['rrhh', 'rr hh', 'recursos humanos'])
+
+/** ¿Esta fila es del área de RRHH? */
+function esAreaDeRrhh(nombre: string): boolean {
+  const llave = nombre
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[.\s]+/g, ' ')
+    .trim()
+  return AREAS_DE_RRHH.has(llave)
+}
+
+/**
  * CONTROL DEL PRESUPUESTO — `AppSheet.ViewData.<fecha>.csv`.
  *
  * Un renglón por ÁREA, con PRESUPUESTO, GASTO y PAGADO en `$` con el
- * formato venezolano (`528.480,15 $`). La regla es **por fila**: cada
- * área tiene que tener el gasto POR DEBAJO de su presupuesto Y también el
- * pagado —si una sola área se pasa en cualquiera de los dos, 0 %.
+ * formato venezolano (`528.480,15 $`). **SÓLO SE EVALÚA EL ÁREA DE
+ * RRHH**: las demás (ADMINSTRACION, COMPRAS, MERCADEO…) ni se cuentan ni
+ * se juzgan — cada área es un cierre distinto. La regla es **por fila**:
+ * el gasto tiene que estar POR DEBAJO del presupuesto Y también el
+ * pagado —si se pasan en cualquiera de los dos, 0 %.
  */
 export function presupuestoDelCsv(contenido: string): ResultadoTH {
   const lineas = contenido
@@ -241,6 +281,9 @@ export function presupuestoDelCsv(contenido: string): ResultadoTH {
     const c = leer(linea)
     const nombre = texto(c[iArea])
     if (!nombre) continue
+    // SÓLO RRHH: el resto de las áreas no entra ni al numerador ni al
+    // denominador (cada área es un cierre distinto).
+    if (!esAreaDeRrhh(nombre)) continue
     const presupuesto = numeroTH(c[iPres])
     const gasto = numeroTH(c[iGasto])
     const pagado = numeroTH(c[iPaga])
@@ -257,7 +300,13 @@ export function presupuestoDelCsv(contenido: string): ResultadoTH {
   const total = filas.length
   const cumplen = filas.filter((f) => f.ok).length
   if (!total) {
-    return { porcentaje: null, total: 0, cumplen: 0, resumen: 'El archivo no trae renglones de áreas.', filas: [] }
+    return {
+      porcentaje: null,
+      total: 0,
+      cumplen: 0,
+      resumen: 'El archivo no trae el área de RRHH: sólo se evalúa esa (las demás áreas no cuentan).',
+      filas: []
+    }
   }
   const malas = filas.filter((f) => !f.ok).map((f) => f.nombre)
   return {
@@ -266,20 +315,40 @@ export function presupuestoDelCsv(contenido: string): ResultadoTH {
     cumplen,
     resumen:
       cumplen === total
-        ? `CSV importado: ${total} áreas · todas con gasto y pagado dentro del presupuesto → 100 %.`
-        : `CSV importado: ${total} áreas · ${malas.join(', ')} se pasan del presupuesto → 0 %.`,
+        ? `CSV importado: el área de RRHH · gasto y pagado dentro del presupuesto → 100 %.`
+        : `CSV importado: el área de RRHH · ${malas.join(', ')} se pasa del presupuesto → 0 %.`,
     filas
   }
 }
 
 /**
+ * El mínimo de % de PERMISOS VIGENTES que exige el punto: la BANDA si
+ * tiene sus dos extremos (el mismo criterio que `alcanzaElPunto`), si no
+ * el OBJETIVO. Sin umbral (catálogo todavía sin cargar) se exige el
+ * 100 %, o sea la regla de siempre: ninguno vencido.
+ */
+export interface UmbralPermisos {
+  objetivo: number
+  banda_min: number | null
+  banda_max: number | null
+}
+
+/**
  * VIGENCIA DE LOS PERMISOS — la API de Talento Humano.
  *
- * La regla: **ningún permiso con estado «Vencido»**. Los «Vigente» y los
- * «Inhabilitado» no son vencidos, así que no cuentan en contra — sólo
- * importa que no haya nada vencido.
+ * Los permisos con estado «Vencido» sólo hunden el punto cuando pasan
+ * de la TOLERANCIA que fija el objetivo (o la banda): con 126 permisos
+ * y objetivo 95 % hacen falta **119 vigentes** —el 95 % de 126 es
+ * 119,7 y 119 completos bastan, el mínimo redondea HACIA ABAJO a favor
+ * de aprobar—, o sea que hasta 7 vencidos pasan. Con el objetivo 100 %
+ * (el de la semilla) sigue exigiendo ninguno vencido.
+ *
+ * Sigue siendo BINARIO: declara 100 % si los vigentes llegan al mínimo
+ * y 0 % si no — la tolerancia mueve el mínimo, no el tipo de punto.
+ * Los «Vigente» y los «Inhabilitado» no son vencidos, así que no
+ * cuentan en contra.
  */
-export function permisosDeLaApi(datos: unknown): ResultadoTH {
+export function permisosDeLaApi(datos: unknown, umbral?: UmbralPermisos | null): ResultadoTH {
   if (!Array.isArray(datos)) {
     return { porcentaje: null, total: 0, cumplen: 0, resumen: 'La API no devolvió una lista de permisos.', filas: [] }
   }
@@ -307,14 +376,24 @@ export function permisosDeLaApi(datos: unknown): ResultadoTH {
     return { porcentaje: null, total: 0, cumplen: 0, resumen: 'La API no devolvió permisos.', filas: [] }
   }
   const vencidos = total - cumplen
+  // EL MÍNIMO DE VIGENTES: la banda si tiene los dos extremos, si no el
+  // objetivo — el MISMO criterio que `alcanzaElPunto` para aprobar.
+  const minimo = umbral
+    ? umbral.banda_min !== null && umbral.banda_max !== null
+      ? umbral.banda_min
+      : umbral.objetivo
+    : 100
+  // REDONDEO HACIA ABAJO: 126 × 95 % = 119,7 y 119 completos bastan.
+  const requeridos = Math.floor((total * minimo) / 100)
+  const aprueba = cumplen >= requeridos
   return {
-    porcentaje: vencidos === 0 ? 100 : 0,
+    porcentaje: aprueba ? 100 : 0,
     total,
     cumplen,
     resumen:
       vencidos === 0
         ? `API consultada: ${total} permisos · ninguno vencido → 100 %.`
-        : `API consultada: ${total} permisos · ${vencidos} vencidos → 0 %.`,
+        : `API consultada: ${total} permisos · ${vencidos} vencidos (${cumplen} vigentes, mínimo ${requeridos}) → ${aprueba ? 100 : 0} %.`,
     filas
   }
 }

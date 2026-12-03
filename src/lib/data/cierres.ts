@@ -66,6 +66,15 @@ export interface CierreIndicador {
    * `cerrar_indicadores`; sólo la marcan los puntos que la necesitan.
    */
   proporcional: boolean
+  /**
+   * CONFIG LIBRE DEL PUNTO, en JSON (columna `config` de la base): lo que
+   * un indicador necesita guardar además de peso/objetivo. Hoy lo usan dos
+   * puntos de Compras — Rentabilidad (`bandas`: la banda de utilidad de
+   * cada departamento del reporte) y Objetivos en las ventas
+   * (`crecimiento`/`metas`: la ponderación de las dos sub-reglas). null =
+   * defaults.
+   */
+  config: Record<string, unknown> | null
   orden: number
   activo: boolean
 }
@@ -235,7 +244,7 @@ export async function listarIndicadores(departamento: string): Promise<CierreInd
   const { data, error } = await supabase
     .from('cierre_indicador')
     .select(
-      'id, departamento, clave, nombre, fuente, modulo, item, modulos, peso, objetivo, banda_min, banda_max, sku_departamento, proporcional, orden, activo'
+      'id, departamento, clave, nombre, fuente, modulo, item, modulos, peso, objetivo, banda_min, banda_max, sku_departamento, proporcional, config, orden, activo'
     )
     .eq('departamento', departamento)
     .eq('activo', true)
@@ -394,6 +403,22 @@ export async function guardarPesoObjetivo(
 }
 
 /**
+ * La CONFIG LIBRE de un punto (columna `config` jsonb): la banda por
+ * departamento de Rentabilidad y la ponderación de Objetivos en las
+ * ventas. Mismo candado que pesos y objetivos — sólo el Líder.
+ */
+export async function guardarConfig(
+  indicadorId: string,
+  config: Record<string, unknown> | null
+): Promise<void> {
+  const { error } = await supabase
+    .from('cierre_indicador')
+    .update({ config, updated_at: new Date().toISOString() })
+    .eq('id', indicadorId)
+  if (error) throw error
+}
+
+/**
  * El cierre de un período y departamento: la cabecera con sus valores.
  * `cierre` null = todavía no se abrió ese corte.
  */
@@ -539,6 +564,12 @@ export async function subirCsvCierros(
  * recalculan los conteos al abrir, para que no cambien con el correr de los
  * días). `null` = todavía no se importó nada.
  *
+ * Con `nombre` se busca UN ARCHIVO CONCRETO de la carpeta —lo usa
+ * «Objetivos en las ventas», que guarda tres archivos con nombre fijo
+ * (`ventas-anterior.csv`, `ventas-actual.csv`, `metas.csv`) y necesita
+ * bajar cada uno por su nombre; sin `nombre` sigue siendo el más reciente
+ * como siempre.
+ *
  * Devuelve el BLOB crudo y no texto: quien restaura decide cómo leerlo
  * (CSV con respaldo a Windows-1252, .xlsx como matriz, .json como
  * respuesta de API) —decodificar acá a ciegas rompía los Excel.
@@ -546,14 +577,15 @@ export async function subirCsvCierros(
 export async function leerCsvCierros(
   periodo: string,
   departamento: string,
-  indicador: string
+  indicador: string,
+  nombre?: string
 ): Promise<{ nombre: string; ruta: string; blob: Blob; creado: string } | null> {
   const carpeta = carpetaCsv(periodo, departamento, indicador)
   const { data: filas, error } = await supabase.storage
     .from('cierres')
     .list(carpeta, { limit: 50, sortBy: { column: 'updated_at', order: 'desc' } })
   if (error) throw error
-  const archivo = filas?.[0]
+  const archivo = nombre ? filas?.find((f) => f.name === nombre) : filas?.[0]
   if (!archivo) return null
   const ruta = `${carpeta}/${archivo.name}`
   const { data: blob, error: alBajar } = await supabase.storage.from('cierres').download(ruta)

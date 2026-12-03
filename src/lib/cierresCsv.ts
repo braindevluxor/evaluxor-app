@@ -55,7 +55,7 @@ export interface LocalizacionSaldos {
 }
 
 /** `8/12/2025` o `08/12/2025` → `2025-12-08`; null si no es una fecha. */
-function isoDe(fecha: string): string | null {
+export function isoDe(fecha: string): string | null {
   const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(fecha.trim().replace(/^"|"$/g, ''))
   if (!m) return null
   const dia = Number(m[1])
@@ -68,7 +68,7 @@ function isoDe(fecha: string): string | null {
  * Una cantidad del reporte: coma decimal (`-2349,407`) o punto decimal
  * (`-40.3`), con miles con punto (`1.234,56`). NaN si no es número.
  */
-function numeroDe(texto: string): number {
+export function numeroDe(texto: string): number {
   const t = texto.trim().replace(/^"|"$/g, '')
   if (!t) return Number.NaN
   return Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t)
@@ -239,6 +239,13 @@ function diasEntre(desdeISO: string, hastaISO: string): number {
 export interface OpcionesDevoluciones {
   /** Sólo localizaciones que contengan este texto (p. ej. «Centro de Distribución»). */
   soloLocalizacion?: string
+  /**
+   * AGRUPACIÓN DEL DESGLOSE: por «Localización» (el default, el que usan
+   * Inventario y Almacén) o por la columna «Departamento» del reporte —
+   * que es como juzga Compras. El filtro por localización sigue mandando:
+   * cambiar la agrupación no amplía ni acota las filas que entran.
+   */
+  agruparPor?: 'localizacion' | 'departamento'
 }
 
 /**
@@ -269,11 +276,25 @@ export function devoluciones25DelCsv(
     throw new Error('El archivo no empieza con la columna «Fecha»: usá el reporte de Devoluciones al proveedor.')
   }
   const colNumero = cabecera.findIndex((h) => h.includes('Devolución'))
-  const colSucursal = cabecera.findIndex((h) => h.includes('Localización'))
+  const agrupaDepto = opciones.agruparPor === 'departamento'
+  // LA LOCALIZACIÓN se lee SIEMPRE: es la que aplica el filtro del Centro
+  // aunque el desglose se agrupe por departamento.
+  const colLocalizacion = cabecera.findIndex((h) => h.includes('Localización'))
+  const colAgrupa = cabecera.findIndex((h) =>
+    agrupaDepto ? h.includes('Departamento') : h.includes('Localización')
+  )
   const colUnidades = cabecera.findIndex((h) => h.includes('Cantidad devuelta'))
-  if (colNumero === -1 || colSucursal === -1 || colUnidades === -1) {
+  if (colNumero === -1 || colAgrupa === -1 || colUnidades === -1 || (opciones.soloLocalizacion && colLocalizacion === -1)) {
     const falta =
-      colNumero === -1 ? 'N° Devolución' : colSucursal === -1 ? 'Localización' : 'Cantidad devuelta'
+      colNumero === -1
+        ? 'N° Devolución'
+        : colAgrupa === -1
+          ? agrupaDepto
+            ? 'Departamento'
+            : 'Localización'
+          : colUnidades === -1
+            ? 'Cantidad devuelta'
+            : 'Localización'
     throw new Error(`El archivo no tiene la columna «${falta}»: usá el reporte de Devoluciones al proveedor.`)
   }
 
@@ -288,10 +309,12 @@ export function devoluciones25DelCsv(
     const iso = isoDe(c[0])
     if (!iso) continue
     const numero = (c[colNumero] ?? '').trim() || `fila-${i}`
-    const sucursal = (c[colSucursal] ?? '').trim() || 'Sin sucursal'
-    // FILTRO (Almacén y logística): sólo entran las devoluciones del Centro
-    // de Distribución; el resto ni se cuenta ni se juzga.
-    if (opciones.soloLocalizacion && !sucursal.includes(opciones.soloLocalizacion)) continue
+    const localizacion = (c[colLocalizacion] ?? '').trim()
+    // FILTRO (Almacén y logística y Compras): sólo entran las devoluciones
+    // del Centro de Distribución; el resto ni se cuenta ni se juzga.
+    if (opciones.soloLocalizacion && !localizacion.includes(opciones.soloLocalizacion)) continue
+    // EL GRUPO del desglose: la localización (default) o el departamento.
+    const sucursal = (c[colAgrupa] ?? '').trim() || (agrupaDepto ? 'Sin departamento' : 'Sin sucursal')
     const unidades = numeroDe(c[colUnidades] ?? '')
     unidadesTotales += Number.isFinite(unidades) ? unidades : 0
     const doc = porNumero.get(numero)
@@ -348,6 +371,22 @@ export function devoluciones25DelCsv(
  */
 export function devolucionesCentroDelCsv(texto: string, corte: string): ResultadoDevoluciones25 {
   return devoluciones25DelCsv(texto, corte, { soloLocalizacion: LOCALIZACION_DE_CENTRO })
+}
+
+/**
+ * DEVOLUCIONES DEL CENTRO POR DEPARTAMENTO — Compras: el mismo filtro de
+ * Centro y los mismos 25 días, pero el desglose agrupa por la columna
+ * «Departamento» del reporte en vez de por sucursal: Compras juzga por
+ * departamento de mercancía.
+ */
+export function devolucionesCentroDelDepartamentoCsv(
+  texto: string,
+  corte: string
+): ResultadoDevoluciones25 {
+  return devoluciones25DelCsv(texto, corte, {
+    soloLocalizacion: LOCALIZACION_DE_CENTRO,
+    agruparPor: 'departamento'
+  })
 }
 
 /* --- TRANSFERENCIAS ABIERTAS ---------------------------------------------- */

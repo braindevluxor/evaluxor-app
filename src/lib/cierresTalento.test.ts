@@ -5,7 +5,8 @@ import {
   permisosDeLaApi,
   plantillaDeLaApi,
   presupuestoDelCsv,
-  rotacionDeLaApi
+  rotacionDeLaApi,
+  toleranciaDe
 } from './cierresTalento'
 
 /**
@@ -151,27 +152,68 @@ describe('rotacionDeLaApi · todas por debajo de 5 %', () => {
   })
 })
 
-describe('ausentismoDeLaApi · todas por debajo de 3 %', () => {
-  it('cuenta las sucursales que llegan o pasan de 3 %', () => {
+describe('ausentismoDeLaApi · todas por debajo de 2 %', () => {
+  it('cuenta las sucursales que llegan o pasan de 2 %', () => {
     const r = ausentismoDeLaApi(AUSENTISMO_API)
     expect(r.total).toBe(16)
-    // CENTRAL 4,89 · EUROMAXX SD 3,13 · EUROMAXX VILLAS 14,55 ·
-    // GUACARA 6,08 · I.P.S.F.A 3,57 · EL CASTAÑO 4,85 = 6 fuera.
-    expect(r.cumplen).toBe(10)
+    // CENTRAL 4,89 · CÍRCULO MILITAR 2,29 · ACACIAS 2,56 · EUROMAXX SD
+    // 3,13 · EUROMAXX VILLAS 14,55 · GUACARA 6,08 · I.P.S.F.A 3,57 ·
+    // MORA 2,96 · SANTA RITA 2,53 · EL CASTAÑO 4,85 = 10 fuera.
+    expect(r.cumplen).toBe(6)
     expect(r.porcentaje).toBe(0)
-    expect(r.resumen).toContain('6 llegan o pasan de 3 %')
+    expect(r.resumen).toContain('10 llegan o pasan de 2 %')
   })
 
   it('una respuesta limpia da 100', () => {
     const r = ausentismoDeLaApi([
       { branch_name: 'A', absence_index: 0.5 },
-      { branch_name: 'B', absence_index: 2.99 }
+      { branch_name: 'B', absence_index: 1.99 }
     ])
     expect(r).toMatchObject({ porcentaje: 100, total: 2, cumplen: 2 })
   })
 
   it('si la API no devuelve la lista, no inventa un número', () => {
     expect(ausentismoDeLaApi({ error: 'x' }).porcentaje).toBeNull()
+  })
+})
+
+describe('toleranciaDe · la tolerancia editable de Rotación y Ausentismo', () => {
+  it('lee la del config y si no trae, la de la semilla (5 % y 2 %)', () => {
+    expect(toleranciaDe('rotacion_personal', null)).toBe(5)
+    expect(toleranciaDe('ausentismo', null)).toBe(2)
+    expect(toleranciaDe('rotacion_personal', { tolerancia: 3.5 })).toBe(3.5)
+    expect(toleranciaDe('ausentismo', { tolerancia: 1.25 })).toBe(1.25)
+    // Una tolerancia rota (texto, negativa o fuera de rango) no deja al
+    // punto sin umbral: manda la de la semilla.
+    expect(toleranciaDe('rotacion_personal', { tolerancia: 'x' })).toBe(5)
+    expect(toleranciaDe('rotacion_personal', { tolerancia: -1 })).toBe(5)
+    expect(toleranciaDe('ausentismo', { tolerancia: 150 })).toBe(2)
+    // Los demás puntos no tienen tolerancia: `null`.
+    expect(toleranciaDe('permisos_vigencia', { tolerancia: 3 })).toBeNull()
+    expect(toleranciaDe('cobertura_plantilla', null)).toBeNull()
+  })
+
+  it('rotación con tolerancia 3,5 %: 3,4 pasa y 3,6 no (con la de 5 % pasan las dos)', () => {
+    const datos = {
+      params: { month: '11', year: '2026' },
+      result: [
+        { branch_name: 'A', rotation: 3.4 },
+        { branch_name: 'B', rotation: 3.6 }
+      ]
+    }
+    const r = rotacionDeLaApi(datos, toleranciaDe('rotacion_personal', { tolerancia: 3.5 }))
+    expect(r).toMatchObject({ total: 2, cumplen: 1, porcentaje: 0 })
+    expect(r.resumen).toContain('llegan o pasan de 3.5 %')
+    expect(rotacionDeLaApi(datos).porcentaje).toBe(100)
+  })
+
+  it('ausentismo con tolerancia 3 %: 2,5 pasa (con la de 2 % no)', () => {
+    const datos = [
+      { branch_name: 'A', absence_index: 1.5 },
+      { branch_name: 'B', absence_index: 2.5 }
+    ]
+    expect(ausentismoDeLaApi(datos, 3)).toMatchObject({ total: 2, cumplen: 2, porcentaje: 100 })
+    expect(ausentismoDeLaApi(datos).cumplen).toBe(1)
   })
 })
 
@@ -209,35 +251,45 @@ describe('plantillaDeLaApi · más del 70 % de las sucursales en 95 % o más', (
   })
 })
 
-describe('presupuestoDelCsv · cada área dentro de su presupuesto', () => {
-  it('con el archivo real falla: COMPRAS y SISTEMAS se pasan en gasto', () => {
+describe('presupuestoDelCsv · sólo el área de RRHH', () => {
+  it('con el archivo real sólo evalúa RRHH, que está dentro de su presupuesto', () => {
     const r = presupuestoDelCsv(PRESUPUESTO)
-    expect(r.total).toBe(8)
-    // IMPUESTOS, SERVICIOS GENERALES y RRHH cumplen; SEGURIDAD también
-    // (gasto 72,19 y pagado 148,49 contra 32.786,60).
-    expect(r.cumplen).toBe(4)
-    expect(r.porcentaje).toBe(0)
-    expect(r.resumen).toContain('ADMINSTRACION')
-    expect(r.resumen).toContain('COMPRAS')
-    expect(r.resumen).toContain('SISTEMAS')
+    // De las 8 áreas del archivo sólo cuenta RRHH: presupuesto 1.272.272,21
+    // contra gasto 915.967,56 y pagado 941.101,12 → dentro.
+    expect(r.total).toBe(1)
+    expect(r.cumplen).toBe(1)
+    expect(r.porcentaje).toBe(100)
+    expect(r.resumen).toContain('el área de RRHH')
+    // Las demás áreas no aparecen ni en el desglose ni en el resumen.
+    expect(r.filas.map((f) => f.nombre)).toEqual(['RRHH'])
+    expect(r.resumen).not.toContain('ADMINSTRACION')
+    expect(r.resumen).not.toContain('COMPRAS')
   })
 
   it('el PAGADO también tiene que entrar: gasto bien pero pagado mal no pasa', () => {
     const csv = `"AREA";"PRESUPUESTO";"GASTO";"PAGADO"
-"A";"100,00 $";"50,00 $";"150,00 $"
-"B";"100,00 $";"50,00 $";"50,00 $"`
+"RRHH";"100,00 $";"50,00 $";"150,00 $"
+"MERCADEO";"100,00 $";"50,00 $";"50,00 $"`
     const r = presupuestoDelCsv(csv)
-    expect(r.total).toBe(2)
-    expect(r.cumplen).toBe(1)
+    // MERCADEO queda fuera: sólo RRHH se evalúa (y se pasa en pagado).
+    expect(r.total).toBe(1)
+    expect(r.cumplen).toBe(0)
     expect(r.porcentaje).toBe(0)
-    expect(r.resumen).toContain('A se pasan')
+    expect(r.resumen).toContain('RRHH se pasa')
   })
 
-  it('todas dentro del presupuesto da 100', () => {
+  it('todas dentro del presupuesto da 100 (y acepta variantes del área)', () => {
     const csv = `"AREA";"PRESUPUESTO";"GASTO";"PAGADO"
-"A";"100,00 $";"50,00 $";"50,00 $"
-"B";"100,00 $";"99,00 $";"1,00 $"`
+"RRHH";"100,00 $";"50,00 $";"50,00 $"
+"RECURSOS HUMANOS";"100,00 $";"99,00 $";"1,00 $"`
     expect(presupuestoDelCsv(csv)).toMatchObject({ porcentaje: 100, total: 2, cumplen: 2 })
+  })
+
+  it('si el archivo no trae RRHH, no inventa un número', () => {
+    const csv = `"AREA";"PRESUPUESTO";"GASTO";"PAGADO"
+"COMPRAS";"100,00 $";"50,00 $";"50,00 $"`
+    expect(presupuestoDelCsv(csv).porcentaje).toBeNull()
+    expect(presupuestoDelCsv(csv).resumen).toContain('no trae el área de RRHH')
   })
 
   it('sin las columnas que hace falta no inventa un número', () => {
@@ -297,5 +349,47 @@ describe('permisosDeLaApi · ninguno vencido', () => {
     expect(permisosDeLaApi({ message: 'Es necesario iniciar sesión' }).porcentaje).toBeNull()
     expect(permisosDeLaApi(null).porcentaje).toBeNull()
     expect(permisosDeLaApi([]).porcentaje).toBeNull()
+  })
+})
+
+describe('permisosDeLaApi · la tolerancia del objetivo (o la banda)', () => {
+  /** `n` permisos: los primeros `vencidos` vencidos, el resto vigentes. */
+  const lista = (n: number, vencidos: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      branch_name: `SUCURSAL ${i + 1}`,
+      status_name: i < vencidos ? 'Vencido' : 'Vigente'
+    }))
+
+  it('con 126 permisos y objetivo 95 %, 119 vigentes bastan (el mínimo redondea hacia abajo)', () => {
+    const umbral = { objetivo: 95, banda_min: null, banda_max: null }
+    // 126 × 95 % = 119,7 → 119 completos bastan: 7 vencidos aprueban.
+    const r = permisosDeLaApi(lista(126, 7), umbral)
+    expect(r).toMatchObject({ porcentaje: 100, total: 126, cumplen: 119 })
+    expect(r.resumen).toContain('7 vencidos (119 vigentes, mínimo 119)')
+    // Uno más vencido (118 vigentes) queda corto: 0 %.
+    const s = permisosDeLaApi(lista(126, 8), umbral)
+    expect(s).toMatchObject({ porcentaje: 0, total: 126, cumplen: 118 })
+    expect(s.resumen).toContain('mínimo 119')
+  })
+
+  it('el objetivo 100 % (el de la semilla) sigue exigiendo ninguno vencido', () => {
+    const umbral = { objetivo: 100, banda_min: null, banda_max: null }
+    expect(permisosDeLaApi(lista(10, 1), umbral).porcentaje).toBe(0)
+    expect(permisosDeLaApi(lista(10, 0), umbral).porcentaje).toBe(100)
+  })
+
+  it('sin umbral (catálogo sin cargar) también se exige el 100 %: nada cambia por accidente', () => {
+    expect(permisosDeLaApi(lista(10, 1)).porcentaje).toBe(0)
+  })
+
+  it('la BANDA aporta el mínimo si tiene sus dos extremos', () => {
+    // Banda 90–100: bastan 90 vigentes aunque el objetivo diga 100.
+    const conBanda = { objetivo: 100, banda_min: 90, banda_max: 100 }
+    expect(permisosDeLaApi(lista(100, 10), conBanda).porcentaje).toBe(100)
+    expect(permisosDeLaApi(lista(100, 11), conBanda).porcentaje).toBe(0)
+    // Un extremo sólo no es banda (igual que `alcanzaElPunto`): manda el
+    // objetivo, que sigue en 100.
+    const unExtremo = { objetivo: 100, banda_min: 90, banda_max: null }
+    expect(permisosDeLaApi(lista(100, 1), unExtremo).porcentaje).toBe(0)
   })
 })

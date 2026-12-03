@@ -96,15 +96,15 @@ El segundo departamento con cierre: **siete indicadores**, con `departamento = '
 
 | Indicador | Fuente | Regla |
 |---|---|---|
-| **Rotación de personal** | `API` (`staff_rotation`) | **Todas** las sucursales por debajo de **5 %**. Se lee el `rotation` del **mes pedido** (la API lo trae junto al del mes anterior). |
-| **Ausentismo** | `API` (`monthly_absences`) | **Todas** las sucursales por debajo de **3 %** (`absence_index`). |
+| **Rotación de personal** | `API` (`staff_rotation`) | **Todas** las sucursales por debajo de su **tolerancia** —**5 %** por defecto; cada punto puede definir la suya en «Pesos y objetivos» (`config.tolerancia`, p. ej. 3,5 %)—. Se lee el `rotation` del **mes pedido** (la API lo trae junto al del mes anterior). |
+| **Ausentismo** | `API` (`monthly_absences`) | **Todas** las sucursales por debajo de su **tolerancia** —**2 %** por defecto, editable igual que en Rotación— (`absence_index`). |
 | **Cobertura de la plantilla** | `API` (`staff_coverage`) | **Más del 70 %** de las sucursales en **95 % o más** (`coverage`; con 16 hacen falta 12; el 70 % exacto **no** pasa). |
-| **Control del presupuesto** | `CSV` (AppSheet) | **Por fila**: cada **ÁREA** tiene que tener `GASTO` **y** `PAGADO` por debajo de su `PRESUPUESTO`. Si una sola se pasa en cualquiera de los dos → 0 %. Lee el formato venezolano (`528.480,15 $`). |
-| **Vigencia de los permisos** | `API` | **Ningún** permiso con estado **«Vencido»**. Los «Vigente» e «Inhabilitado» no cuentan en contra. |
+| **Control del presupuesto** | `CSV` (AppSheet) | **Sólo se evalúa el área de RRHH** —las demás (ADMINSTRACION, COMPRAS, MERCADEO…) ni se cuentan ni se juzgan, cada área es un cierre distinto—. Su `GASTO` **y** `PAGADO` tienen que estar por debajo de su `PRESUPUESTO`; si se pasa en cualquiera de los dos → 0 %. Acepta `RRHH`, `RR. HH.` o `RECURSOS HUMANOS` y lee el formato venezolano (`528.480,15 $`). |
+| **Vigencia de los permisos** | `API` | Los **«Vencido»** sólo hunden el punto cuando pasan de la **tolerancia del objetivo** (o de la banda): con 126 permisos y objetivo **95 %** bastan **119 vigentes** —el mínimo redondea hacia abajo, 126 × 95 % = 119,7—. Con el objetivo **100 %** (el de la semilla) sigue exigiendo **ningún** vencido. Los «Vigente» e «Inhabilitado» no cuentan en contra. |
 | **Evaluación en sucursal** | `EVALUACION` | El puntaje de **DOS módulos** (Talento Humano Sucursal y Seguridad Laboral (Adm)) en las evaluaciones de sucursal del período. |
 | **Casos legales generados** | `MANUAL` | Se declara a mano. |
 
-Los cuatro primeros son **binarios**: **100 %** si la condición se cumple **entera**, **0 %** si falla **una sola fila** — una sucursal fuera de umbral hunde el punto, que es justamente lo que hace visible el problema. El desglose (botón **«Detalles»**) lista fila por fila lo que se miró y si pasó.
+Los cuatro primeros son **binarios**: **100 %** si la condición se cumple **entera**, **0 %** si falla **una sola fila** — una sucursal fuera de umbral hunde el punto, que es justamente lo que hace visible el problema. **Vigencia de los permisos** sigue binaria, pero su mínimo de vigentes lo fija el **objetivo** (o la banda) en vez de exigir la lista entera. El desglose (botón **«Detalles»**) lista fila por fila lo que se miró y si pasó.
 
 **Los parsers** son funciones puras en `src/lib/cierresTalento.ts`, probadas con los **números reales** que devuelve la API hoy —los mismos que traían los Excel que reemplazaron (`rotation`, `absence_index`, `coverage`), así que las reglas no cambiaron: sólo cambió de dónde sale el dato.
 

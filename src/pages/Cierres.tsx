@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState, type ChangeEvent } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { CalendarCheck, ChevronDown, Download, Lock, Pencil, Upload } from 'lucide-react'
 import { PortalCabecera } from '../components/PortalCabecera'
 import { avisar } from '../lib/aviso'
@@ -9,6 +9,7 @@ import {
   cronogramaDespachosDelCsv,
   devoluciones25DelCsv,
   devolucionesCentroDelCsv,
+  devolucionesCentroDelDepartamentoCsv,
   finDePeriodo,
   rotacionDelCsv,
   rotacionCentroDelCsv,
@@ -22,11 +23,35 @@ import {
   type ResultadoTransferencias
 } from '../lib/cierresCsv'
 import {
+  bandasDeConfig,
+  evaluarObjetivos,
+  evaluarRentabilidad,
+  frecuenciaDespachoDelCsv,
+  leerDespachosDelCsv,
+  metasDelCsv,
+  ocAbiertasDelMatriz,
+  ocNoProgramadasDelMatriz,
+  objetivosDeVentas,
+  ponderacionDeConfig,
+  periodoAnterior,
+  rentabilidadDelCsv,
+  ventasDelCsv,
+  llaveDeDepartamento,
+  type BandaRentabilidad,
+  type PonderacionVentas,
+  type ResultadoFrecuencia,
+  type ResultadoObjetivos,
+  type ResultadoOc,
+  type ResultadoRentabilidad
+} from '../lib/cierresCompras'
+import { leerMatrizXlsx } from '../lib/xlsxLectura'
+import {
   ausentismoDeLaApi,
   permisosDeLaApi,
   plantillaDeLaApi,
   presupuestoDelCsv,
   rotacionDeLaApi,
+  toleranciaDe,
   type ResultadoTH
 } from '../lib/cierresTalento'
 import { etiquetaPeriodo, periodosRecientes, periodoDe } from '../lib/data/bonos'
@@ -35,6 +60,7 @@ import {
   abrirCierre,
   cerrarCierre,
   descargarCsvCierros,
+  guardarConfig,
   guardarPesoObjetivo,
   guardarValor,
   leerCsvCierros,
@@ -50,6 +76,12 @@ import {
   type CierreIndicador,
   type PromedioAutomatico
 } from '../lib/data/cierres'
+import {
+  DetalleFrecuencia,
+  DetalleObjetivos,
+  DetalleOc,
+  DetalleRentabilidad
+} from './CierresCompras'
 import { Badge, Button, Confirmar, EmptyState, Select, SkeletonFilas, cn } from '../components/ui'
 
 /** El porcentaje escrito en un campo: 0 a 100 o vacío. */
@@ -75,8 +107,9 @@ function nUnidades(n: number): string {
 
 /**
  * Los puntos que se declaran IMPORTANDO UN ARCHIVO (y no tecleando):
- * todos son CSV. Los tres que eran Excel de Talento Humano pasaron a la
- * API (ver `CLAVES_API`), así que ya no queda ningún `.xlsx` que subir.
+ * casi todos CSV; los dos de Órdenes de compra de Compras traen un
+ * `.xlsx` con las OC (se leen con `leerMatrizXlsx`). Los tres que eran
+ * Excel de Talento Humano pasaron a la API (ver `CLAVES_API`).
  */
 const CLAVES_IMPORTABLES = [
   'saldos_negativos',
@@ -88,7 +121,18 @@ const CLAVES_IMPORTABLES = [
   // y el cronograma semanal de despachos.
   'rotacion_centro',
   'devoluciones_centro',
-  'cronograma_despachos'
+  'cronograma_despachos',
+  // COMPRAS: rentabilidad con banda por departamento, objetivos de ventas
+  // (hasta tres archivos), devoluciones del Centro agrupadas por
+  // departamento, frecuencia de despacho y las dos reglas de órdenes de
+  // compra —éstas en Excel y cruzadas con el reporte de despachos que ya
+  // está guardado en `frecuencia_despacho`.
+  'rentabilidad_deptos',
+  'objetivos_ventas',
+  'devoluciones_centro_depto',
+  'frecuencia_despacho',
+  'oc_abiertas',
+  'oc_no_programadas'
 ] as const
 
 /**
@@ -105,6 +149,14 @@ const CLAVES_IMPORTABLES = [
  */
 const CLAVES_API = ['permisos_vigencia', 'rotacion_personal', 'ausentismo', 'cobertura_plantilla'] as const
 
+/** Los puntos cuyo archivo es un `.xlsx` (los dos de Órdenes de compra). */
+const CLAVES_EXCEL = ['oc_abiertas', 'oc_no_programadas'] as const
+
+/** ¿Este punto se importa de un Excel y no de un CSV? */
+function esExcelClave(clave: string): boolean {
+  return (CLAVES_EXCEL as readonly string[]).includes(clave)
+}
+
 /** La clave del punto → el recurso que se le pide a `/api/th-evaluaciones`. */
 const RECURSOS_API: Record<string, string> = {
   rotacion_personal: 'staff_rotation',
@@ -120,15 +172,19 @@ function urlDeConsulta(clave: string, periodo: string): string {
   return `/api/th-evaluaciones?${consulta.toString()}`
 }
 
-/** El parser de la respuesta, según el punto que la pidió. */
-function parsearApi(clave: string, datos: unknown): ResultadoTH {
+/**
+ * El parser de la respuesta, según el punto que la pidió. El INDICADOR
+ * viaja junto: Vigencia de los permisos usa su objetivo (o su banda)
+ * como tolerancia de la regla.
+ */
+function parsearApi(clave: string, datos: unknown, indicador?: CierreIndicador | null): ResultadoTH {
   switch (clave) {
     case 'permisos_vigencia':
-      return permisosDeLaApi(datos)
+      return permisosDeLaApi(datos, indicador)
     case 'rotacion_personal':
-      return rotacionDeLaApi(datos)
+      return rotacionDeLaApi(datos, toleranciaDe('rotacion_personal', indicador?.config))
     case 'ausentismo':
-      return ausentismoDeLaApi(datos)
+      return ausentismoDeLaApi(datos, toleranciaDe('ausentismo', indicador?.config))
     default:
       return plantillaDeLaApi(datos)
   }
@@ -149,6 +205,18 @@ function tituloDeImportacion(clave: string): string {
       return 'Importar el Reporte de disponibilidad de inventario (Centro de Distribución)'
     case 'cronograma_despachos':
       return 'Importar el CSV de Pedidos y despachos desde almacén'
+    case 'rentabilidad_deptos':
+      return 'Importar el CSV de rentabilidad por departamento'
+    case 'objetivos_ventas':
+      return 'Importar las ventas y las metas del mes'
+    case 'devoluciones_centro_depto':
+      return 'Importar el reporte de Devoluciones al proveedor (Centro, por departamento)'
+    case 'frecuencia_despacho':
+      return 'Importar el reporte de despachos y recepciones de proveedores'
+    case 'oc_abiertas':
+      return 'Importar el Excel de Órdenes de compra (cruza con el reporte de despachos)'
+    case 'oc_no_programadas':
+      return 'Importar el Excel de Órdenes de compra (cruza con el reporte de despachos)'
     default:
       return 'Importar el Reporte de disponibilidad de inventario'
   }
@@ -166,6 +234,10 @@ type Importado =
   | { tipo: 'rotacion'; r: ResultadoRotacion; nombre: string; ruta: string; creado: string }
   | { tipo: 'cronograma'; r: ResultadoCronograma; nombre: string; ruta: string; creado: string }
   | { tipo: 'th'; r: ResultadoTH; nombre: string; ruta: string; creado: string }
+  | { tipo: 'rentabilidad'; r: ResultadoRentabilidad; nombre: string; ruta: string; creado: string }
+  | { tipo: 'objetivos'; r: ResultadoObjetivos; nombre: string; ruta: string; creado: string }
+  | { tipo: 'frecuencia'; r: ResultadoFrecuencia; nombre: string; ruta: string; creado: string }
+  | { tipo: 'oc'; r: ResultadoOc; nombre: string; ruta: string; creado: string }
 
 /**
  * El resultado de importar o restaurar un CSV de cierre: la MISMA cadena de
@@ -173,14 +245,17 @@ type Importado =
  * que antes estaba duplicada —de ahí salió el bug de `presupuesto`, que
  * sólo existía en la importación.
  *
- * Devuelve el resultado AUNQUE el % salga null: el que importa avisa con
- * `avisoDeSinDatos` y el que restaura simplemente lo salta.
+ * `config` sólo lo usa Rentabilidad de Compras (su banda por departamento);
+ * el resto de los puntos andan sin él. Devuelve el resultado AUNQUE el % salga
+ * null: el que importa avisa con `avisoDeSinDatos` y el que restaura
+ * simplemente lo salta.
  */
 function importadoDeCsv(
   clave: string,
   texto: string,
   periodo: string,
-  archivo: { nombre: string; ruta: string; creado: string }
+  archivo: { nombre: string; ruta: string; creado: string },
+  config?: Record<string, unknown> | null
 ): Importado {
   const corte = finDePeriodo(periodo)
   const { nombre, ruta, creado } = archivo
@@ -189,12 +264,24 @@ function importadoDeCsv(
     return { tipo: 'devoluciones', r: devoluciones25DelCsv(texto, corte), nombre, ruta, creado }
   if (clave === 'devoluciones_centro')
     return { tipo: 'devoluciones', r: devolucionesCentroDelCsv(texto, corte), nombre, ruta, creado }
+  if (clave === 'devoluciones_centro_depto')
+    return { tipo: 'devoluciones', r: devolucionesCentroDelDepartamentoCsv(texto, corte), nombre, ruta, creado }
   if (clave === 'transferencias_abiertas')
     return { tipo: 'transferencias', r: transferenciasAbiertasDelCsv(texto), nombre, ruta, creado }
   if (clave === 'rotacion_importados') return { tipo: 'rotacion', r: rotacionDelCsv(texto, corte), nombre, ruta, creado }
   if (clave === 'rotacion_centro') return { tipo: 'rotacion', r: rotacionCentroDelCsv(texto, corte), nombre, ruta, creado }
   if (clave === 'cronograma_despachos')
     return { tipo: 'cronograma', r: cronogramaDespachosDelCsv(texto, periodo), nombre, ruta, creado }
+  if (clave === 'rentabilidad_deptos')
+    return {
+      tipo: 'rentabilidad',
+      r: rentabilidadDelCsv(texto, bandasDeConfig(config ?? null)),
+      nombre,
+      ruta,
+      creado
+    }
+  if (clave === 'frecuencia_despacho')
+    return { tipo: 'frecuencia', r: frecuenciaDespachoDelCsv(texto, periodo), nombre, ruta, creado }
   // Sin clave conocida: Saldos Negativos, el punto por defecto de siempre.
   return { tipo: 'saldos', r: saldosNegativosDelCsv(texto, creado), nombre, ruta, creado }
 }
@@ -202,6 +289,10 @@ function importadoDeCsv(
 /** Qué avisar cuando el archivo no da de dónde calcular el % del punto. */
 function avisoDeSinDatos(imp: Importado): string {
   if (imp.tipo === 'th') return imp.r.resumen
+  if (imp.tipo === 'rentabilidad') return imp.r.resumen
+  if (imp.tipo === 'objetivos') return imp.r.resumen
+  if (imp.tipo === 'frecuencia') return imp.r.resumen
+  if (imp.tipo === 'oc') return imp.r.resumen
   if (imp.tipo === 'devoluciones') return 'El archivo no trae devoluciones: no hay de dónde calcular el punto.'
   if (imp.tipo === 'transferencias') return 'El archivo no trae transferencias: no hay de dónde calcular el punto.'
   if (imp.tipo === 'rotacion') return 'El archivo no trae stock con fecha de última recepción: no hay de dónde calcular el punto.'
@@ -212,6 +303,11 @@ function avisoDeSinDatos(imp: Importado): string {
 /** El aviso de la importación, con la cuenta de SU punto. */
 function resumenDeImportacion(imp: Importado): string {
   if (imp.tipo === 'th') return imp.r.resumen
+  // Los puntos de Compras ya traen su resumen armado por el parser.
+  if (imp.tipo === 'rentabilidad') return imp.r.resumen
+  if (imp.tipo === 'objetivos') return imp.r.resumen
+  if (imp.tipo === 'frecuencia') return imp.r.resumen
+  if (imp.tipo === 'oc') return imp.r.resumen
   if (imp.tipo === 'saldos') {
     const d = imp.r.rezagados === 0 ? 'ninguno con más de 3 días' : `${imp.r.rezagados} con más de 3 días`
     return `CSV importado: ${imp.r.negativos} negativos · ${imp.r.conFecha} con fecha (${imp.r.sinFecha} sin fecha, fuera del cálculo) · ${d} → ${imp.r.porcentaje} %.`
@@ -286,7 +382,13 @@ export function CierresPage() {
   /** El catálogo de pesos y objetivos es del Líder, como el resto de la config. */
   const puedeEditarPesos = rol === 'LIDER'
 
-  const [periodo, setPeriodo] = useState(() => periodoDe(new Date(), 'MENSUAL'))
+  /**
+   * El período por defecto es el MES ANTERIOR al actual: el cierre se
+   * labura sobre el mes que acaba de cerrar (diciembre → noviembre).
+   * `periodosRecientes` arranca en el actual y retrocede, así que el
+   * anterior siempre está en el selector.
+   */
+  const [periodo, setPeriodo] = useState(() => periodoAnterior(periodoDe(new Date(), 'MENSUAL')))
   const [departamentos, setDepartamentos] = useState<string[]>([])
   const [departamento, setDepartamento] = useState('')
   const [indicadores, setIndicadores] = useState<CierreIndicador[]>([])
@@ -313,6 +415,46 @@ export function CierresPage() {
   const [editandoPesos, setEditandoPesos] = useState(false)
   /** Qué punto automático está DESPLEGADO mostrando su detalle por sucursal. */
   const [desplegado, setDesplegado] = useState<string | null>(null)
+  /**
+   * COMPRAS · Objetivos en las ventas: los TRES archivos elegidos en la
+   * fila (mes anterior —sólo si no se hereda—, mes actual y metas).
+   */
+  const [ventasElegidas, setVentasElegidas] = useState<{
+    anterior?: File
+    actual?: File
+    metas?: File
+  }>({})
+  /**
+   * ¿Ya hay ventas del mes anterior disponibles (en éste o en el cierre
+   * previo)? null = todavía no se miró; si es true, la fila NO muestra el
+   * tercer archivo — se toma solo del cierre anterior.
+   */
+  const [ventasAnteriorListo, setVentasAnteriorListo] = useState<boolean | null>(null)
+
+  /**
+   * El `config` jsonb de los puntos que lo usan (bandas de Rentabilidad y
+   * ponderación de Objetivos) JUNTO CON el objetivo y las bandas del
+   * catálogo, como llave ESTABLE de dep del efecto de restauración: con
+   * ella se relee el cierre sólo cuando cambia algo que mueve un % —
+   * editar un peso no re-descarga los archivos, pero SÍ se relee el JSON
+   * de Vigencia de los permisos cuando se baja la tolerancia del
+   * objetivo, porque su regla la usa—. El catálogo se lee por REF para
+   * no meter `indicadores` en las deps.
+   */
+  const indicadoresRef = useRef(indicadores)
+  useEffect(() => {
+    indicadoresRef.current = indicadores
+  })
+  const configsKey = JSON.stringify(
+    indicadores
+      .filter((x) => x.departamento === departamento)
+      .map((x) => [x.clave, x.config, x.objetivo, x.banda_min, x.banda_max])
+  )
+
+  /** Al cambiar de corte se descartan los archivos de ventas elegidos. */
+  useEffect(() => {
+    setVentasElegidas({})
+  }, [periodo, departamento])
 
   /** Los departamentos que tienen indicadores: con eso se elige el corte. */
   useEffect(() => {
@@ -330,8 +472,8 @@ export function CierresPage() {
 
   /**
    * Los reportes YA importados de los puntos importables (y la respuesta de
-   * la API de permisos): se bajan al abrir el corte para mostrar los
-   * conteos, el desplegable y la descarga del MISMO archivo. Los conteos se
+   * la API): se bajan al abrir el corte para mostrar los conteos, el
+   * desplegable y la descarga del MISMO archivo. Los conteos se
    * recalculan con la REGLA de cada punto — saldos, con la fecha de la
    * importación; devoluciones, con el último día del período—, así que no
    * se mueven con el correr de los días.
@@ -339,17 +481,98 @@ export function CierresPage() {
    * Cada punto se restaura POR SEPARADO: un archivo ilegible (o una clave
    * sin parser) borra SÓLO ese punto —antes un solo error vaciaba TODO el
    * mapa y al recargar no volvía nada de lo importado.
+   *
+   * COMPRAS: `objetivos_ventas` se arma con HASTA TRES archivos de nombre
+   * fijo (el mes anterior puede venir del cierre previo) y los dos puntos
+   * de OC cruzan su Excel con el reporte de despachos guardado en
+   * `frecuencia_despacho`. Las deps traen `configsKey` para re-leer
+   * rentabilidad cuando cambian sus bandas.
    */
   useEffect(() => {
     if (!departamento) {
       setImportes({})
+      setVentasAnteriorListo(null)
       return
     }
     let vivo = true
     void (async () => {
       const mapa: Record<string, Importado> = {}
+
+      /** El indicador completo de un punto, LEÍDO POR REF (catálogo ya cargado). */
+      const indicadorDe = (clave: string): CierreIndicador | null =>
+        indicadoresRef.current.find((x) => x.clave === clave && x.departamento === departamento) ?? null
+
+      /** El `config` jsonb de un punto, LEÍDO POR REF (catálogo ya cargado). */
+      const configDe = (clave: string): Record<string, unknown> | null => indicadorDe(clave)?.config ?? null
+
+      /** El texto de un archivo de nombre fijo, o null si no está. */
+      const textoFijo = async (
+        periodoTexto: string,
+        clave: string,
+        nombre: string
+      ): Promise<string | null> => {
+        const a = await leerCsvCierros(periodoTexto, departamento, clave, nombre)
+        if (!a) return null
+        return textoDeCsv(new Uint8Array(await a.blob.arrayBuffer()))
+      }
+
+      /** Objetivos en las ventas: actual + metas + anterior (con herencia). */
+      const restaurarObjetivos = async (): Promise<void> => {
+        // EL MES ANTERIOR: primero el de éste período (primera carga), y si
+        // no, el ACTUAL del cierre previo — así cada mes sólo se cargan dos.
+        let anterior = await textoFijo(periodo, 'objetivos_ventas', 'ventas-anterior.csv')
+        if (!anterior) anterior = await textoFijo(periodoAnterior(periodo), 'objetivos_ventas', 'ventas-actual.csv')
+        if (vivo) setVentasAnteriorListo(anterior !== null)
+        const actual = await leerCsvCierros(periodo, departamento, 'objetivos_ventas', 'ventas-actual.csv')
+        if (!actual) return
+        const metas = await textoFijo(periodo, 'objetivos_ventas', 'metas.csv')
+        if (!metas || !anterior) return
+        const textoActual = textoDeCsv(new Uint8Array(await actual.blob.arrayBuffer()))
+        const r = objetivosDeVentas(
+          ventasDelCsv(textoActual),
+          ventasDelCsv(anterior),
+          metasDelCsv(metas),
+          ponderacionDeConfig(configDe('objetivos_ventas'))
+        )
+        if (r.porcentaje === null) return
+        mapa.objetivos_ventas = {
+          tipo: 'objetivos',
+          r,
+          nombre: actual.nombre,
+          ruta: actual.ruta,
+          creado: fechaLocalDe(actual.creado)
+        }
+      }
+
       const restaurar = async (clave: string): Promise<void> => {
         try {
+          if (clave === 'objetivos_ventas') {
+            await restaurarObjetivos()
+            return
+          }
+          if (clave === 'oc_abiertas' || clave === 'oc_no_programadas') {
+            const archivo = await leerCsvCierros(periodo, departamento, clave)
+            if (!archivo || !/\.xlsx$/i.test(archivo.nombre)) return
+            // EL CRUCE: el reporte de despachos importado en Frecuencia.
+            const desp = await leerCsvCierros(periodo, departamento, 'frecuencia_despacho')
+            if (!desp) return
+            const matriz = await leerMatrizXlsx(archivo.blob)
+            const texto = textoDeCsv(new Uint8Array(await desp.blob.arrayBuffer()))
+            const r =
+              clave === 'oc_abiertas'
+                ? ocAbiertasDelMatriz(matriz, leerDespachosDelCsv(texto, periodo))
+                : ocNoProgramadasDelMatriz(matriz, leerDespachosDelCsv(texto, periodo))
+            if (r.porcentaje === null) return
+            mapa[clave] = {
+              tipo: 'oc',
+              r,
+              nombre: archivo.nombre,
+              ruta: archivo.ruta,
+              creado: fechaLocalDe(archivo.creado)
+            }
+            return
+          }
+
           const archivo = await leerCsvCierros(periodo, departamento, clave)
           if (!archivo) return
           const creado = fechaLocalDe(archivo.creado)
@@ -359,7 +582,7 @@ export function CierresPage() {
             // Evidencia de la consulta a la API: la respuesta se guardó como
             // JSON al declarar el punto (permisos, rotación, ausentismo o
             // cobertura — el parser lo elige la clave).
-            const r = parsearApi(clave, JSON.parse(new TextDecoder().decode(bytes)))
+            const r = parsearApi(clave, JSON.parse(new TextDecoder().decode(bytes)), indicadorDe(clave))
             if (r.porcentaje === null) return
             imp = { tipo: 'th', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
           } else {
@@ -371,8 +594,10 @@ export function CierresPage() {
               nombre: archivo.nombre,
               ruta: archivo.ruta,
               creado
-            })
-            if (leido.r.porcentaje === null) return
+            }, configDe(clave))
+            // Rentabilidad se restaura AUNQUE falten bandas: la tabla es el
+            // espacio donde se definen, así que tiene que estar visible.
+            if (leido.r.porcentaje === null && leido.tipo !== 'rentabilidad') return
             imp = leido
           }
           mapa[clave] = imp
@@ -387,7 +612,40 @@ export function CierresPage() {
     return () => {
       vivo = false
     }
-  }, [periodo, departamento])
+  }, [periodo, departamento, configsKey])
+
+  /**
+   * SINCRONIZA el % GUARDADO con el RECALCULADO: un archivo importado
+   * (o una respuesta de API) guardado con una regla o una config vieja
+   * deja el número VIEJO en la base —la fila dice «No aprueba» mientras
+   * el desglose, con la regla actual, muestra 100 %—. Manda el
+   * recálculo: si difiere del guardado, se declara acá, sólo con el
+   * cierre ABIERTO y del MISMO corte (un cerrado se congela con lo que
+   * cerró).
+   *
+   * `valores` va en las deps a propósito: al escribir, el efecto corre
+   * otra vez, encuentra los números iguales y no vuelve a tocar nada.
+   */
+  useEffect(() => {
+    if (!cierre || cierre.estado !== 'ABIERTO') return
+    if (cierre.periodo !== periodo || cierre.departamento !== departamento) return
+    const aEscribir: Promise<void>[] = []
+    for (const [clave, imp] of Object.entries(importes)) {
+      const pct = imp.r.porcentaje
+      if (pct === null) continue
+      const ind = indicadoresRef.current.find((x) => x.clave === clave && x.departamento === departamento)
+      if (!ind) continue
+      const guardado = leerPorcentaje(valores[ind.id] ?? '')
+      const recalculado = leerPorcentaje(String(pct))
+      if (guardado === recalculado) continue
+      // El estado local se mueve YA (es lo que pinta la fila) y el
+      // guardado va en paralelo: si falla, a la próxima apertura se
+      // vuelve a intentar — como la declaración automática de `cargar`.
+      setValores((v) => ({ ...v, [ind.id]: String(recalculado) }))
+      aEscribir.push(guardarValor(cierre.id, ind.id, recalculado).catch(() => undefined))
+    }
+    if (aEscribir.length) void Promise.all(aEscribir)
+  }, [importes, cierre, valores, periodo, departamento])
 
   const cargar = useCallback(async (p: string, d: string) => {
     if (!d) {
@@ -500,24 +758,58 @@ export function CierresPage() {
    * subida falla (bucket sin aplicar) se avisa pero el valor declarado no
    * se pierde. El campo es de sólo lectura: el número queda pegado a este
    * resultado.
+   *
+   * COMPRAS: los dos puntos de Órdenes de compra suben un `.xlsx` y se
+   * cruzan con el reporte de despachos que ya está guardado en
+   * `frecuencia_despacho` (si no está, se avisa el orden de carga).
+   * Rentabilidad se importa CON sus bandas actuales —si no hay ninguna
+   * completa, el archivo se guarda igual para poder definirlas en el
+   * desplegable, pero no se declara nada.
    */
   const importarCsv = async (indicador: CierreIndicador, e: ChangeEvent<HTMLInputElement>) => {
     const archivo = e.target.files?.[0]
     e.target.value = '' // así se puede reimportar el mismo archivo
     if (!archivo) return
     try {
-      const texto = textoDeCsv(new Uint8Array(await archivo.arrayBuffer()))
-      const leido = importadoDeCsv(indicador.clave, texto, periodo, {
-        nombre: archivo.name,
-        ruta: '',
-        creado: hoyISO()
-      })
-      if (leido.r.porcentaje === null) {
-        avisar(avisoDeSinDatos(leido), 'aviso')
-        return
+      let imp: Importado
+      if (esExcelClave(indicador.clave)) {
+        const matriz = await leerMatrizXlsx(archivo)
+        const desp = await leerCsvCierros(periodo, departamento, 'frecuencia_despacho')
+        if (!desp) {
+          avisar(
+            'Este punto cruza las OC con el reporte de despachos: primero importá «Frecuencia de despacho».',
+            'aviso'
+          )
+          return
+        }
+        const texto = textoDeCsv(new Uint8Array(await desp.blob.arrayBuffer()))
+        const r =
+          indicador.clave === 'oc_abiertas'
+            ? ocAbiertasDelMatriz(matriz, leerDespachosDelCsv(texto, periodo))
+            : ocNoProgramadasDelMatriz(matriz, leerDespachosDelCsv(texto, periodo))
+        if (r.porcentaje === null) {
+          avisar(r.resumen, 'aviso')
+          return
+        }
+        imp = { tipo: 'oc', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
+      } else {
+        const texto = textoDeCsv(new Uint8Array(await archivo.arrayBuffer()))
+        const leido = importadoDeCsv(
+          indicador.clave,
+          texto,
+          periodo,
+          { nombre: archivo.name, ruta: '', creado: hoyISO() },
+          indicador.config
+        )
+        // CON BANDAS INCOMPLETAS Rentabilidad no declara, pero el archivo se
+        // guarda: la tabla del desglose es donde se definen las bandas.
+        if (leido.r.porcentaje === null && leido.tipo !== 'rentabilidad') {
+          avisar(avisoDeSinDatos(leido), 'aviso')
+          return
+        }
+        imp = leido
       }
-      let imp: Importado = leido
-      await declarar(indicador, String(imp.r.porcentaje))
+      if (imp.r.porcentaje !== null) await declarar(indicador, String(imp.r.porcentaje))
       try {
         const subido = await subirCsvCierros(periodo, departamento, indicador.clave, archivo)
         imp = { ...imp, ruta: subido.ruta }
@@ -528,9 +820,114 @@ export function CierresPage() {
         )
       }
       setImportes((m) => ({ ...m, [indicador.clave]: imp }))
-      avisar(resumenDeImportacion(imp))
+      avisar(imp.r.porcentaje === null ? avisoDeSinDatos(imp) : resumenDeImportacion(imp))
     } catch (err) {
       avisar(err instanceof Error ? err.message : 'No se pudo leer el archivo.', 'error')
+    }
+  }
+
+  /**
+   * COMPRAS · Objetivos en las ventas: cada elección se guarda y, cuando
+   * están los archivos que faltan, se calcula el punto. El MES ANTERIOR se
+   * hereda del cierre previo (se subió como «ventas-actual» allá): hace
+   * falta subirlo sólo en la PRIMERA carga.
+   *
+   * SI FALTA ALGO SE AVISA: antes la función se volvía en silencio y
+   * elegir dos de los tres archivos parecía que no hacía nada.
+   */
+  const elegirVentas = async (
+    parte: 'anterior' | 'actual' | 'metas',
+    indicador: CierreIndicador,
+    e: ChangeEvent<HTMLInputElement>
+  ) => {
+    const archivo = e.target.files?.[0]
+    e.target.value = ''
+    if (!archivo) return
+    const elegidos = { ...ventasElegidas, [parte]: archivo }
+    setVentasElegidas(elegidos)
+    if (!elegidos.actual || !elegidos.metas) {
+      const faltan = [
+        ...(!elegidos.actual ? ['las ventas del mes actual'] : []),
+        ...(!elegidos.metas ? ['el archivo de metas'] : [])
+      ]
+      avisar(`Elegido «${archivo.name}». Falta elegir ${faltan.join(' y ')} para calcular el punto.`, 'aviso')
+      return
+    }
+    // El mes anterior lo resuelve `importarObjetivos`: primero el archivo
+    // elegido acá y después el heredado del cierre previo (con su propio
+    // aviso si tampoco está).
+    await importarObjetivos(indicador, elegidos)
+  }
+
+  /** Junta los tres archivos de ventas, declara el % y los sube con nombre fijo. */
+  const importarObjetivos = async (
+    indicador: CierreIndicador,
+    elegidos: { anterior?: File; actual?: File; metas?: File }
+  ) => {
+    try {
+      const { actual, metas, anterior } = elegidos
+      if (!actual || !metas) return
+      const textoActual = textoDeCsv(new Uint8Array(await actual.arrayBuffer()))
+      const textoMetas = textoDeCsv(new Uint8Array(await metas.arrayBuffer()))
+      let textoAnterior: string | null = anterior
+        ? textoDeCsv(new Uint8Array(await anterior.arrayBuffer()))
+        : null
+      if (!textoAnterior) {
+        // Herencia: la «ventas actual» del cierre previo ES el mes anterior.
+        const previo = await leerCsvCierros(
+          periodoAnterior(periodo),
+          departamento,
+          'objetivos_ventas',
+          'ventas-actual.csv'
+        )
+        if (previo) textoAnterior = textoDeCsv(new Uint8Array(await previo.blob.arrayBuffer()))
+      }
+      if (!textoAnterior) {
+        avisar('No se encontró la ventas del mes anterior: cargala en esta primera carga.', 'aviso')
+        return
+      }
+      const r = objetivosDeVentas(
+        ventasDelCsv(textoActual),
+        ventasDelCsv(textoAnterior),
+        metasDelCsv(textoMetas),
+        ponderacionDeConfig(indicador.config)
+      )
+      if (r.porcentaje === null) {
+        avisar(r.resumen, 'aviso')
+        return
+      }
+      await declarar(indicador, String(r.porcentaje))
+      // SE GUARDAN CON NOMBRE FIJO: es como los vuelve a buscar la
+      // restauración y como el próximo cierre encuentra la ventas actual.
+      let imp: Importado = {
+        tipo: 'objetivos',
+        r,
+        nombre: actual.name,
+        ruta: '',
+        creado: hoyISO()
+      }
+      try {
+        const fijos: [File, string][] = [
+          [actual, 'ventas-actual.csv'],
+          [metas, 'metas.csv']
+        ]
+        if (anterior) fijos.push([anterior, 'ventas-anterior.csv'])
+        for (const [f, nombre] of fijos) {
+          const renombrado = new File([f], nombre, { type: 'text/csv' })
+          const subido = await subirCsvCierros(periodo, departamento, 'objetivos_ventas', renombrado)
+          if (nombre === 'ventas-actual.csv') imp = { ...imp, ruta: subido.ruta }
+        }
+        if (anterior) setVentasAnteriorListo(true)
+      } catch {
+        avisar(
+          'El % se declaró, pero no se pudieron guardar los archivos: revisá que el bloque de Cierres del schema.sql esté aplicado.',
+          'aviso'
+        )
+      }
+      setImportes((m) => ({ ...m, [indicador.clave]: imp }))
+      avisar(r.resumen)
+    } catch (err) {
+      avisar(err instanceof Error ? err.message : 'No se pudieron leer los archivos de ventas.', 'error')
     }
   }
 
@@ -561,7 +958,7 @@ export function CierresPage() {
         throw new Error(cuerpo?.message ?? cuerpo?.detail ?? `La API respondió ${respuesta.status}.`)
       }
       const datos = await respuesta.json()
-      const r = parsearApi(indicador.clave, datos)
+      const r = parsearApi(indicador.clave, datos, indicador)
       if (r.porcentaje === null) {
         avisar(r.resumen, 'aviso')
         return
@@ -704,6 +1101,102 @@ export function CierresPage() {
       await guardarPesoObjetivo(siguiente)
     } catch (e) {
       avisar(e instanceof Error ? e.message : 'No se pudo guardar el peso.', 'error')
+      // Se reviene recargando: es la única fuente de verdad.
+      await cargar(periodo, departamento)
+    }
+  }
+
+  /**
+   * COMPRAS · Rentabilidad: guarda una banda de utilidad (mín o máx) de un
+   * departamento en el `config` del catálogo y REDECLARA el punto con las
+   * filas ya importadas — sin re-subir el CSV. Sólo el Líder, mientras el
+   * cierre esté abierto.
+   */
+  const guardarBanda = async (
+    indicador: CierreIndicador,
+    departamento: string,
+    campo: 'min' | 'max',
+    texto: string
+  ) => {
+    const limpio = texto.replace(',', '.').trim()
+    const numero = limpio === '' ? null : Number(limpio)
+    if (numero !== null && (!Number.isFinite(numero) || numero < 0 || numero > 100)) {
+      avisar('La banda va de 0 a 100.', 'aviso')
+      return
+    }
+    const actuales = bandasDeConfig(indicador.config)
+    const llave = llaveDeDepartamento(departamento)
+    const previa = actuales[llave] ?? { min: null, max: null }
+    const nueva: BandaRentabilidad = { ...previa, [campo]: numero }
+    if (nueva.min !== null && nueva.max !== null && nueva.min > nueva.max) {
+      avisar(`La banda va de menor a mayor: ${nueva.min} – ${nueva.max}.`, 'aviso')
+      return
+    }
+    const config = { ...(indicador.config ?? {}), bandas: { ...actuales, [llave]: nueva } }
+    setIndicadores((lista) => lista.map((x) => (x.id === indicador.id ? { ...x, config } : x)))
+    try {
+      await guardarConfig(indicador.id, config)
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo guardar la banda.', 'error')
+      return
+    }
+    // SE REDECLARA con las filas que ya están en memoria: la banda cambia
+    // el %, y el % es lo que va a la nota.
+    const imp = importes[indicador.clave]
+    if (imp?.tipo === 'rentabilidad') {
+      const r = evaluarRentabilidad(imp.r.filas, bandasDeConfig(config), imp.r.excluidos)
+      setImportes((m) => ({ ...m, [indicador.clave]: { ...imp, r } }))
+      if (r.porcentaje !== null) await declarar(indicador, String(r.porcentaje))
+      else avisar(r.resumen, 'aviso')
+    }
+  }
+
+  /**
+   * COMPRAS · Objetivos en las ventas: cambia la PONDERACIÓN de las dos
+   * sub-reglas (crecimiento y metas) y redeclara con las filas en memoria.
+   * Sólo el Líder, mientras el cierre esté abierto.
+   */
+  const guardarPonderacion = async (
+    indicador: CierreIndicador,
+    ponderacion: PonderacionVentas
+  ) => {
+    const config = { ...(indicador.config ?? {}), crecimiento: ponderacion.crecimiento, metas: ponderacion.metas }
+    setIndicadores((lista) => lista.map((x) => (x.id === indicador.id ? { ...x, config } : x)))
+    try {
+      await guardarConfig(indicador.id, config)
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo guardar la ponderación.', 'error')
+      return
+    }
+    const imp = importes[indicador.clave]
+    if (imp?.tipo === 'objetivos') {
+      const r = evaluarObjetivos(imp.r.filas, ponderacion, imp.r.excluidos)
+      setImportes((m) => ({ ...m, [indicador.clave]: { ...imp, r } }))
+      if (r.porcentaje !== null) await declarar(indicador, String(r.porcentaje))
+      else avisar(r.resumen, 'aviso')
+    }
+  }
+
+  /**
+   * ROTACIÓN y AUSENTISMO: la TOLERANCIA del punto (el % por debajo del
+   * cual cada sucursal está bien) vive en su `config`. Al guardarla cambia
+   * `configsKey`, que relee la respuesta de la API guardada y redeclara
+   * con el umbral nuevo — sin volver a consultar—. Vacía = la de la
+   * semilla (5 % y 2 %). Sólo el Líder, mientras el cierre esté abierto.
+   */
+  const guardarTolerancia = async (indicador: CierreIndicador, texto: string) => {
+    const limpio = texto.replace(',', '.').trim()
+    const numero = limpio === '' ? null : Number(limpio)
+    if (numero !== null && (!Number.isFinite(numero) || numero < 0 || numero > 100)) {
+      avisar('La tolerancia va de 0 a 100.', 'aviso')
+      return
+    }
+    const config = { ...(indicador.config ?? {}), tolerancia: numero }
+    setIndicadores((lista) => lista.map((x) => (x.id === indicador.id ? { ...x, config } : x)))
+    try {
+      await guardarConfig(indicador.id, config)
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo guardar la tolerancia.', 'error')
       // Se reviene recargando: es la única fuente de verdad.
       await cargar(periodo, departamento)
     }
@@ -923,6 +1416,20 @@ export function CierresPage() {
                   // el mismo estado (un detalle a la vez) y sólo si hay
                   // resultado que mostrar.
                   const desplegadoImportacion = !!imp && desplegado === i.clave
+                  // VIGENCIA DE LOS PERMISOS es el único de Talento Humano
+                  // con TOLERANCIA: su objetivo (o su banda) fija el mínimo
+                  // de vigentes que aprueba —los demás siguen exigiendo la
+                  // condición entera— y el pie del desglose lo tiene que
+                  // decir, o explica una regla que no se aplicó.
+                  const conToleranciaPermisos =
+                    i.clave === 'permisos_vigencia' &&
+                    (i.banda_min !== null && i.banda_max !== null ? i.banda_min : i.objetivo) < 100
+                  // ROTACIÓN y AUSENTISMO llevan su TOLERANCIA en el
+                  // `config`: el % por debajo del cual cada sucursal está
+                  // bien (5 % y 2 % por defecto). Es lo único que se
+                  // edita de esos puntos además del peso.
+                  const tolerancia = toleranciaDe(i.clave, i.config)
+                  const toleranciaEditable = tolerancia !== null
                   const totalUnidades =
                     imp?.tipo === 'saldos'
                       ? Math.round(imp.r.localizaciones.reduce((s, l) => s + l.unidades, 0) * 100) / 100
@@ -1003,16 +1510,90 @@ export function CierresPage() {
                         {importable || esApi ? (
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              {cierre && !cerrado && puedeCerrar && importable ? (
+                              {cierre && !cerrado && puedeCerrar && importable && i.clave === 'objetivos_ventas' ? (
+                                <div className="flex w-full flex-col gap-1">
+                                  {ventasAnteriorListo !== true ? (
+                                    <label
+                                      className="inline-flex w-fit cursor-pointer items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 transition-colors hover:bg-slate-50"
+                                      title="Ventas del mes anterior (sólo la primera carga: después se toma del cierre anterior)"
+                                    >
+                                      Ventas del mes anterior
+                                      <input
+                                        type="file"
+                                        accept=".csv,text/csv"
+                                        className="sr-only"
+                                        aria-label="Elegir las ventas del mes anterior"
+                                        onChange={(e) => void elegirVentas('anterior', i, e)}
+                                      />
+                                    </label>
+                                  ) : (
+                                    <span className="text-[11px] font-semibold text-emerald-700">
+                                      Mes anterior: heredado del cierre previo
+                                    </span>
+                                  )}
+                                  <div className="flex flex-wrap gap-1.5">
+                                    <label
+                                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white shadow-sm transition-colors hover:bg-primary-700"
+                                      title="Ventas del mes actual"
+                                    >
+                                      <Upload className="h-3 w-3" aria-hidden />
+                                      Ventas del mes actual
+                                      <input
+                                        type="file"
+                                        accept=".csv,text/csv"
+                                        className="sr-only"
+                                        aria-label="Elegir las ventas del mes actual"
+                                        onChange={(e) => void elegirVentas('actual', i, e)}
+                                      />
+                                    </label>
+                                    <label
+                                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white shadow-sm transition-colors hover:bg-primary-700"
+                                      title="El archivo de metas por departamento"
+                                    >
+                                      <Upload className="h-3 w-3" aria-hidden />
+                                      Metas
+                                      <input
+                                        type="file"
+                                        accept=".csv,text/csv"
+                                        className="sr-only"
+                                        aria-label="Elegir el archivo de metas"
+                                        onChange={(e) => void elegirVentas('metas', i, e)}
+                                      />
+                                    </label>
+                                  </div>
+                                  {/* ESTADO DE LA CARGA: qué archivos ya se
+                                      eligieron y qué falta — sin esto, elegir
+                                      dos de los tres parecía que no hacía nada. */}
+                                  <p className="text-[10px] font-semibold leading-tight text-slate-500">
+                                    {[
+                                      ventasElegidas.anterior || ventasAnteriorListo === true
+                                        ? 'mes anterior ✓'
+                                        : null,
+                                      ventasElegidas.actual ? 'mes actual ✓' : null,
+                                      ventasElegidas.metas ? 'metas ✓' : null
+                                    ].filter(Boolean).join(' · ') || 'ningún archivo elegido'}
+                                    {(() => {
+                                      const faltan = [
+                                        ...(!ventasElegidas.anterior && ventasAnteriorListo !== true
+                                          ? ['mes anterior']
+                                          : []),
+                                        ...(!ventasElegidas.actual ? ['mes actual'] : []),
+                                        ...(!ventasElegidas.metas ? ['metas'] : [])
+                                      ]
+                                      return faltan.length > 0 ? ` — falta: ${faltan.join(', ')}` : ''
+                                    })()}
+                                  </p>
+                                </div>
+                              ) : cierre && !cerrado && puedeCerrar && importable ? (
                                 <label
                                   className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white shadow-sm transition-colors hover:bg-primary-700"
                                   title={tituloDeImportacion(i.clave)}
                                 >
                                   <Upload className="h-3 w-3" aria-hidden />
-                                  Importar CSV
+                                  {esExcelClave(i.clave) ? 'Importar Excel' : 'Importar CSV'}
                                   <input
                                     type="file"
-                                    accept=".csv,text/csv"
+                                    accept={esExcelClave(i.clave) ? '.xlsx' : '.csv,text/csv'}
                                     className="sr-only"
                                     aria-label={`Importar el archivo de ${i.nombre}`}
                                     onChange={(e) => void importarCsv(i, e)}
@@ -1078,6 +1659,28 @@ export function CierresPage() {
                                   <>
                                     <b className="font-bold text-slate-700">{imp.r.cumplen}</b> de{' '}
                                     {imp.r.total} cumplen · {fechaCorta(imp.creado)}
+                                  </>
+                                ) : imp.tipo === 'rentabilidad' ? (
+                                  <>
+                                    <b className="font-bold text-slate-700">{imp.r.cumplen}</b> de{' '}
+                                    {imp.r.departamentos} departamentos en su banda · {fechaCorta(imp.creado)}
+                                  </>
+                                ) : imp.tipo === 'objetivos' ? (
+                                  <>
+                                    Crecimiento <b className="font-bold text-slate-700">{imp.r.crecimiento.cumplen}</b>/
+                                    {imp.r.crecimiento.evaluados} · Metas{' '}
+                                    <b className="font-bold text-slate-700">{imp.r.metas.cumplen}</b>/
+                                    {imp.r.metas.evaluados} · {fechaCorta(imp.creado)}
+                                  </>
+                                ) : imp.tipo === 'frecuencia' ? (
+                                  <>
+                                    <b className="font-bold text-slate-700">{imp.r.cumplen}</b> de{' '}
+                                    {imp.r.evaluados} pares con 4 despachos · {fechaCorta(imp.creado)}
+                                  </>
+                                ) : imp.tipo === 'oc' ? (
+                                  <>
+                                    <b className="font-bold text-slate-700">{imp.r.incumplidas.length}</b> de{' '}
+                                    {imp.r.oc} órdenes incumplen · {fechaCorta(imp.creado)}
                                   </>
                                 ) : (
                                   <>
@@ -1160,17 +1763,49 @@ export function CierresPage() {
                                 />
                               </span>
                             ) : null}
+                            {/* LA TOLERANCIA: Rotación y Ausentismo miden
+                                un umbral POR SUCURSAL (por debajo de X %),
+                                no el objetivo del punto. Vacía = la de la
+                                semilla (5 % y 2 %). */}
+                            {toleranciaEditable ? (
+                              <span className="flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={100}
+                                  step={0.5}
+                                  defaultValue={tolerancia ?? ''}
+                                  placeholder="tol"
+                                  aria-label={`Tolerancia de ${i.nombre}`}
+                                  onBlur={(e) => void guardarTolerancia(i, e.target.value)}
+                                  className="w-16 rounded-lg border border-slate-200 px-2 py-1 text-right text-[11px] font-bold tabular-nums focus:border-primary focus:outline-none"
+                                />
+                                <span className="whitespace-nowrap text-[11px] text-slate-400">
+                                  % tolerancia
+                                </span>
+                              </span>
+                            ) : null}
                           </span>
                         ) : (
-                          <span
-                            className="text-slate-600"
-                            title={
-                              conBanda
-                                ? 'Aprueba si el % declarado cae dentro de la banda.'
-                                : '% mínimo para aprobar.'
-                            }
-                          >
-                            {conBanda ? `${i.banda_min}–${i.banda_max}%` : `${i.objetivo}%`}
+                          <span className="flex flex-col items-end">
+                            <span
+                              className="text-slate-600"
+                              title={
+                                conBanda
+                                  ? 'Aprueba si el % declarado cae dentro de la banda.'
+                                  : '% mínimo para aprobar.'
+                              }
+                            >
+                              {conBanda ? `${i.banda_min}–${i.banda_max}%` : `${i.objetivo}%`}
+                            </span>
+                            {toleranciaEditable ? (
+                              <span
+                                className="text-[11px] text-slate-400"
+                                title="Tolerancia: todas las sucursales por debajo de este %."
+                              >
+                                tol {tolerancia}%
+                              </span>
+                            ) : null}
                           </span>
                         )}
                       </td>
@@ -1402,14 +2037,42 @@ export function CierresPage() {
                       <tr key={`${i.id}-detalle`} className="border-t border-slate-100 bg-slate-50">
                         <td colSpan={6} className="px-4 py-3">
                           <div className="rounded-xl border border-slate-200 bg-white p-3">
-                            <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                              {imp.tipo === 'saldos' || imp.tipo === 'rotacion'
-                                ? `Desglose por localización · ${fechaCorta(imp.creado)}`
-                                : imp.tipo === 'cronograma'
-                                  ? `Desglose por sucursal y semana · ${fechaCorta(imp.creado)}`
-                                  : `Desglose por sucursal · ${fechaCorta(imp.creado)}`}
-                            </p>
-                            {imp.tipo === 'saldos' ? (
+                            {imp.tipo === 'rentabilidad' ||
+                            imp.tipo === 'objetivos' ||
+                            imp.tipo === 'frecuencia' ||
+                            imp.tipo === 'oc' ? null : (
+                              <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                {imp.tipo === 'saldos' || imp.tipo === 'rotacion'
+                                  ? `Desglose por localización · ${fechaCorta(imp.creado)}`
+                                  : imp.tipo === 'cronograma'
+                                    ? `Desglose por sucursal y semana · ${fechaCorta(imp.creado)}`
+                                    : `Desglose por sucursal · ${fechaCorta(imp.creado)}`}
+                              </p>
+                            )}
+                            {imp.tipo === 'rentabilidad' ? (
+                              <DetalleRentabilidad
+                                r={imp.r}
+                                creado={fechaCorta(imp.creado)}
+                                editable={puedeEditarPesos && !cerrado}
+                                onBanda={(dep, campo, texto) => void guardarBanda(i, dep, campo, texto)}
+                              />
+                            ) : imp.tipo === 'objetivos' ? (
+                              <DetalleObjetivos
+                                r={imp.r}
+                                editable={puedeEditarPesos && !cerrado}
+                                onPonderacion={(crecimiento, metas) =>
+                                  void guardarPonderacion(i, { crecimiento, metas })
+                                }
+                              />
+                            ) : imp.tipo === 'frecuencia' ? (
+                              <DetalleFrecuencia r={imp.r} creado={fechaCorta(imp.creado)} />
+                            ) : imp.tipo === 'oc' ? (
+                              <DetalleOc
+                                r={imp.r}
+                                creado={fechaCorta(imp.creado)}
+                                regla={i.clave === 'oc_abiertas' ? 'abiertas' : 'no_programadas'}
+                              />
+                            ) : imp.tipo === 'saldos' ? (
                               <>
                             <div className="-mx-1 overflow-x-auto px-1">
                               <table className="w-full min-w-[640px] text-xs">
@@ -1848,9 +2511,20 @@ export function CierresPage() {
                                   </table>
                                 </div>
                                 <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
-                                  {imp.r.resumen} El punto es <b>binario</b>: 100 % sólo si la condición se
-                                  cumple <b>entera</b>; una sola fila fuera de la regla lo deja en 0 %. En la
-                                  lista sólo se muestran las filas que <b>no cumplen</b>.
+                                  {imp.r.resumen} El punto es <b>binario</b>:{' '}
+                                  {conToleranciaPermisos ? (
+                                    <>
+                                      aprueba con los permisos <b>vigentes</b> que fije el mínimo del
+                                      objetivo o la banda —está en el resumen—, aunque alguna fila siga
+                                      vencida.
+                                    </>
+                                  ) : (
+                                    <>
+                                      100 % sólo si la condición se cumple <b>entera</b>; una sola fila
+                                      fuera de la regla lo deja en 0 %.
+                                    </>
+                                  )}{' '}
+                                  En la lista sólo se muestran las filas que <b>no cumplen</b>.
                                 </p>
                               </>
                             ) : imp.tipo === 'cronograma' ? (

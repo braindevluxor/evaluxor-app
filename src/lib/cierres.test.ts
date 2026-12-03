@@ -16,9 +16,9 @@ const sql = fuente('../../supabase/schema.sql')
 
 /** Tres puntos de mentira: 25 + 15 + 60 = 100. El primero es automático. */
 const indicadores: CierreIndicador[] = [
-  { id: 'i1', departamento: 'Inventario', clave: 'conciliacion', nombre: 'Conciliación', fuente: 'EVALUACION', modulo: 'Movimientos del Inventario en sucursal', item: 'Muestra de conciliación', modulos: null, peso: 25, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, orden: 1, activo: true },
-  { id: 'i2', departamento: 'Inventario', clave: 'saldos', nombre: 'Saldos negativos', fuente: 'CSV', modulo: null, item: null, modulos: null, peso: 15, objetivo: 100, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, orden: 2, activo: true },
-  { id: 'i3', departamento: 'Inventario', clave: 'botes', nombre: 'Botes', fuente: 'EVALUACION', modulo: null, item: null, modulos: null, peso: 60, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, orden: 3, activo: true }
+  { id: 'i1', departamento: 'Inventario', clave: 'conciliacion', nombre: 'Conciliación', fuente: 'EVALUACION', modulo: 'Movimientos del Inventario en sucursal', item: 'Muestra de conciliación', modulos: null, peso: 25, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, config: null, orden: 1, activo: true },
+  { id: 'i2', departamento: 'Inventario', clave: 'saldos', nombre: 'Saldos negativos', fuente: 'CSV', modulo: null, item: null, modulos: null, peso: 15, objetivo: 100, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, config: null, orden: 2, activo: true },
+  { id: 'i3', departamento: 'Inventario', clave: 'botes', nombre: 'Botes', fuente: 'EVALUACION', modulo: null, item: null, modulos: null, peso: 60, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, config: null, orden: 3, activo: true }
 ]
 
 /** Los valores declarados, por CLAVE (que es como los guarda la pantalla). */
@@ -426,7 +426,7 @@ describe('cierres · dónde vive', () => {
     // la MISMA función en vez de repetir la regla. Talento Humano usa API
     // (antes EXCEL: los tres Excel pasaron a consultar la API — la
     // migración de las filas viejas vive en el propio schema).
-    expect(sql).toContain("check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'API'))")
+    expect(sql).toContain("check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'EXCEL', 'API'))")
     expect(pagina).toContain('alcanzaElPunto(i, numero)')
     expect(pagina).toContain("i.fuente === 'MANUAL'")
     // La columna se llama igual en la base y en el tipo: el listado no mapea.
@@ -446,6 +446,15 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('cumplen todas: nada que corregir')
     // El total de arriba sigue mostrando el porqué (cumplen de total).
     expect(pagina).toContain('{imp.r.cumplen} de {imp.r.total}')
+    // Rotación y Ausentismo llevan su TOLERANCIA editable en el `config`:
+    // un campo en «Pesos y objetivos» que guarda y redeclara con el
+    // umbral nuevo (sin volver a consultar la API).
+    expect(pagina).toContain('guardarTolerancia')
+    expect(pagina).toContain('aria-label={`Tolerancia de ${i.nombre}`}')
+    expect(pagina).toContain("toleranciaDe('rotacion_personal', indicador?.config)")
+    expect(pagina).toContain("toleranciaDe('ausentismo', indicador?.config)")
+    // La fila muestra la tolerancia vigente (la del config o la semilla).
+    expect(pagina).toContain('const tolerancia = toleranciaDe(i.clave, i.config)')
   })
 
   it('Almacén y logistica: cinco indicadores con sus reglas', () => {
@@ -507,6 +516,21 @@ describe('cierres · dónde vive', () => {
     // El blob sale crudo de la capa de datos: el texto lo decide quien
     // restaura (CSV en Windows-1252, xlsx como matriz, json como API).
     expect(datos).toContain('blob: Blob')
+    // La restauración además SINCRONIZA el % GUARDADO con el RECALCULADO:
+    // una regla o config vieja dejaba el número viejo en la base —la fila
+    // decía «No aprueba» mientras el desglose mostraba 100 %—. Sólo con
+    // el cierre ABIERTO y del MISMO corte (un cerrado se congela).
+    expect(pagina).toContain('SINCRONIZA el % GUARDADO con el RECALCULADO')
+    expect(pagina).toContain('guardarValor(cierre.id, ind.id, recalculado)')
+    expect(pagina).toContain('cierre.periodo !== periodo || cierre.departamento !== departamento')
+    // El parser de permisos recibe el INDICADOR: de su objetivo (o de su
+    // banda) sale la tolerancia de vigentes que aprueba.
+    expect(pagina).toContain('permisosDeLaApi(datos, indicador)')
+    // Y la llave de restauración incluye objetivo y bandas: bajar la
+    // tolerancia relee el JSON guardado y redeclara con la regla nueva.
+    expect(pagina).toContain('[x.clave, x.config, x.objetivo, x.banda_min, x.banda_max]')
+    // El pie del desglose distingue el punto con tolerancia del resto.
+    expect(pagina).toContain('conToleranciaPermisos')
   })
 
   it('la conciliación puede filtrar por DEPARTAMENTO de SKU', () => {

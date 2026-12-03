@@ -6035,6 +6035,16 @@ alter table public.cierre_indicador add column if not exists banda_min numeric(5
   check (banda_min is null or (banda_min >= 0 and banda_min <= 100));
 alter table public.cierre_indicador add column if not exists banda_max numeric(5,2)
   check (banda_max is null or (banda_max >= 0 and banda_max <= 100));
+-- CONFIG LIBRE DEL PUNTO, en JSON: lo que un indicador necesita guardar
+-- además de peso/objetivo y que NO es una regla de la nota. Hoy lo usan dos
+-- puntos de Compras —
+--   · Rentabilidad: `{"bandas": {"CARNICERIA": {"min": 5, "max": 12}, …}}`,
+--     la banda de utilidad de CADA departamento del reporte, que se define
+--     en el desplegable del punto y se reaplica al importar.
+--   · Objetivos en las ventas: `{"crecimiento": 60, "metas": 40}`, la
+--     PONDERACIÓN de las dos sub-reglas que componen el % (suman 100).
+-- Vacío (null) = cada punto anda con sus defaults.
+alter table public.cierre_indicador add column if not exists config jsonb;
 -- SKU DE QUÉ DEPARTAMENTO cuentan en la conciliación: si está cargado, la
 -- RPC sólo promedia los productos cuyo `departamento` coincida (la
 -- conciliación No Perecedero trae SKU de varios departamentos: COSMETICOS,
@@ -6053,15 +6063,17 @@ alter table public.cierre_indicador add column if not exists modulos text[];
 -- es el de Talento Humano: sale de consultarla, no de importar un archivo
 -- (antes eran `EXCEL`, y acá se migra cualquier fila que todavía lo traiga,
 -- ANTES de rehacer el check — si no, el `add constraint` fallaría con un
--- 23514 sobre las filas viejas). El `check` de la columna no lo toca
--- `create table if not exists` en una tabla ya creada, así que se rehace
--- con drop + add (el patrón de siempre).
+-- 23514 sobre las filas viejas). `EXCEL` volvió para los dos puntos de
+-- Compras que cruzan el Excel de Órdenes de compra con el reporte de
+-- despachos. El `check` de la columna no lo toca `create table if not
+-- exists` en una tabla ya creada, así que se rehace con drop + add (el
+-- patrón de siempre).
 update public.cierre_indicador
    set fuente = 'API', updated_at = now()
- where fuente = 'EXCEL';
+ where fuente = 'EXCEL' and departamento = 'Talento Humano';
 alter table public.cierre_indicador drop constraint if exists cierre_indicador_fuente_check;
 alter table public.cierre_indicador add constraint cierre_indicador_fuente_check
-  check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'API'));
+  check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'EXCEL', 'API'));
 
 create table if not exists public.cierre (
   id uuid primary key default gen_random_uuid(),
@@ -6493,6 +6505,35 @@ update public.cierre_indicador
  where departamento = 'Almacén y logistica'
    and clave = 'evaluacion_cendis'
    and modulos is null;
+
+-- ============================================================================
+-- COMPRAS: NUEVE INDICADORES
+--
+-- TRES se importan de un archivo —RENTABILIDAD con banda por departamento,
+-- OBJETIVOS EN LAS VENTAS con hasta tres archivos y FRECUENCIA DE DESPACHO—,
+-- DOS cruzan el Excel de Órdenes de compra con el reporte de despachos que
+-- ya se importó en Frecuencia de despacho —OC ABIERTAS y OC NO
+-- PROGRAMADAS—, uno es las mismas DEVOLUCIONES del Centro agrupadas por
+-- DEPARTAMENTO, y los tres restantes se declaran a mano —FALLA DE
+-- MERCANCÍA, COMPARATIVA DE PRECIOS y PAGOS SEGÚN FACTURA—.
+--
+-- Los PESOS van en 0: el Líder los reparte desde «Pesos y objetivos». El
+-- `config` jsonb (ver el alter de arriba) guarda la banda por departamento
+-- de Rentabilidad y la ponderación de Objetivos en las ventas.
+-- `on conflict do nothing` deja lo que ya esté cargado.
+-- ============================================================================
+insert into public.cierre_indicador (departamento, clave, nombre, fuente, peso, objetivo, orden)
+values
+  ('Compras', 'rentabilidad_deptos', 'Rentabilidad', 'CSV', 0, 100, 1),
+  ('Compras', 'objetivos_ventas', 'Objetivos en las ventas', 'CSV', 0, 100, 2),
+  ('Compras', 'devoluciones_centro_depto', 'Devoluciones con más de 25 días en Centro de Distribución', 'CSV', 0, 100, 3),
+  ('Compras', 'frecuencia_despacho', 'Frecuencia de despacho', 'CSV', 0, 100, 4),
+  ('Compras', 'falla_mercancia', 'Falla de mercancía', 'MANUAL', 0, 100, 5),
+  ('Compras', 'comparativa_precios', 'Comparativa de precios', 'MANUAL', 0, 100, 6),
+  ('Compras', 'oc_abiertas', 'Órdenes de compra abiertas', 'EXCEL', 0, 100, 7),
+  ('Compras', 'oc_no_programadas', 'Órdenes de compra no programadas', 'EXCEL', 0, 100, 8),
+  ('Compras', 'pagos_factura', 'Pagos según factura', 'MANUAL', 0, 100, 9)
+on conflict (departamento, clave) do nothing;
 
 -- LOS PROMEDIOS DEL PERÍODO: para cada indicador que tenga módulo e ítem
 -- cargados, por qué sucursal y en total.

@@ -1,0 +1,1128 @@
+/**
+ * IMPORTACIONES DEL CIERRE DE KPI DE COMPRAS
+ * -------------------------------------------
+ * Los parsers PUROS de los nueve indicadores de Compras: rentabilidad con
+ * bandas por departamento, objetivos de ventas (crecimiento intermensual +
+ * alcance de metas), devoluciones del Centro acotadas a su departamento,
+ * frecuencia de despacho de proveedores y las dos reglas de órdenes de
+ * compra que cruzan el Excel de OC con el reporte de despachos/recepciones.
+ *
+ * Los puntos MANUALES (Falla de mercancía, Comparativa de precios y Pagos
+ * según factura) no traen parser: se declaran a mano desde la pantalla.
+ *
+ * Todo puro, con el período como parámetro y mensajes de error que dicen
+ * QUÉ columna falta y QUÉ reporte hay que exportar — el mismo contrato que
+ * `cierresCsv.ts`.
+ */
+
+import { finDePeriodo, isoDe, numeroDe } from './cierresCsv'
+
+/* --- RENTABILIDAD ---------------------------------------------------------- */
+
+/**
+ * La banda de utilidad aceptada para un departamento, en %. Los dos extremos
+ * pueden venir en null por separado: el Líder define la banda de a pocos y
+ * SÓLO se evalúa cuando están los dos — una banda a medias no es banda.
+ */
+export interface BandaRentabilidad {
+  /** Utilidad mínima (inclusive); null = todavía sin cargar. */
+  min: number | null
+  /** Utilidad máxima (inclusive); null = todavía sin cargar. */
+  max: number | null
+}
+
+/** Una fila del CSV de rentabilidad: departamento y su utilidad del mes. */
+export interface FilaRentabilidad {
+  /** El texto tal cual de la columna «Departamento». */
+  departamento: string
+  /** La utilidad en % (null si la celda no es número). */
+  utilidad: number | null
+  /** La banda cargada para ESTE departamento (null = todavía sin banda). */
+  banda: BandaRentabilidad | null
+  /** ¿La utilidad cae dentro de la banda? false si no hay banda. */
+  cumple: boolean
+}
+
+/** Lo que se calcula del CSV de rentabilidad con sus bandas. */
+export interface ResultadoRentabilidad {
+  /** Una fila por departamento del archivo, en su orden. */
+  filas: FilaRentabilidad[]
+  /** Departamentos del archivo QUE ENTRAN AL CÁLCULO (sin los excluidos). */
+  departamentos: number
+  /**
+   * Filas descartadas por estar fuera del cálculo — PRODUCCIÓN, SERVICIOS
+   * GENERALes e IMPORTADOS: el resultado de IMPORTADOS se usa en SU cierre.
+   */
+  excluidos: number
+  /** De esos, con banda definida y utilidad numérica: los únicos evaluables. */
+  evaluables: number
+  /** Los que caen dentro de su banda. */
+  cumplen: number
+  /**
+   * % de departamentos DENTRO DE SU BANDA (×100). null si falta alguna banda
+   * o alguna utilidad: sin banda no se puede juzgar al departamento, y
+   * declarar un número con datos incompletos inventaría un resultado.
+   */
+  porcentaje: number | null
+  /** El aviso para `avisar()`, con la cuenta de faltantes. */
+  resumen: string
+}
+
+/**
+ * La llave normalizada con la que se cruzan departamentos entre archivos.
+ *
+ * además de minúsculas y sin acentos, se quita la NUMERACIÓN del reporte
+ * de ventas (`6 - CRESTA BASICA` → `cesta basica`): el archivo de metas
+ * viene sin número (`CESTA BASICA`), y sin este paso los dos archivos no
+ * cruzan y todas las filas quedan «Sin meta».
+ */
+function llaveDe(departamento: string): string {
+  return departamento
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^\d+\s*[-.)]?\s*/, '')
+}
+
+/**
+ * Los departamentos FUERA del cálculo de rentabilidad de COMPRAS:
+ * PRODUCCIÓN, SERVICIOS GENERALes, IMPORTADOS y MERCADEO. Sus filas no
+ * entran ni al denominador ni al numerador —el resultado de IMPORTADOS, en
+ * cambio, se usa en el cierre de KPI de Importados (su punto de Rentabilidad
+ * es MANUAL, con su banda)—. Se comparan con `llaveDe`: «PRODUCCIÓN» y
+ * «produccion» cuentan igual.
+ */
+const FUERA_DE_LA_RENTABILIDAD = new Set(
+  ['PRODUCCION', 'SERVICIOS GENERALes', 'IMPORTADOS', 'MERCADEO'].map((d) => llaveDe(d))
+)
+// Nota: `llaveDe` pasa todo a minúsculas, así que las variantes con
+// acentos o mayúsculas del reporte («PRODUCCIÓN», «Servicios Generales»)
+// caen en la misma llave.
+
+/** El listado, para los mensajes de error y el desglose. */
+export const DEPARTAMENTOS_FUERA_DE_LA_RENTABILIDAD =
+  'PRODUCCIÓN, SERVICIOS GENERALes, IMPORTADOS y MERCADEO'
+
+/**
+ * ¿Este departamento está fuera del cálculo de rentabilidad de Compras?
+ * Se llama en el parseo Y en la evaluación. El reporte NUMERA los
+ * departamentos («24 - PRODUCCION», «5 - CARNICERIA»), así que se quita
+ * la numeración antes de comparar — y de paso una variante escrita
+ * distinta («PRODUCCIÓN», «produccion») cae en la misma llave.
+ */
+function fueraDeLaRentabilidad(departamento: string): boolean {
+  // `llaveDe` ya quita la numeración del reporte (`24 - PRODUCCION`).
+  return FUERA_DE_LA_RENTABILIDAD.has(llaveDe(departamento))
+}
+
+/**
+ * EL PUNTO, del CSV de rentabilidad por departamento (`;`, coma decimal).
+ *
+ * LA REGLA: cada departamento tiene una BANDA de utilidad (mín–máx) que se
+ * define en la pantalla del cierre y se guarda en `cierre_indicador.config`;
+ * el % es la FRACCIÓN de departamentos que cae dentro de SU banda.
+ *
+ * SIN BANDA COMPLETA no hay número: si a algún departamento le falta la
+ * banda —o la utilidad no es número—, `porcentaje` sale en null y el
+ * resumen dice cuántos faltan. Un % calculado sobre una parte de la lista
+ * diría «100 %» con tres departamentos evaluados de quince.
+ */
+export function rentabilidadDelCsv(
+  texto: string,
+  bandas: Record<string, BandaRentabilidad>
+): ResultadoRentabilidad {
+  const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
+  if (lineas.length === 0) {
+    throw new Error('El archivo está vacío: exportá el reporte de rentabilidad por departamento.')
+  }
+  const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
+  const colDepto = cabecera.findIndex((h) => h.includes('Departamento'))
+  // LA COLUMNA ES «% Utilidad»: el reporte suele traer TAMBIÉN la Utilidad
+  // en $, y la que se compara contra la banda es la PORCENTAJE. Si hay las
+  // dos, gana la que trae el %.
+  const normalizada = cabecera.map((h) => h.toLowerCase().replace(/\s+/g, ''))
+  const colPct = normalizada.findIndex((h) => h.includes('%utilidad') || h.includes('utilidad%'))
+  const colUtilidad = colPct !== -1 ? colPct : normalizada.findIndex((h) => h.includes('utilidad'))
+  if (colDepto === -1 || colUtilidad === -1) {
+    const falta = colDepto === -1 ? 'Departamento' : '% Utilidad'
+    throw new Error(
+      `El archivo no tiene la columna «${falta}»: usá el reporte de rentabilidad por departamento.`
+    )
+  }
+
+  const filas: { departamento: string; utilidad: number | null }[] = []
+  let excluidos = 0
+  for (let i = 1; i < lineas.length; i++) {
+    const c = lineas[i].split(';')
+    if (c.length !== cabecera.length) continue
+    const departamento = (c[colDepto] ?? '').trim()
+    if (!departamento) continue
+    // FUERA DEL CÁLCULO: PRODUCCIÓN, SERVICIOS GENERALes e IMPORTADOS
+    // tampoco se muestran — el de IMPORTADOS se usa en SU cierre.
+    if (fueraDeLaRentabilidad(departamento)) {
+      excluidos++
+      continue
+    }
+    // El valor puede venir con el símbolo pegado (`8,5%`): se limpia antes.
+    const utilidad = numeroDe((c[colUtilidad] ?? '').replace(/%/g, ''))
+    filas.push({ departamento, utilidad: Number.isFinite(utilidad) ? utilidad : null })
+  }
+  if (filas.length === 0) {
+    throw new Error(
+      excluidos > 0
+        ? `El archivo sólo trae departamentos fuera del cálculo (${DEPARTAMENTOS_FUERA_DE_LA_RENTABILIDAD}): no hay de dónde calcular el punto.`
+        : 'El archivo no trae departamentos: exportá el reporte de rentabilidad por departamento.'
+    )
+  }
+  return evaluarRentabilidad(filas, bandas, excluidos)
+}
+
+/**
+ * APLICA LAS BANDAS a las filas ya parseadas — la MISMA cuenta que hace la
+ * pantalla al importar y al EDITAR una banda, así el número no se mueve
+ * entre el importar y el guardar. Se puede volver a llamar con las bandas
+ * nuevas sobre las mismas filas crudas (el desglose las conserva).
+ *
+ * `excluidos` es el conteo de PRODUCCIÓN/SERVICIOS GENERALes/IMPORTADOS
+ * que ya se descartó en el parseo: sólo lo repite en el resumen (y si
+ * alguna vez llegara una fila de esos departamentos, la salta igual — la
+ * exclusión está en las DOS capas a propósito).
+ */
+export function evaluarRentabilidad(
+  filas: readonly { departamento: string; utilidad: number | null }[],
+  bandas: Record<string, BandaRentabilidad> = {},
+  excluidos = 0
+): ResultadoRentabilidad {
+  // Las bandas llegan con su llave NORMALIZADA (las escribe `guardarBanda`
+  // con `llaveDeDepartamento`); normalizar de nuevo es inocuo y salva una
+  // config escrita a mano con mayúsculas.
+  const porLlave = new Map(Object.entries(bandas).map(([k, v]) => [llaveDe(k), v]))
+  let evaluables = 0
+  let cumplen = 0
+  let sinBanda = 0
+  let sinUtilidad = 0
+  const detalle: FilaRentabilidad[] = []
+  for (const f of filas) {
+    // DEFENSA: una fila de fuera del cálculo no entra ni al numerador ni
+    // al denominador, aunque llegue desde otro camino que el parseo.
+    if (fueraDeLaRentabilidad(f.departamento)) {
+      excluidos++
+      continue
+    }
+    const banda = porLlave.get(llaveDe(f.departamento)) ?? null
+    const utilidad = f.utilidad
+    if (!banda || banda.min === null || banda.max === null) sinBanda++
+    if (utilidad === null) sinUtilidad++
+    // Sólo se juzga con LOS TRES datos: banda COMPLETA y utilidad numérica.
+    const completa = banda !== null && banda.min !== null && banda.max !== null
+    const evaluable = completa && utilidad !== null
+    const cumple = evaluable && utilidad >= (banda?.min ?? 0) && utilidad <= (banda?.max ?? 0)
+    if (evaluable) {
+      evaluables++
+      if (cumple) cumplen++
+    }
+    detalle.push({ departamento: f.departamento, utilidad, banda, cumple })
+  }
+
+  const faltan = sinBanda + sinUtilidad
+  const porcentaje =
+    detalle.length === 0 ? null : faltan === 0 ? Math.round((cumplen / detalle.length) * 10000) / 100 : null
+  const fuera = excluidos > 0 ? ` · ${excluidos} fuera del cálculo` : ''
+  const resumen =
+    porcentaje === null
+      ? `Falta definir la banda de utilidad de ${sinBanda} departamento${sinBanda === 1 ? '' : 's'}${
+          sinUtilidad ? ` y ${sinUtilidad} sin utilidad numérica` : ''
+        }: el punto no se calcula hasta completarlo.${fuera}`
+      : `CSV de rentabilidad: ${evaluables} departamentos evaluados · ${cumplen} dentro de su banda → ${porcentaje} %${fuera}.`
+
+  return {
+    filas: detalle,
+    departamentos: detalle.length,
+    excluidos,
+    evaluables,
+    cumplen,
+    porcentaje,
+    resumen
+  }
+}
+
+/* --- OBJETIVOS EN LAS VENTAS ----------------------------------------------- */
+
+/** Cuánto pesa cada sub-regla en el % final (suman 100). */
+export interface PonderacionVentas {
+  /** Peso del crecimiento intermensual. */
+  crecimiento: number
+  /** Peso del alcance de metas. */
+  metas: number
+}
+
+/** La ponderación de partida mientras el Líder no defina otra. */
+export const PONDERACION_POR_DEFECTO: PonderacionVentas = { crecimiento: 50, metas: 50 }
+
+/** Una fila por departamento del MES ACTUAL, con lo que se comparó. */
+export interface FilaObjetivos {
+  departamento: string
+  /** Ventas del mes anterior (null = el departamento no estaba). */
+  anterior: number | null
+  /** Ventas del mes actual. */
+  actual: number | null
+  /** La meta del archivo de metas (null = sin meta cargada). */
+  meta: number | null
+  /** ¿Actual > anterior? null = sin mes anterior que comparar. */
+  crece: boolean | null
+  /** ¿Actual >= meta? null = sin meta cargada. */
+  alcanza: boolean | null
+}
+
+/** El resultado de UNA sub-regla: cuántos se evaluaron y cuántos cumplen. */
+export interface SubReglaObjetivos {
+  /** Filas con dato para comparar (las demás quedan afuera). */
+  evaluados: number
+  /** Las que cumplen la sub-regla. */
+  cumplen: number
+  /** cumplen / evaluados × 100; null = sin nada que comparar. */
+  porcentaje: number | null
+}
+
+/** Lo que se calcula de los tres archivos de ventas. */
+export interface ResultadoObjetivos {
+  /** Una fila por departamento del mes ACTUAL. */
+  filas: FilaObjetivos[]
+  /**
+   * Departamentos del mes actual DESCARTADOS por estar fuera del cálculo —
+   * MERCADEO, SERVICIOS GENERALes e IMPORTADOS.
+   */
+  excluidos: number
+  /** Crecimiento intermensual: actual > anterior, fila por fila. */
+  crecimiento: SubReglaObjetivos
+  /** Alcance de metas: actual >= meta. */
+  metas: SubReglaObjetivos
+  /** La ponderación con la que se combinó. */
+  ponderacion: PonderacionVentas
+  /**
+   * Promedio PONDERADO de las dos sub-reglas. null si ninguna tiene dato;
+   * si sólo una tiene, es esa (con el resumen diciéndolo).
+   */
+  porcentaje: number | null
+  /** El aviso para `avisar()`. */
+  resumen: string
+}
+
+/**
+ * Un mapa departamento → número de un CSV de ventas o de metas (`;`,
+ * coma decimal). La columna de valor se busca por su nombre para que el
+ * mismo parser sirva con «Ventas», «Unidades vendidas» o «Monto».
+ *
+ * El reporte de VENTAS es de DETALLE —una fila por artículo y
+ * localización— así que con `sumar` las filas del MISMO departamento se
+ * SUMAN («5 - CARNICERIA» con tres renglones da la suma de los tres);
+ * sin `sumar` (metas) gana el último renglón. El agrupamiento es por
+ * `llaveDe`, así variantes de mayúsculas o acentos del mismo
+ * departamento no abren dos filas.
+ */
+function mapaDelCsv(
+  texto: string,
+  columnasValor: readonly string[],
+  etiqueta: string,
+  reporte: string,
+  sumar = false
+): Map<string, number> {
+  const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
+  if (lineas.length === 0) {
+    throw new Error(`El archivo está vacío: exportá ${reporte}.`)
+  }
+  const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
+  const colDepto = cabecera.findIndex((h) => h.includes('Departamento'))
+  const colValor = cabecera.findIndex((h) => columnasValor.some((n) => h.includes(n)))
+  if (colDepto === -1 || colValor === -1) {
+    if (colDepto === -1) {
+      throw new Error(`El archivo no tiene la columna «Departamento»: usá ${reporte}.`)
+    }
+    const nombres = `«${columnasValor.join('», «')}»`
+    throw new Error(`El archivo no tiene ninguna columna de valores (${nombres}): usá ${reporte}.`)
+  }
+
+  const acumulado = new Map<string, { nombre: string; valor: number }>()
+  for (let i = 1; i < lineas.length; i++) {
+    const c = lineas[i].split(';')
+    if (c.length !== cabecera.length) continue
+    const departamento = (c[colDepto] ?? '').trim()
+    if (!departamento) continue
+    const valor = numeroDe(c[colValor] ?? '')
+    if (!Number.isFinite(valor)) continue
+    // AGRUPADO POR LLAVE NORMALIZADA: la llave devuelta es el nombre
+    // ORIGINAL (para mostrarlo en la tabla); el CRUCE entre archivos lo
+    // re-normaliza `filasDeObjetivos`.
+    const llave = llaveDe(departamento)
+    const previo = acumulado.get(llave)
+    if (!previo) {
+      acumulado.set(llave, { nombre: departamento, valor })
+    } else if (sumar) {
+      previo.valor += valor
+    } else {
+      previo.valor = valor
+    }
+  }
+  if (acumulado.size === 0) {
+    throw new Error(`El archivo no trae departamentos con ${etiqueta.toLowerCase()}: usá ${reporte}.`)
+  }
+  const mapa = new Map<string, number>()
+  for (const { nombre, valor } of acumulado.values()) {
+    // Se redondea al final: sumar decimales acumula ruido de punto
+    // flotante (78700,000000001) que haría mal el «mayor que» entre meses.
+    mapa.set(nombre, Math.round(valor * 10000) / 10000)
+  }
+  return mapa
+}
+
+/**
+ * Las ventas por departamento del reporte de ventas: agrupa por
+ * `Departamento` y SUMA su columna de unidades —el archivo es de detalle
+ * por artículo y localización—.
+ */
+export function ventasDelCsv(texto: string): Map<string, number> {
+  return mapaDelCsv(
+    texto,
+    ['Ventas', 'Unidades', 'Monto'],
+    'Ventas',
+    'el reporte de ventas por departamento',
+    true
+  )
+}
+
+/**
+ * Las metas por departamento del archivo de metas («Meta», «Objetivo»…).
+ *
+ * El archivo real trae UNA FILA POR SUCURSAL con meta distinta en cada
+ * una: la meta del departamento es la SUMA de sus sucursales —igual que
+ * las ventas, que también vienen por sucursal—.
+ */
+export function metasDelCsv(texto: string): Map<string, number> {
+  return mapaDelCsv(texto, ['Meta', 'Objetivo'], 'Meta', 'el archivo de metas por departamento', true)
+}
+
+/**
+ * Los departamentos FUERA del cálculo de objetivos de ventas de COMPRAS:
+ * MERCADEO, SERVICIOS GENERALes e IMPORTADOS —los mismos que Rentabilidad
+ * deja afuera, salvo PRODUCCION, que acá sí se evalúa—. Sus filas no
+ * entran ni al crecimiento ni al alcance de metas. La numeración del
+ * reporte (`23 - MERCADEO`) la quita `llaveDe`.
+ */
+const FUERA_DE_OBJETIVOS = new Set(
+  ['MERCADEO', 'SERVICIOS GENERALes', 'IMPORTADOS'].map((d) => llaveDe(d))
+)
+
+/**
+ * UNA FILA POR DEPARTAMENTO DEL MES ACTUAL: es el archivo actual el que
+ * define la lista — un departamento que no vende este mes no se evalúa, y
+ * uno NUEVO (sin mes anterior) queda con `crece` en null en vez de contar
+ * como que creció desde la nada. Los tres mapas vienen con el nombre
+ * ORIGINAL del departamento como llave; el cruce entre archivos se hace
+ * por la llave normalizada (`llaveDe`), que tolera mayúsculas, acentos y
+ * la numeración del reporte.
+ */
+export function filasDeObjetivos(
+  actual: ReadonlyMap<string, number>,
+  anterior: ReadonlyMap<string, number>,
+  metas: ReadonlyMap<string, number>
+): FilaObjetivos[] {
+  const porLlave = (m: ReadonlyMap<string, number>) => {
+    const salida = new Map<string, { nombre: string; valor: number }>()
+    for (const [nombre, valor] of m) salida.set(llaveDe(nombre), { nombre: nombre.trim(), valor })
+    return salida
+  }
+  const act = porLlave(actual)
+  const ant = porLlave(anterior)
+  const met = porLlave(metas)
+
+  const filas: FilaObjetivos[] = []
+  for (const [llave, { nombre, valor: ventasActual }] of act) {
+    // FUERA DEL CÁLCULO: ni crecimiento ni metas.
+    if (FUERA_DE_OBJETIVOS.has(llave)) continue
+    const ventasAnterior = ant.get(llave)?.valor ?? null
+    const meta = met.get(llave)?.valor ?? null
+    filas.push({
+      departamento: nombre,
+      anterior: ventasAnterior,
+      actual: ventasActual,
+      meta,
+      // «Más ventas que el mes pasado»: MÁS, aunque sea por 1 unidad.
+      crece: ventasAnterior === null ? null : ventasActual > ventasAnterior,
+      // «Alcanza la meta»: llega a ella o la supera.
+      alcanza: meta === null ? null : ventasActual >= meta
+    })
+  }
+  return filas
+}
+
+/** La sub-regla: % de los EVALUADOS que cumplen (los sin dato no cuentan). */
+function subRegla(filas: readonly FilaObjetivos[], campo: 'crece' | 'alcanza'): SubReglaObjetivos {
+  let evaluados = 0
+  let cumplen = 0
+  for (const f of filas) {
+    const v = f[campo]
+    if (v === null) continue
+    evaluados++
+    if (v) cumplen++
+  }
+  return {
+    evaluados,
+    cumplen,
+    porcentaje: evaluados === 0 ? null : Math.round((cumplen / evaluados) * 10000) / 100
+  }
+}
+
+/**
+ * EL PUNTO DE OBJETIVOS EN LAS VENTAS: DOS sub-reglas combinadas con una
+ * PONDERACIÓN configurable —el Líder la define en el desplegable—.
+ *
+ *  - CRECIMIENTO INTERMENSUAL: fila por fila, las ventas del mes actual
+ *    tienen que ser MAYORES que las del mes anterior (aunque sea por 1
+ *    unidad). Un departamento sin mes anterior queda afuera del conteo.
+ *  - ALCANCE DE METAS: las ventas actuales llegan a la meta del archivo de
+ *    metas. Sin meta cargada, la fila queda afuera.
+ *
+ * El % final es el PROMEDIO PONDERADO de las dos. Si una sub-regla no
+ * tiene nada que comparar, manda la otra —con el resumen diciéndolo—; si no
+ * hay dato en ninguna, null.
+ */
+export function evaluarObjetivos(
+  filas: readonly FilaObjetivos[],
+  ponderacion: PonderacionVentas = PONDERACION_POR_DEFECTO,
+  excluidos = 0
+): ResultadoObjetivos {
+  const crecimiento = subRegla(filas, 'crece')
+  const metas = subRegla(filas, 'alcanza')
+
+  // LA PONDERACIÓN: los dos pesos sobre100 (o el que venga solo, si el
+  // otro no tiene dato) — nunca se promedia contra un peso de0.
+  const wc = crecimiento.porcentaje === null ? 0 : Math.max(0, ponderacion.crecimiento)
+  const wm = metas.porcentaje === null ? 0 : Math.max(0, ponderacion.metas)
+  const total = wc + wm
+  let porcentaje: number | null = null
+  if (total > 0 && crecimiento.porcentaje !== null && metas.porcentaje !== null) {
+    porcentaje = Math.round(((crecimiento.porcentaje * wc + metas.porcentaje * wm) / total) * 100) / 100
+  } else if (crecimiento.porcentaje !== null) {
+    porcentaje = crecimiento.porcentaje
+  } else if (metas.porcentaje !== null) {
+    porcentaje = metas.porcentaje
+  }
+
+  const fuera = excluidos > 0 ? ` · ${excluidos} fuera del cálculo` : ''
+  const resumen =
+    porcentaje === null
+      ? 'Los tres archivos no traen departamentos comparables: no hay de dónde calcular el punto.'
+      : `Crecimiento intermensual: ${crecimiento.cumplen} de ${crecimiento.evaluados} · Alcance de metas: ${metas.cumplen} de ${metas.evaluados} · ponderación ${ponderacion.crecimiento}/${ponderacion.metas} → ${porcentaje} %${fuera}.`
+
+  return { filas: [...filas], excluidos, crecimiento, metas, ponderacion: { ...ponderacion }, porcentaje, resumen }
+}
+
+/**
+ * El PUNTO entero de Objetivos en las ventas: une los tres mapas en filas
+ * por departamento y las evalúa con la ponderación dada.
+ */
+export function objetivosDeVentas(
+  actual: ReadonlyMap<string, number>,
+  anterior: ReadonlyMap<string, number>,
+  metas: ReadonlyMap<string, number>,
+  ponderacion: PonderacionVentas = PONDERACION_POR_DEFECTO
+): ResultadoObjetivos {
+  const excluidos = [...actual.keys()].filter((k) => FUERA_DE_OBJETIVOS.has(llaveDe(k))).length
+  return evaluarObjetivos(filasDeObjetivos(actual, anterior, metas), ponderacion, excluidos)
+}
+
+/* --- FRECUENCIA DE DESPACHO ------------------------------------------------ */
+
+/** Mínimo de despachos por proveedor y sucursal en el mes. */
+export const MINIMO_DESPACHOS = 4
+
+/** Un par proveedor × sucursal con su conteo del mes. */
+export interface ParDespacho {
+  proveedor: string
+  sucursal: string
+  /** Filas del par con fecha de despacho dentro del período. */
+  despachos: number
+  /** ¿Recibió algo la sucursal de este proveedor? false = recepción 0. */
+  recibio: boolean
+  /** Despachó al menos `MINIMO_DESPACHOS` veces (sólo si `recibio`). */
+  cumple: boolean
+}
+
+/** Lo que se calcula del reporte de despachos/recepciones de proveedores. */
+export interface ResultadoFrecuencia {
+  /** Todos los pares del archivo en el período. */
+  pares: ParDespacho[]
+  /** Pares con recepción: los ÚNICOS que se evalúan. */
+  evaluados: number
+  /** Pares con recepción 0: fuera del cálculo, no son contemplados. */
+  excluidos: number
+  /** De los evaluados, los que despacharon al menos 4 veces. */
+  cumplen: number
+  /** 100 si TODOS los evaluados cumplen, 0 si falta alguno; null sin datos. */
+  porcentaje: number | null
+  /** El aviso para `avisar()`. */
+  resumen: string
+}
+
+/**
+ * EL PUNTO, del reporte de despachos/recepciones de proveedores (`;`).
+ *
+ * LA REGLA: por cada par PROVEEDOR × SUCURSAL, el proveedor tiene que haber
+ * despachado al menos **4 veces en el mes**. Las sucursales con RECEPCIÓN 0
+ * del proveedor —nunca le recibieron nada— no son contempladas: quedan
+ * fuera del denominador, ni cumplen ni fallan.
+ *
+ * Una FILA es un despacho (así sale el reporte). El punto es BINARIO: 100 %
+ * sólo si todos los pares evaluados llegan al mínimo; con uno solo que
+ * falte, 0 %.
+ *
+ * Columnas esperadas: «Proveedor», «Sucursal» (o «Localización»), la fecha
+ * de despacho («Fecha Despacho» / «Fecha de Envío») y, para detectar la
+ * recepción 0, «Fecha Recepción» o «Cantidad Recibida».
+ */
+export function frecuenciaDespachoDelCsv(texto: string, periodo: string): ResultadoFrecuencia {
+  const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
+  if (lineas.length === 0) {
+    throw new Error('El archivo está vacío: exportá el reporte de despachos de proveedores.')
+  }
+  const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
+  const colProveedor = cabecera.findIndex((h) => h.includes('Proveedor'))
+  const colSucursal = cabecera.findIndex((h) => h.includes('Sucursal') || h.includes('Localizaci'))
+  const colDespacho = cabecera.findIndex(
+    (h) => /fecha.*(despacho|env[ií]o)/i.test(h) || (h.startsWith('Fecha') && !/recepci|recibid|solicitud/i.test(h))
+  )
+  const colRecepcion = cabecera.findIndex(
+    (h) => /^fecha/i.test(h.trim()) && h.toLowerCase().includes('recepción')
+  )
+  const colCantidad = cabecera.findIndex((h) => h.includes('Cantidad') && h.includes('Recib'))
+  if (colProveedor === -1 || colSucursal === -1 || colDespacho === -1) {
+    const falta =
+      colProveedor === -1 ? 'Proveedor' : colSucursal === -1 ? 'Sucursal' : 'Fecha Despacho'
+    throw new Error(
+      `El archivo no tiene la columna «${falta}»: usá el reporte de despachos de proveedores.`
+    )
+  }
+  if (colRecepcion === -1 && colCantidad === -1) {
+    throw new Error(
+      'El archivo no trae «Fecha Recepción» ni «Cantidad Recibida»: sin eso no se pueden excluir las sucursales con recepción 0.'
+    )
+  }
+
+  const desde = `${periodo}-01`
+  const hasta = finDePeriodo(periodo)
+  const porPar = new Map<
+    string,
+    { proveedor: string; sucursal: string; despachos: number; recibio: boolean }
+  >()
+
+  for (let i = 1; i < lineas.length; i++) {
+    const c = lineas[i].split(';')
+    if (c.length !== cabecera.length) continue
+    const proveedor = (c[colProveedor] ?? '').trim()
+    const sucursal = (c[colSucursal] ?? '').trim()
+    if (!proveedor || !sucursal) continue
+    const fecha = isoDe(c[colDespacho] ?? '')
+    // Sólo los despachos DEL MES: el reporte suele traer el historial.
+    if (!fecha || fecha < desde || fecha > hasta) continue
+
+    const llave = `${llaveDe(proveedor)}|${llaveDe(sucursal)}`
+    let par = porPar.get(llave)
+    if (!par) {
+      par = { proveedor, sucursal, despachos: 0, recibio: false }
+      porPar.set(llave, par)
+    }
+    par.despachos++
+    // RECEPCIÓN: la fecha cargada o una cantidad recibida > 0.
+    if (colRecepcion !== -1 && (c[colRecepcion] ?? '').trim() !== '') par.recibio = true
+    if (colCantidad !== -1 && numeroDe(c[colCantidad] ?? '') > 0) par.recibio = true
+  }
+
+  if (porPar.size === 0) {
+    return {
+      pares: [],
+      evaluados: 0,
+      excluidos: 0,
+      cumplen: 0,
+      porcentaje: null,
+      resumen: `El archivo no trae despachos en ${periodo}: no hay de dónde calcular el punto.`
+    }
+  }
+
+  const pares: ParDespacho[] = [...porPar.values()]
+    .map((p) => ({
+      proveedor: p.proveedor,
+      sucursal: p.sucursal,
+      despachos: p.despachos,
+      recibio: p.recibio,
+      // La recepción 0 no se contempla: sólo evalúa al que recibió algo.
+      cumple: p.recibio && p.despachos >= MINIMO_DESPACHOS
+    }))
+    .sort((a, b) => Number(b.recibio) - Number(a.recibio) || a.despachos - b.despachos || a.proveedor.localeCompare(b.proveedor))
+
+  const evaluados = pares.filter((p) => p.recibio).length
+  const excluidos = pares.length - evaluados
+  const cumplen = pares.filter((p) => p.cumple).length
+  const faltan = evaluados - cumplen
+  const porcentaje = evaluados === 0 ? null : faltan === 0 ? 100 : 0
+
+  const resumen =
+    porcentaje === null
+      ? 'Ninguna sucursal recibió mercancía de un proveedor en el período: no hay de dónde calcular el punto.'
+      : `Despachos de proveedores: ${evaluados} pares proveedor × sucursal${
+          excluidos ? ` (${excluidos} con recepción 0, fuera del cálculo)` : ''
+        } · ${cumplen} con al menos ${MINIMO_DESPACHOS} despachos${faltan ? `, ${faltan} por debajo` : ''} → ${porcentaje} %.`
+
+  return { pares, evaluados, excluidos, cumplen, porcentaje, resumen }
+}
+
+/* --- LA CONFIG GUARDADA DEL PUNTO (columna `config`) ----------------------- */
+
+/**
+ * Lee las BANDAS por departamento de un `config` jsonb de Rentabilidad:
+ * `{"bandas": {"CARNICERIA": {"min": 5, "max": 12}}}`. Se conservan bandas
+ * A MEDIAS (un sólo extremo cargado): sirven para mostrar en la tabla lo
+ * que ya se definió; la evaluación exige los dos.
+ */
+export function bandasDeConfig(config: Record<string, unknown> | null): Record<string, BandaRentabilidad> {
+  const bruto = config?.bandas
+  if (!bruto || typeof bruto !== 'object') return {}
+  const salida: Record<string, BandaRentabilidad> = {}
+  const extremo = (v: unknown): number | null => {
+    const n = Number(v)
+    return Number.isFinite(n) && n >= 0 && n <= 100 ? n : null
+  }
+  for (const [depto, v] of Object.entries(bruto as Record<string, unknown>)) {
+    const b = v as { min?: unknown; max?: unknown }
+    const min = extremo(b?.min)
+    const max = extremo(b?.max)
+    if (min === null && max === null) continue
+    if (min !== null && max !== null && min > max) continue
+    // LA LLAVE SE NORMALIZA como al evaluar: así una config escrita a mano
+    // con mayúsculas o acentos igual crusa con las filas del reporte.
+    salida[llaveDe(depto)] = { min, max }
+  }
+  return salida
+}
+
+/**
+ * Lee la PONDERACIÓN de Objetivos en las ventas de un `config` jsonb:
+ * `{"crecimiento": 60, "metas": 40}`. Fuera de 0..100 o incompleta → la
+ * de partida (50/50).
+ */
+export function ponderacionDeConfig(config: Record<string, unknown> | null): PonderacionVentas {
+  const crecimiento = Number(config?.crecimiento)
+  const metas = Number(config?.metas)
+  const valido = (n: number) => Number.isFinite(n) && n >= 0 && n <= 100
+  if (config && valido(crecimiento) && valido(metas)) return { crecimiento, metas }
+  return { ...PONDERACION_POR_DEFECTO }
+}
+
+/**
+ * El PERÍODO ANTERIOR: `2026-01` → `2025-12`. Lo usa «Objetivos en las
+ * ventas» para tomar la ventas del mes pasado del cierre previo cuando en
+ * éste no se volvió a cargar.
+ */
+export function periodoAnterior(periodo: string): string {
+  const [a, m] = periodo.split('-').map(Number)
+  if (!a || !m || m < 1 || m > 12) return periodo
+  return m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, '0')}`
+}
+
+/** La llave normalizada con la que se guardan las bandas en el `config`. */
+export { llaveDe as llaveDeDepartamento }
+
+/* --- ÓRDENES DE COMPRA ----------------------------------------------------- */
+
+/**
+ * El reporte de despachos/recepciones ya leído, indexado para cruzarlo
+ * contra las OC. El cruce ES POR N° DE OC (`porOc`): una orden con su
+ * recepción registrada ya no está abierta, y «no programadas» se juzga
+ * contra la recepción DE ESA OC — no contra la de cualquier otra del
+ * mismo proveedor. `porProveedor` queda como respaldo para las OC que no
+ * aparecen en el reporte (no tienen recepción propia).
+ */
+export interface DespachosProveedor {
+  /**
+   * N° de OC normalizado → sus recepciones: la ÚLTIMA fecha y TODAS las
+   * fechas con recepción de ESA orden.
+   */
+  porOc: Map<string, { ultimaRecepcion: string; recepciones: Set<string> }>
+  /**
+   * Proveedor normalizado → sus localizaciones, para no recorrer todo el
+   * reporte por cada OC (son miles).
+   */
+  porProveedor: Map<
+    string,
+    { llave: string; ultimaRecepcion: string; recepciones: Set<string> }[]
+  >
+  /** Pares proveedor × localización con recepción: lo que permite cruzar. */
+  pares: number
+  /** Si el reporte no trae recepciones, se usan las fechas de despacho. */
+  usaDespachos: boolean
+}
+
+/** El N° de OC, sólo dígitos — así `98613` (número) y `'98613'` cruzan. */
+function llaveOc(valor: unknown): string {
+  return String(valor ?? '').replace(/\D/g, '')
+}
+
+/** El texto normalizado para cruzar: sin acentos, sin código inicial. */
+function llaveCruce(texto: string): string {
+  return llaveDe(texto).replace(/^\d+\s*/, '')
+}
+
+/**
+ * Lee el reporte de despachos/recepciones y lo indexa por proveedor y
+ * localización. Sólo cuentan las filas CON RECEPCIÓN: es lo que la regla
+ * de OC llama «última fecha efectiva». Si el reporte no trae ninguna fecha
+ * de recepción, se cae a la fecha de despacho (con `usaDespachos` para que
+ * el desglose diga de dónde salió el número).
+ */
+export function leerDespachosDelCsv(texto: string, periodo: string): DespachosProveedor {
+  const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
+  if (lineas.length === 0) {
+    throw new Error('El archivo de despachos está vacío.')
+  }
+  const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
+  const colProveedor = cabecera.findIndex((h) => h.includes('Proveedor'))
+  const colSucursal = cabecera.findIndex((h) => h.includes('Sucursal') || h.includes('Localizaci'))
+  const colDespacho = cabecera.findIndex(
+    (h) => /fecha.*(despacho|env[ií]o)/i.test(h) || (h.startsWith('Fecha') && !/recepci|recibid|solicitud/i.test(h))
+  )
+  // LA FECHA DE RECEPCIÓN: sólo el campo que empiece por «Fecha» y diga
+  // «recepción» SIN importar mayúsculas — el reporte trae TAMBIÉN
+  // «N° Recepción» (un número), que con sólo buscar «Recepción» se colaba
+  // y anulaba todas las filas.
+  const colRecepcion = cabecera.findIndex(
+    (h) => /^fecha/i.test(h.trim()) && h.toLowerCase().includes('recepción')
+  )
+  if (colProveedor === -1 || colSucursal === -1 || colDespacho === -1) {
+    const falta =
+      colProveedor === -1 ? 'Proveedor' : colSucursal === -1 ? 'Sucursal' : 'Fecha Despacho'
+    throw new Error(
+      `El archivo no tiene la columna «${falta}»: usá el reporte de despachos de proveedores.`
+    )
+  }
+
+  const desde = `${periodo}-01`
+  const hasta = finDePeriodo(periodo)
+  // EL N° DE OC del reporte: es la llave del cruce. Sin esa columna
+  // (`porOc` vacío) «no programadas» no se puede juzgar.
+  const colOc = cabecera.findIndex((h) => h.toLowerCase().includes('orden de compra'))
+  const porOc = new Map<string, { ultimaRecepcion: string; recepciones: Set<string> }>()
+  const porProveedor = new Map<
+    string,
+    { llave: string; ultimaRecepcion: string; recepciones: Set<string> }[]
+  >()
+  let recepciones = 0
+
+  for (let i = 1; i < lineas.length; i++) {
+    const c = lineas[i].split(';')
+    if (c.length !== cabecera.length) continue
+    const proveedor = (c[colProveedor] ?? '').trim()
+    const sucursal = (c[colSucursal] ?? '').trim()
+    if (!proveedor || !sucursal) continue
+    const despacho = isoDe(c[colDespacho] ?? '')
+    if (!despacho || despacho < desde || despacho > hasta) continue
+    // EL CRUCE DE OC SE HACE CONTRA LA RECEPCIÓN: si el reporte la trae,
+    // sólo las filas CON recepción aportan fecha (un despacho sin recibir
+    // no es «fecha efectiva»); si no la trae, manda el despacho y
+    // `usaDespachos` lo dice en el desglose.
+    const recepcion = colRecepcion !== -1 ? isoDe(c[colRecepcion] ?? '') : null
+    const fecha = colRecepcion === -1 ? despacho : recepcion
+    if (!fecha) continue
+
+    // POR N° DE OC: la recepción de ESA orden es la que juzga «no
+    // programadas» y la que marca a la OC como recibida en «abiertas».
+    if (colOc !== -1) {
+      const num = llaveOc(c[colOc])
+      if (num) {
+        let propia = porOc.get(num)
+        if (!propia) {
+          propia = { ultimaRecepcion: '', recepciones: new Set() }
+          porOc.set(num, propia)
+        }
+        propia.recepciones.add(fecha)
+        if (fecha > propia.ultimaRecepcion) propia.ultimaRecepcion = fecha
+      }
+    }
+
+    const llaveProv = llaveDe(proveedor)
+    const llave = `${llaveProv}|${llaveCruce(sucursal)}`
+    let lista = porProveedor.get(llaveProv)
+    if (!lista) {
+      lista = []
+      porProveedor.set(llaveProv, lista)
+    }
+    let par = lista.find((p) => p.llave === llave)
+    if (!par) {
+      par = { llave, ultimaRecepcion: '', recepciones: new Set() }
+      lista.push(par)
+    }
+    par.recepciones.add(fecha)
+    if (fecha > par.ultimaRecepcion) par.ultimaRecepcion = fecha
+    if (recepcion) recepciones++
+  }
+
+  let pares = 0
+  for (const lista of porProveedor.values()) pares += lista.length
+  return { porOc, porProveedor, pares, usaDespachos: recepciones === 0 }
+}
+
+/**
+ * Busca el par proveedor × localización de UNA OC: primero igualdad exacta
+ * y después contenido —el reporte puede decir «Acacias» donde el Excel dice
+ * «001 Supermercados Luxor C.A. (Acacias)». null = el proveedor nunca
+ * despachó a esa localización: no hay con qué juzgar la OC.
+ */
+function parDeOc(
+  despachos: DespachosProveedor,
+  proveedor: string,
+  localizacion: string
+): { ultimaRecepcion: string; recepciones: Set<string> } | null {
+  const lista = despachos.porProveedor.get(llaveDe(proveedor))
+  if (!lista || lista.length === 0) return null
+  const objetivo = llaveCruce(localizacion)
+  const locDe = (llave: string) => llave.slice(llave.indexOf('|') + 1)
+  const exacto = lista.find((p) => locDe(p.llave) === objetivo)
+  if (exacto) return exacto
+  // CONTENIDO mutuo: «acacias» está dentro de «supermercados luxor (acacias)»
+  // y al revés — el reporte y el Excel rara vez escriben la localización igual.
+  const contenido = lista.filter((p) => {
+    const loc = locDe(p.llave)
+    return loc.includes(objetivo) || objetivo.includes(loc)
+  })
+  if (contenido.length === 0) return null
+  // Varios candidatos: gana el más específico (la localización más larga).
+  return contenido.sort((a, b) => locDe(b.llave).length - locDe(a.llave).length)[0]
+}
+
+/** Una OC del Excel, con lo que se miró para juzgarla. */
+export interface FilaOc {
+  /** El N° de la «Orden de Compra». */
+  orden: string
+  proveedor: string
+  localizacion: string
+  /** Fecha de creación (ISO, sólo el día); null si no se pudo leer. */
+  fecha: string | null
+  /** La última recepción del proveedor en esa localización (si había). */
+  ultimaRecepcion: string | null
+  /** Por qué incumple (vacío = cumple o no se pudo juzgar). */
+  motivo: string
+  /** false = sin datos para juzgar (no entra al conteo de incumplidas). */
+  evaluable: boolean
+}
+
+/** Lo que se calcula de un Excel de Órdenes de compra cruzado con despachos. */
+export interface ResultadoOc {
+  /** OCs leídas del Excel. */
+  oc: number
+  /** De esas, con datos para juzgarlas. */
+  evaluable: number
+  /** Las que INCUMPLEN la regla (sólo ellas se listan en el desglose). */
+  incumplidas: FilaOc[]
+  /** 100 si ninguna incumple, 0 si hay alguna; null sin datos. */
+  porcentaje: number | null
+  /** El aviso para `avisar()`. */
+  resumen: string
+}
+
+/** La fecha de una celda del Excel: Date, ISO con hora o `dd/mm/aaaa`. */
+function fechaDeCelda(v: unknown): string | null {
+  if (v === null || v === undefined || v === '') return null
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString().slice(0, 10)
+  const t = String(v).trim()
+  if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10)
+  return isoDe(t)
+}
+
+/**
+ * Encuentra las columnas del Excel de OC: «Orden de Compra», «Proveedor»,
+ * «Localización», «Estatus» y «Fecha creación». Lanza con el nombre de la
+ * que falte, como el resto de los parsers.
+ */
+function columnasOc(cabecera: unknown[]): {
+  orden: number
+  proveedor: number
+  localizacion: number
+  estatus: number
+  fecha: number
+} {
+  const nombre = (i: unknown) => String(i ?? '').trim()
+  const orden = cabecera.findIndex((h) => nombre(h).includes('Orden de Compra'))
+  const proveedor = cabecera.findIndex((h) => nombre(h).includes('Proveedor'))
+  const localizacion = cabecera.findIndex((h) => nombre(h).includes('Localizaci'))
+  const estatus = cabecera.findIndex((h) => nombre(h).includes('Estatus'))
+  const fecha = cabecera.findIndex((h) => nombre(h).toLowerCase().includes('fecha'))
+  if (orden === -1 || proveedor === -1 || localizacion === -1 || estatus === -1 || fecha === -1) {
+    const falta =
+      orden === -1
+        ? 'Orden de Compra'
+        : proveedor === -1
+          ? 'Proveedor'
+          : localizacion === -1
+            ? 'Localización'
+            : estatus === -1
+              ? 'Estatus'
+              : 'Fecha creación'
+    throw new Error(`El Excel no tiene la columna «${falta}»: exportá el reporte de Órdenes de compra.`)
+  }
+  return { orden, proveedor, localizacion, estatus, fecha }
+}
+
+/**
+ * OC ABIERTAS — «No se permite la existencia de órdenes de compra (OC)
+ * abiertas con fecha de emisión anterior a la última fecha efectiva de
+ * despacho realizada por el proveedor».
+ *
+ * UNA OC ESTÁ ABIERTA cuando su Estatus es «Aprobada» Y **NO TIENE
+ * RECEPCIÓN PROPIA** —si aparece en el reporte de recepciones por su N°,
+ * ya no está abierta, aunque el estatus siga diciendo «Aprobada»—. La
+ * comparación es contra la ÚLTIMA RECEPCIÓN del mismo proveedor en la
+ * MISMA localización de la OC —si el proveedor nunca despachó ahí, no hay
+ * con qué juzgar y la OC queda como «sin datos», fuera del conteo.
+ *
+ * El punto es BINARIO: 100 % sólo si ninguna abierta incumple.
+ */
+export function ocAbiertasDelMatriz(matriz: readonly unknown[][], despachos: DespachosProveedor): ResultadoOc {
+  if (matriz.length === 0) {
+    throw new Error('El Excel está vacío: exportá el reporte de Órdenes de compra.')
+  }
+  const cols = columnasOc(matriz[0])
+  const abiertas: FilaOc[] = []
+  let oc = 0
+  let recibidas = 0
+
+  for (let i = 1; i < matriz.length; i++) {
+    const f = matriz[i] ?? []
+    const orden = String(f[cols.orden] ?? '').trim()
+    if (!orden) continue
+    oc++
+    const estatus = String(f[cols.estatus] ?? '').trim().toLowerCase()
+    // ABIERTA = «Aprobada»: los demás estatus (cerrada, anulada…) no cuentan.
+    if (estatus !== 'aprobada') continue
+    // RECIBIDA = NO está abierta: si el reporte trae su recepción por N°,
+    // la OC ya se entregó y la regla de abiertas no le aplica.
+    if (despachos.porOc.size > 0 && despachos.porOc.has(llaveOc(orden))) {
+      recibidas++
+      continue
+    }
+
+    const proveedor = String(f[cols.proveedor] ?? '').trim()
+    const localizacion = String(f[cols.localizacion] ?? '').trim()
+    const fecha = fechaDeCelda(f[cols.fecha])
+    const par = parDeOc(despachos, proveedor, localizacion)
+    const ultima = par?.ultimaRecepcion || null
+
+    let motivo = ''
+    let evaluable = false
+    if (!ultima) {
+      motivo = 'sin recepción del proveedor en esa localización'
+    } else if (fecha && fecha < ultima) {
+      evaluable = true
+      motivo = `abierta desde ${fecha} y el proveedor recibió el ${ultima}`
+    } else if (fecha) {
+      evaluable = true
+      motivo = ''
+    } else {
+      motivo = 'sin fecha de creación'
+    }
+
+    abiertas.push({
+      orden,
+      proveedor,
+      localizacion,
+      fecha,
+      ultimaRecepcion: ultima,
+      motivo,
+      evaluable
+    })
+  }
+
+  const incumplidas = abiertas.filter((a) => a.evaluable && a.motivo)
+  const evaluables = abiertas.filter((a) => a.evaluable).length
+  const sinDatos = abiertas.length - evaluables
+  const porcentaje =
+    evaluables === 0 ? null : incumplidas.length === 0 ? 100 : 0
+  const recibidasNota = recibidas > 0 ? `, ${recibidas} ya recibidas (no abiertas)` : ''
+  const resumen =
+    porcentaje === null
+      ? 'No se pudo cruzar ninguna OC abierta con una recepción del proveedor: revisá que el reporte de despachos traiga esos proveedores y localizaciones.'
+      : `Órdenes de compra: ${oc} en el archivo · ${abiertas.length} abiertas (${evaluables} evaluables${
+          sinDatos ? `, ${sinDatos} sin recepción que comparar` : ''
+        }${recibidasNota}) · ${incumplidas.length} emitidas antes de la última recepción → ${porcentaje} %.`
+
+  return { oc, evaluable: evaluables, incumplidas, porcentaje, resumen }
+}
+
+/**
+ * OC NO PROGRAMADAS — «Queda prohibida la emisión de órdenes de compra con
+ * la misma fecha de la recepción de la mercancía».
+ *
+ * EL CRUCE ES POR N° DE OC: se compara la fecha de emisión de CADA OC con
+ * la recepción DE ESA MISMA orden (el reporte trae «N° Orden de compra»).
+ * Una OC que no tiene recepción propia no se puede juzgar —no hay fecha
+ * de recepción con la que comparar— y queda fuera del conteo.
+ *
+ * BINARIO: 100 % sólo si ninguna incumple.
+ */
+export function ocNoProgramadasDelMatriz(
+  matriz: readonly unknown[][],
+  despachos: DespachosProveedor
+): ResultadoOc {
+  if (matriz.length === 0) {
+    throw new Error('El Excel está vacío: exportá el reporte de Órdenes de compra.')
+  }
+  const cols = columnasOc(matriz[0])
+  const filas: FilaOc[] = []
+  let oc = 0
+  let sinRecepcion = 0
+
+  for (let i = 1; i < matriz.length; i++) {
+    const f = matriz[i] ?? []
+    const orden = String(f[cols.orden] ?? '').trim()
+    if (!orden) continue
+    oc++
+    const proveedor = String(f[cols.proveedor] ?? '').trim()
+    const localizacion = String(f[cols.localizacion] ?? '').trim()
+    const fecha = fechaDeCelda(f[cols.fecha])
+    // LA RECEPCIÓN DE ESA OC: es la única que puede desmentir la
+    // programación — la de otra orden del mismo proveedor no dice nada.
+    const propia = despachos.porOc.get(llaveOc(orden))
+    if (!propia) {
+      // Sin recepción propia no hay fecha con qué comparar.
+      sinRecepcion++
+      continue
+    }
+    const recepcionEseDia = !!fecha && propia.recepciones.has(fecha)
+
+    filas.push({
+      orden,
+      proveedor,
+      localizacion,
+      fecha,
+      ultimaRecepcion: propia.ultimaRecepcion || null,
+      motivo: recepcionEseDia ? `emitida el ${fecha}, mismo día que la recepción` : '',
+      evaluable: fecha !== null
+    })
+  }
+
+  const incumplidas = filas.filter((f) => f.motivo)
+  const evaluables = filas.filter((f) => f.evaluable).length
+  const sinDatos = filas.length - evaluables
+  const porcentaje = evaluables === 0 ? null : incumplidas.length === 0 ? 100 : 0
+  const resumen =
+    porcentaje === null
+      ? despachos.porOc.size === 0
+        ? 'El reporte de despachos no trae la columna «N° Orden de compra»: sin el número no se puede cruzar qué recepción le corresponde a cada OC.'
+        : sinRecepcion > 0
+          ? `Todas las OC quedaron sin recepción propia en el reporte (${oc} en el archivo): no hay con qué juzgar si fueron programadas.`
+          : 'No se pudo cruzar ninguna OC con una recepción del proveedor: revisá que el reporte de despachos traiga esos proveedores y localizaciones.'
+      : `Órdenes de compra: ${oc} en el archivo · ${evaluables} evaluables${
+          sinRecepcion > 0 ? `, ${sinRecepcion} sin recepción propia` : ''
+        }${sinDatos ? `, ${sinDatos} sin fecha de emisión` : ''} · ${incumplidas.length} emitidas el mismo día que su recepción → ${porcentaje} %.`
+
+  return { oc, evaluable: evaluables, incumplidas, porcentaje, resumen }
+}
