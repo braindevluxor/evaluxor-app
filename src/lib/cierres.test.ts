@@ -412,6 +412,17 @@ describe('cierres · dónde vive', () => {
     expect(sql).toContain('add column if not exists banda_min numeric(5,2)')
   })
 
+  it('el desglose de Talento Humano lista sólo las filas que NO cumplen', () => {
+    // Con 127 permisos la tabla entera era ruido: el detalle filtra a los
+    // que fallan y, si no falla ninguno, lo dice en vez de dejar la tabla
+    // con una sola fila de «Cumple».
+    expect(pagina).toContain('.filter((f) => !f.ok)')
+    expect(pagina).toContain('las filas que <b>no cumplen</b>')
+    expect(pagina).toContain('cumplen todas: nada que corregir')
+    // El total de arriba sigue mostrando el porqué (cumplen de total).
+    expect(pagina).toContain('{imp.r.cumplen} de {imp.r.total}')
+  })
+
   it('la conciliación puede filtrar por DEPARTAMENTO de SKU', () => {
     // La muestra No Perecedero trae SKU de varios departamentos (COSMETICOS,
     // COMESTIBLES, IMPORTADOS…) y cada KPI cuenta los suyos.

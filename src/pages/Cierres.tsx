@@ -1733,27 +1733,39 @@ export function CierresPage() {
                                           )}
                                         </td>
                                       </tr>
-                                      {imp.r.filas.map((f, idx) => (
-                                        <tr key={`${f.nombre}-${idx}`} className="border-t border-slate-100">
-                                          <td className="py-1.5 pr-4 font-semibold text-slate-700">{f.nombre}</td>
-                                          <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
-                                            {f.valor === null ? '—' : `${f.valor}%`}
-                                          </td>
-                                          <td className="py-1.5 text-right">
-                                            {f.ok ? (
-                                              <Badge color={2}>Cumple</Badge>
-                                            ) : (
-                                              <Badge color={4}>No cumple</Badge>
-                                            )}
-                                          </td>
-                                        </tr>
-                                      ))}
+                                      {/* SÓLO LAS QUE NO CUMPLEN: con 127
+                                          permisos, la lista entera era
+                                          ruido — lo accionable es el
+                                          renglón que falla. El total de
+                                          arriba sigue diciendo el porqué. */}
+                                      {imp.r.filas.some((f) => !f.ok)
+                                        ? imp.r.filas
+                                            .filter((f) => !f.ok)
+                                            .map((f, idx) => (
+                                              <tr key={`${f.nombre}-${idx}`} className="border-t border-slate-100">
+                                                <td className="py-1.5 pr-4 font-semibold text-slate-700">{f.nombre}</td>
+                                                <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                                  {f.valor === null ? '—' : `${f.valor}%`}
+                                                </td>
+                                                <td className="py-1.5 text-right">
+                                                  <Badge color={4}>No cumple</Badge>
+                                                </td>
+                                              </tr>
+                                            ))
+                                        : (
+                                          <tr>
+                                            <td colSpan={3} className="py-3 text-center text-xs font-semibold text-emerald-700">
+                                              Las {imp.r.total} filas cumplen todas: nada que corregir.
+                                            </td>
+                                          </tr>
+                                        )}
                                     </tbody>
                                   </table>
                                 </div>
                                 <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
                                   {imp.r.resumen} El punto es <b>binario</b>: 100 % sólo si la condición se
-                                  cumple <b>entera</b>; una sola fila fuera de la regla lo deja en 0 %.
+                                  cumple <b>entera</b>; una sola fila fuera de la regla lo deja en 0 %. En la
+                                  lista sólo se muestran las filas que <b>no cumplen</b>.
                                 </p>
                               </>
                             ) : null}
