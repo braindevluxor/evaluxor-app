@@ -427,6 +427,29 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('{imp.r.cumplen} de {imp.r.total}')
   })
 
+  it('lo importado y lo consultado por API se GUARDAN y se restauran al recargar', () => {
+    // La consulta a la API no trae archivo: su respuesta se sube como
+    // evidencia (`consulta.json`) —es lo que permite volver a ver el
+    // desplegable de «sólo las que no cumplen» después de recargar—.
+    expect(datos).toContain('export async function subirJsonCierros')
+    expect(pagina).toContain('subirJsonCierros')
+    expect(pagina).toContain('JSON.stringify(datos)')
+    // La restauración recorre TODOS los puntos con resultado (importables Y
+    // API) y decide el parser por la EXTENSIÓN del archivo en el bucket.
+    expect(pagina).toContain('[...CLAVES_IMPORTABLES, ...CLAVES_API]')
+    expect(pagina).toContain('readXlsxFile(archivo.blob)')
+    expect(pagina).toContain('presupuestoDelCsv(texto)')
+    expect(pagina).toContain('permisosDeLaApi(JSON.parse(')
+    // Cada punto se restaura POR SEPARADO: un archivo ilegible borra SÓLO
+    // ese punto —antes un solo error vaciaba todo el mapa y no volvía
+    // nada de lo importado.
+    expect(pagina).toContain('const restaurar = async (clave: string)')
+    expect(pagina).toContain('// Un archivo ilegible no borra lo demás')
+    // El blob sale crudo de la capa de datos: el texto lo decide quien
+    // restaura (CSV en Windows-1252, xlsx como matriz, json como API).
+    expect(datos).toContain('blob: Blob')
+  })
+
   it('la conciliación puede filtrar por DEPARTAMENTO de SKU', () => {
     // La muestra No Perecedero trae SKU de varios departamentos (COSMETICOS,
     // COMESTIBLES, IMPORTADOS…) y cada KPI cuenta los suyos.

@@ -42,6 +42,7 @@ import {
   pagosPendientesDe,
   promediosDe,
   subirCsvCierros,
+  subirJsonCierros,
   type Cierre,
   type CierreIndicador,
   type PromedioAutomatico
@@ -247,11 +248,16 @@ export function CierresPage() {
   }, [])
 
   /**
-   * Los reportes YA importados de los puntos importables: se bajan al abrir
-   * el corte para mostrar los conteos, el desplegable y la descarga del
-   * MISMO archivo. Los conteos se recalculan con la REGLA de cada punto —
-   * saldos, con la fecha de la importación; devoluciones, con el último día
-   * del período—, así que no se mueven con el correr de los días.
+   * Los reportes YA importados de los puntos importables (y la respuesta de
+   * la API de permisos): se bajan al abrir el corte para mostrar los
+   * conteos, el desplegable y la descarga del MISMO archivo. Los conteos se
+   * recalculan con la REGLA de cada punto — saldos, con la fecha de la
+   * importación; devoluciones, con el último día del período—, así que no
+   * se mueven con el correr de los días.
+   *
+   * Cada punto se restaura POR SEPARADO: un archivo ilegible (o una clave
+   * sin parser) borra SÓLO ese punto —antes un solo error vaciaba TODO el
+   * mapa y al recargar no volvía nada de lo importado.
    */
   useEffect(() => {
     if (!departamento) {
@@ -260,58 +266,66 @@ export function CierresPage() {
     }
     let vivo = true
     void (async () => {
-      try {
-        const cargados = await Promise.all(
-          CLAVES_IMPORTABLES.map(async (clave) => {
-            const archivo = await leerCsvCierros(periodo, departamento, clave)
-            if (!archivo) return null
-            const creado = fechaLocalDe(archivo.creado)
-            let imp: Importado
-            if (clave === 'devoluciones_25_dias') {
-              imp = {
-                tipo: 'devoluciones',
-                r: devoluciones25DelCsv(archivo.texto, finDePeriodo(periodo)),
-                nombre: archivo.nombre,
-                ruta: archivo.ruta,
-                creado
-              }
+      const mapa: Record<string, Importado> = {}
+      const restaurar = async (clave: string): Promise<void> => {
+        try {
+          const archivo = await leerCsvCierros(periodo, departamento, clave)
+          if (!archivo) return
+          const creado = fechaLocalDe(archivo.creado)
+          const bytes = new Uint8Array(await archivo.blob.arrayBuffer())
+          let imp: Importado
+          if (/\.json$/i.test(archivo.nombre)) {
+            // Evidencia de la consulta a la API de permisos: la respuesta
+            // se guardó como JSON al declarar el punto.
+            const r = permisosDeLaApi(JSON.parse(new TextDecoder().decode(bytes)))
+            if (r.porcentaje === null) return
+            imp = { tipo: 'th', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
+          } else if (/\.xlsx$/i.test(archivo.nombre)) {
+            // Los TRES Excel de Talento Humano se leen como matriz, igual
+            // que en la importación.
+            const m = (await readXlsxFile(archivo.blob)) as unknown as unknown[][]
+            const r =
+              clave === 'rotacion_personal'
+                ? rotacionDelExcel(m)
+                : clave === 'ausentismo'
+                  ? ausentismoDelExcel(m)
+                  : coberturaDelExcel(m)
+            if (r.porcentaje === null) return
+            imp = { tipo: 'th', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
+          } else {
+            // El resto son texto: CSV con la MISMA decodificación de la
+            // importación (los reportes salen en Windows-1252).
+            const texto = textoDeCsv(bytes)
+            if (clave === 'presupuesto') {
+              const r = presupuestoDelCsv(texto)
+              if (r.porcentaje === null) return
+              imp = { tipo: 'th', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
+            } else if (clave === 'devoluciones_25_dias') {
+              const r = devoluciones25DelCsv(texto, finDePeriodo(periodo))
+              if (r.porcentaje === null) return
+              imp = { tipo: 'devoluciones', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
             } else if (clave === 'transferencias_abiertas') {
-              imp = {
-                tipo: 'transferencias',
-                r: transferenciasAbiertasDelCsv(archivo.texto),
-                nombre: archivo.nombre,
-                ruta: archivo.ruta,
-                creado
-              }
+              const r = transferenciasAbiertasDelCsv(texto)
+              if (r.porcentaje === null) return
+              imp = { tipo: 'transferencias', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
             } else if (clave === 'rotacion_importados') {
-              imp = {
-                tipo: 'rotacion',
-                r: rotacionDelCsv(archivo.texto, finDePeriodo(periodo)),
-                nombre: archivo.nombre,
-                ruta: archivo.ruta,
-                creado
-              }
+              const r = rotacionDelCsv(texto, finDePeriodo(periodo))
+              if (r.porcentaje === null) return
+              imp = { tipo: 'rotacion', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
             } else {
-              imp = {
-                tipo: 'saldos',
-                r: saldosNegativosDelCsv(archivo.texto, creado),
-                nombre: archivo.nombre,
-                ruta: archivo.ruta,
-                creado
-              }
+              const r = saldosNegativosDelCsv(texto, creado)
+              if (r.porcentaje === null) return
+              imp = { tipo: 'saldos', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
             }
-            return [clave, imp] as const
-          })
-        )
-        if (!vivo) return
-        const mapa: Record<string, Importado> = {}
-        for (const par of cargados) if (par) mapa[par[0]] = par[1]
-        setImportes(mapa)
-      } catch {
-        // Sin archivo (o el bucket sin aplicar): los puntos se declaran a
-        // mano como siempre — la importación es una ayuda, no un requisito.
-        if (vivo) setImportes({})
+          }
+          mapa[clave] = imp
+        } catch {
+          // Un archivo ilegible no borra lo demás: cada punto es
+          // independiente y se vuelve a importar a mano si hace falta.
+        }
       }
+      await Promise.all([...CLAVES_IMPORTABLES, ...CLAVES_API].map(restaurar))
+      if (vivo) setImportes(mapa)
     })()
     return () => {
       vivo = false
@@ -540,8 +554,25 @@ export function CierresPage() {
         avisar(r.resumen, 'aviso')
         return
       }
-      const imp: Importado = { tipo: 'th', r, nombre: 'API de permisos', ruta: '', creado: hoyISO() }
+      let imp: Importado = { tipo: 'th', r, nombre: 'consulta.json', ruta: '', creado: hoyISO() }
       await declarar(indicador, String(r.porcentaje))
+      // La RESPUESTA queda guardada como evidencia: es lo que permite
+      // restaurar el desplegable (sólo las que no cumplen) al recargar y
+      // descargar lo que la API respondió en el momento de declarar.
+      try {
+        const subido = await subirJsonCierros(
+          periodo,
+          departamento,
+          indicador.clave,
+          JSON.stringify(datos)
+        )
+        imp = { ...imp, nombre: subido.nombre, ruta: subido.ruta }
+      } catch {
+        avisar(
+          'El % se declaró, pero no se pudo guardar la respuesta de la API para volver a verla: revisá que el bloque de Cierres del schema.sql esté aplicado.',
+          'aviso'
+        )
+      }
       setImportes((m) => ({ ...m, [indicador.clave]: imp }))
       avisar(r.resumen)
     } catch (err) {

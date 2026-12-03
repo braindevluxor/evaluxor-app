@@ -1,5 +1,4 @@
 import { supabase } from '../supabase'
-import { textoDeCsv } from '../cierresCsv'
 
 /**
  * CIERRES DE INDICADORES
@@ -539,12 +538,16 @@ export async function subirCsvCierros(
  * CUÁNDO se importó (`updated_at` del objeto — es la fecha con la que se
  * recalculan los conteos al abrir, para que no cambien con el correr de los
  * días). `null` = todavía no se importó nada.
+ *
+ * Devuelve el BLOB crudo y no texto: quien restaura decide cómo leerlo
+ * (CSV con respaldo a Windows-1252, .xlsx como matriz, .json como
+ * respuesta de API) —decodificar acá a ciegas rompía los Excel.
  */
 export async function leerCsvCierros(
   periodo: string,
   departamento: string,
   indicador: string
-): Promise<{ nombre: string; ruta: string; texto: string; creado: string } | null> {
+): Promise<{ nombre: string; ruta: string; blob: Blob; creado: string } | null> {
   const carpeta = carpetaCsv(periodo, departamento, indicador)
   const { data: filas, error } = await supabase.storage
     .from('cierres')
@@ -558,11 +561,31 @@ export async function leerCsvCierros(
   return {
     nombre: archivo.name,
     ruta,
-    // Con la MISMA decodificación de la importación: los reportes salen en
-    // ANSI y `blob.text()` los rompería como UTF-8.
-    texto: textoDeCsv(new Uint8Array(await blob.arrayBuffer())),
+    blob,
     creado: archivo.updated_at || archivo.created_at || ''
   }
+}
+
+/**
+ * La RESPUESTA de una consulta a una API, guardada como evidencia: es el
+ * archivo que sostiene el % declarado y el que permite restaurar el
+ * desplegable (sólo las filas que no cumplen) después de recargar — un
+ * punto de API no trae archivo propio. `consulta.json` se reemplaza en
+ * cada consulta.
+ */
+export async function subirJsonCierros(
+  periodo: string,
+  departamento: string,
+  indicador: string,
+  contenido: string
+): Promise<{ nombre: string; ruta: string }> {
+  const nombre = 'consulta.json'
+  const ruta = `${carpetaCsv(periodo, departamento, indicador)}/${nombre}`
+  const { error } = await supabase.storage
+    .from('cierres')
+    .upload(ruta, contenido, { upsert: true, contentType: 'application/json' })
+  if (error) throw error
+  return { nombre, ruta }
 }
 
 /** Baja el reporte importado al equipo del usuario, con su nombre original. */
