@@ -877,9 +877,10 @@ export function CierresPage() {
                   const esModulo = prom?.tipoItem === 'MODULO'
                   const columnasModulo = (prom?.columnas ?? []).filter((c) => typeof c === 'string' && c.length > 0)
                   const desplegada = esAutomatico(i) && desplegado === i.clave
-                  // El DESGLOSE del CSV importado, con el mismo estado (un
-                  // detalle a la vez) y sólo si hay archivo.
-                  const desplegadoImportacion = importable && !!imp && desplegado === i.clave
+                  // El DESGLOSE del resultado (importado o consultado), con
+                  // el mismo estado (un detalle a la vez) y sólo si hay
+                  // resultado que mostrar.
+                  const desplegadoImportacion = !!imp && desplegado === i.clave
                   const totalUnidades =
                     imp?.tipo === 'saldos'
                       ? Math.round(imp.r.localizaciones.reduce((s, l) => s + l.unidades, 0) * 100) / 100
@@ -892,17 +893,24 @@ export function CierresPage() {
                       <td className="px-4 py-3">
                         <span className="block font-semibold text-slate-800">{i.nombre}</span>
                         {/* DEPLEGABLE del desglose: el mismo modelo del
-                            «Detalles» de las conciliaciones — un botón
-                            en la fila y la tabla debajo. */}
-                        {importable && imp ? (
+                            «Detalles» de las conciliaciones — un botón en la
+                            fila y la tabla debajo. Para TODO punto con
+                            resultado (archivo o API): sin esto, el de
+                            permisos se declaraba y no había forma de ver
+                            los que no cumplen. */}
+                        {imp ? (
                           <button
                             type="button"
                             onClick={() => setDesplegado((d) => (d === i.clave ? null : i.clave))}
                             aria-expanded={desplegado === i.clave}
                             aria-label={`Ver detalle de ${i.nombre}`}
-                            title={`Ver el detalle por ${
-                              imp.tipo === 'saldos' || imp.tipo === 'rotacion' ? 'localización' : 'sucursal'
-                            }`}
+                            title={
+                              imp.tipo === 'saldos' || imp.tipo === 'rotacion'
+                                ? 'Ver el detalle por localización'
+                                : imp.tipo === 'th'
+                                  ? 'Ver sólo las filas que no cumplen'
+                                  : 'Ver el detalle por sucursal'
+                            }
                             className="mt-1 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-primary-700 transition-colors hover:bg-primary-100"
                           >
                             <ChevronDown

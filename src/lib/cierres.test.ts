@@ -413,6 +413,10 @@ describe('cierres · dónde vive', () => {
   })
 
   it('el desglose de Talento Humano lista sólo las filas que NO cumplen', () => {
+    // El botón NO depende de los importables: el punto de permisos se
+    // declara por API y también tiene que desplegarse (sin esto, se
+    // declaraba y no había forma de ver el vencido).
+    expect(pagina).toContain('const desplegadoImportacion = !!imp && desplegado === i.clave')
     // Con 127 permisos la tabla entera era ruido: el detalle filtra a los
     // que fallan y, si no falla ninguno, lo dice en vez de dejar la tabla
     // con una sola fila de «Cumple».
