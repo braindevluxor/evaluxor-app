@@ -5,6 +5,9 @@ interface ImportMetaEnv {
   readonly VITE_SUPABASE_ANON_KEY: string
   readonly VITE_PRECIOS_API_KEY: string
   readonly VITE_VEHICLES_API_KEY: string
+  /** Clave de la API de Talento Humano, sólo en dev (en prod la inyecta
+   *  la edge function /api/th-permisos). */
+  readonly VITE_TH_API_KEY: string
 }
 
 interface ImportMeta {

@@ -31,10 +31,12 @@ describe('ítems del cierre de KPI · la capa de datos', () => {
     // `item` puede venir NULL: eso es un punto que apunta al MÓDULO ENTERO
     // («Evaluación del CENDIS»), y entonces alimenta el punto cada ítem de
     // ese módulo — por eso ya no se filtra `item is not null`.
-    expect(datos).toContain("select('departamento, clave, nombre, modulo, item')")
+    expect(datos).toContain("select('departamento, clave, nombre, modulo, item, modulos')")
     expect(datos).toContain(".eq('activo', true)")
-    expect(datos).toContain(".not('modulo', 'is', null)")
-    expect(datos).not.toContain(".not('item', 'is', null)")
+    // El filtro ya no es `modulo is not null`: el punto de «Evaluación en
+    // sucursal» trae un ARRAY `modulos` y `modulo` vacío.
+    expect(datos).toContain(".or('modulo.not.is.null,modulos.not.is.null')")
+    expect(datos).not.toContain(".not('modulo', 'is', null)")
     expect(datos).toContain('Los que apuntan al MÓDULO ENTERO')
   })
 

@@ -17,6 +17,15 @@ import {
   type ResultadoSaldosNegativos,
   type ResultadoTransferencias
 } from '../lib/cierresCsv'
+import {
+  ausentismoDelExcel,
+  coberturaDelExcel,
+  permisosDeLaApi,
+  presupuestoDelCsv,
+  rotacionDelExcel,
+  type ResultadoTH
+} from '../lib/cierresTalento'
+import readXlsxFile from 'read-excel-file/browser'
 import { etiquetaPeriodo, periodosRecientes, periodoDe } from '../lib/data/bonos'
 import {
   alcanzaElPunto,
@@ -60,27 +69,72 @@ function nUnidades(n: number): string {
   return new Intl.NumberFormat('es-VE', { maximumFractionDigits: 2 }).format(n)
 }
 
-/** Los puntos que se declaran IMPORTANDO su CSV (y no tecleando). */
+/**
+ * Los puntos que se declaran IMPORTANDO UN ARCHIVO (y no tecleando):
+ * los cuatro de CSV más los tres Excel de Talento Humano. El formato se
+ * decide por la extensión del archivo que se sube.
+ */
 const CLAVES_IMPORTABLES = [
   'saldos_negativos',
   'devoluciones_25_dias',
   'transferencias_abiertas',
-  'rotacion_importados'
+  'rotacion_importados',
+  'rotacion_personal',
+  'ausentismo',
+  'cobertura_plantilla',
+  'presupuesto'
 ] as const
 
 /**
- * Un CSV importado, con SU regla: cada punto tiene su parser y —los que
- * lo traen— su desplegable (localización para saldos, sucursal para
- * devoluciones).
+ * Los puntos que se declaran CONSULTANDO UNA API (Talento Humano):
+ * «Vigencia de los permisos» mira la API de Talento Humano y aprueba si
+ * ningún permiso está vencido.
+ */
+const CLAVES_API = ['permisos_vigencia'] as const
+
+/** Los puntos cuyo archivo es un `.xlsx` de ag-grid (los tres de TH). */
+const CLAVES_EXCEL = ['rotacion_personal', 'ausentismo', 'cobertura_plantilla'] as const
+
+/** ¿Este punto se importa de un Excel y no de un CSV? */
+function esExcelClave(clave: string): boolean {
+  return (CLAVES_EXCEL as readonly string[]).includes(clave)
+}
+
+/** El título del botón de importación, que nombra el reporte esperado. */
+function tituloDeImportacion(clave: string): string {
+  switch (clave) {
+    case 'devoluciones_25_dias':
+      return 'Importar el reporte de Devoluciones al proveedor'
+    case 'transferencias_abiertas':
+      return 'Importar el reporte de Transferencias y devoluciones sucursales'
+    case 'rotacion_personal':
+      return 'Importar el Excel de Rotación de personal'
+    case 'ausentismo':
+      return 'Importar el Excel de Ausentismo'
+    case 'cobertura_plantilla':
+      return 'Importar el Excel de Cobertura de plantilla'
+    case 'presupuesto':
+      return 'Importar el CSV de Control del presupuesto (AppSheet)'
+    default:
+      return 'Importar el Reporte de disponibilidad de inventario'
+  }
+}
+
+/**
+ * Un archivo importado o una API consultada, con SU regla: cada punto
+ * tiene su parser y —los que lo traen— su desplegable (localización para
+ * saldos, sucursal para devoluciones).
  */
 type Importado =
   | { tipo: 'saldos'; r: ResultadoSaldosNegativos; nombre: string; ruta: string; creado: string }
   | { tipo: 'devoluciones'; r: ResultadoDevoluciones25; nombre: string; ruta: string; creado: string }
   | { tipo: 'transferencias'; r: ResultadoTransferencias; nombre: string; ruta: string; creado: string }
   | { tipo: 'rotacion'; r: ResultadoRotacion; nombre: string; ruta: string; creado: string }
+  | { tipo: 'th'; r: ResultadoTH; nombre: string; ruta: string; creado: string }
 
 /** El aviso de la importación, con la cuenta de SU punto. */
 function resumenDeImportacion(imp: Importado): string {
+  if (imp.tipo === 'th') return imp.r.resumen
   if (imp.tipo === 'saldos') {
     const d = imp.r.rezagados === 0 ? 'ninguno con más de 3 días' : `${imp.r.rezagados} con más de 3 días`
     return `CSV importado: ${imp.r.negativos} negativos · ${imp.r.conFecha} con fecha (${imp.r.sinFecha} sin fecha, fuera del cálculo) · ${d} → ${imp.r.porcentaje} %.`
@@ -163,6 +217,8 @@ export function CierresPage() {
    * `cierres` ('' = el % se declaró pero el archivo no se guardó).
    */
   const [importes, setImportes] = useState<Record<string, Importado>>({})
+  /** ¿Hay una consulta a la API de permisos en vuelo? */
+  const [consultando, setConsultando] = useState(false)
   /** Los % declarados, por `indicador_id`. Crudo para poder escribir en el campo. */
   const [valores, setValores] = useState<Record<string, string>>({})
   /** Cuántos pagos PENDIENTES recibirían la nota (null = todavía no se sabe). */
@@ -285,7 +341,7 @@ export function CierresPage() {
       if (estado.cierre?.estado === 'ABIERTO') {
         const aEscribir: Promise<void>[] = []
         for (const i of inds) {
-          if (!i.modulo) continue
+          if (!i.modulo && !i.modulos?.length) continue
           const auto = prom[i.clave]?.promedio
           if (auto === undefined || auto === null) continue
           if (Number(crudo[i.id]) === auto) continue
@@ -325,8 +381,9 @@ export function CierresPage() {
   const cerrado = cierre?.estado === 'CERRADO'
 
   /** Los puntos con ORIGEN AUTOMÁTICO: su % sale de las evaluaciones.
-   *  Con `item` null el punto es el MÓDULO ENTERO (la RPC lo puntúa así). */
-  const esAutomatico = (i: CierreIndicador) => !!i.modulo
+   *  Con `item` null el punto es el MÓDULO ENTERO; con `modulos` (array)
+   *  abarca VARIOS módulos a la vez («Evaluación en sucursal»). */
+  const esAutomatico = (i: CierreIndicador) => !!i.modulo || !!i.modulos?.length
 
   /** Qué dice la pantalla al lado (o en el title) de un punto automático. */
   const detalleAutomatico = (i: CierreIndicador): string => {
@@ -378,9 +435,33 @@ export function CierresPage() {
     e.target.value = '' // así se puede reimportar el mismo archivo
     if (!archivo) return
     try {
-      const texto = textoDeCsv(new Uint8Array(await archivo.arrayBuffer()))
+      // Los TRES Excel de Talento Humano se leen como matriz; el resto
+      // (y el CSV de presupuesto) como texto, como siempre.
+      const esExcel = /\.xlsx$/i.test(archivo.name)
+      const matriz = esExcel ? ((await readXlsxFile(archivo)) as unknown as unknown[][]) : null
+      const texto = esExcel ? '' : textoDeCsv(new Uint8Array(await archivo.arrayBuffer()))
       let imp: Importado
-      if (indicador.clave === 'devoluciones_25_dias') {
+      if (esExcel) {
+        const m = matriz ?? []
+        const r =
+          indicador.clave === 'rotacion_personal'
+            ? rotacionDelExcel(m)
+            : indicador.clave === 'ausentismo'
+              ? ausentismoDelExcel(m)
+              : coberturaDelExcel(m)
+        if (r.porcentaje === null) {
+          avisar(r.resumen, 'aviso')
+          return
+        }
+        imp = { tipo: 'th', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
+      } else if (indicador.clave === 'presupuesto') {
+        const r = presupuestoDelCsv(texto)
+        if (r.porcentaje === null) {
+          avisar(r.resumen, 'aviso')
+          return
+        }
+        imp = { tipo: 'th', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
+      } else if (indicador.clave === 'devoluciones_25_dias') {
         const r = devoluciones25DelCsv(texto, finDePeriodo(periodo))
         if (r.porcentaje === null) {
           avisar('El archivo no trae devoluciones: no hay de dónde calcular el punto.', 'aviso')
@@ -428,7 +509,50 @@ export function CierresPage() {
       setImportes((m) => ({ ...m, [indicador.clave]: imp }))
       avisar(resumenDeImportacion(imp))
     } catch (err) {
-      avisar(err instanceof Error ? err.message : 'No se pudo leer el CSV.', 'error')
+      avisar(err instanceof Error ? err.message : 'No se pudo leer el archivo.', 'error')
+    }
+  }
+
+  /**
+   * «Vigencia de los permisos»: consulta la API de Talento Humano y
+   * declara el punto. Va por el proxy same-origin (`/api/th-permisos`)
+   * porque la API no acepta el header `API_KEY` en preflight —en el
+   * navegador sólo deja pasar `token`, que devuelve 401—; la clave la
+   * inyecta el proxy en dev y la edge function en producción.
+   */
+  const consultarPermisos = async (indicador: CierreIndicador) => {
+    setConsultando(true)
+    try {
+      // En dev el cliente manda la clave al proxy same-origin (sin preflight,
+      // así que el header `API_KEY` pasa); en prod la manda la edge function.
+      const keyLocal = import.meta.env.DEV ? import.meta.env.VITE_TH_API_KEY || null : null
+      const respuesta = await fetch('/api/th-permisos', {
+        cache: 'no-store',
+        headers: keyLocal ? { API_KEY: keyLocal } : {}
+      })
+      if (!respuesta.ok) {
+        const cuerpo = (await respuesta.json().catch(() => null)) as { message?: string; detail?: string } | null
+        throw new Error(cuerpo?.message ?? cuerpo?.detail ?? `La API respondió ${respuesta.status}.`)
+      }
+      const datos = await respuesta.json()
+      const r = permisosDeLaApi(datos)
+      if (r.porcentaje === null) {
+        avisar(r.resumen, 'aviso')
+        return
+      }
+      const imp: Importado = { tipo: 'th', r, nombre: 'API de permisos', ruta: '', creado: hoyISO() }
+      await declarar(indicador, String(r.porcentaje))
+      setImportes((m) => ({ ...m, [indicador.clave]: imp }))
+      avisar(r.resumen)
+    } catch (err) {
+      avisar(
+        err instanceof Error
+          ? `No se pudieron leer los permisos: ${err.message}`
+          : 'No se pudieron leer los permisos.',
+        'error'
+      )
+    } finally {
+      setConsultando(false)
     }
   }
 
@@ -736,8 +860,10 @@ export function CierresPage() {
                   const aprobado = numero !== null && alcanzaElPunto(i, numero)
                   const sinDeclarar = numero === null
                   // Estos puntos NO se teclean: su % queda pegado al
-                  // resultado de la importación del CSV (ver `importarCsv`).
+                  // resultado de la importación del archivo (ver `importarCsv`).
                   const importable = (CLAVES_IMPORTABLES as readonly string[]).includes(i.clave)
+                  // Y éste se declara consultando una API (Talento Humano).
+                  const esApi = (CLAVES_API as readonly string[]).includes(i.clave)
                   const imp = importes[i.clave]
                   const prom = promedios[i.clave]
                   const sucursalesDelPeriodo = prom?.sucursales ?? []
@@ -791,7 +917,11 @@ export function CierresPage() {
                           <>
                             <span
                               className="mt-1 inline-block rounded-full bg-primary-50 px-2 py-0.5 text-[10px] font-bold text-primary-700"
-                              title={`Se calcula de las evaluaciones · ${i.modulo}${i.item ? ` › ${i.item}` : ' (módulo entero)'}`}
+                              title={`Se calcula de las evaluaciones · ${
+                                i.modulos?.length
+                                  ? i.modulos.join(' + ')
+                                  : `${i.modulo}${i.item ? ` › ${i.item}` : ' (módulo entero)'}`
+                              }`}
                             >
                               Automático
                             </span>
@@ -815,40 +945,46 @@ export function CierresPage() {
                         ) : null}
                       </td>
                       <td className="px-4 py-3">
-                        {/* Los puntos IMPORTABLES no llevan tag: lo dicen el
-                            botón de importación y la línea de resultado.
+                        {/* Los puntos IMPORTABLES y los de API no llevan
+                            tag: lo dicen su botón y la línea de resultado.
                             Los demás siguen rotulados. */}
-                        {importable ? (
+                        {importable || esApi ? (
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              {cierre && !cerrado && puedeCerrar ? (
+                              {cierre && !cerrado && puedeCerrar && importable ? (
                                 <label
                                   className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white shadow-sm transition-colors hover:bg-primary-700"
-                                  title={
-                                    i.clave === 'devoluciones_25_dias'
-                                      ? 'Importar el reporte de Devoluciones al proveedor'
-                                      : i.clave === 'transferencias_abiertas'
-                                        ? 'Importar el reporte de Transferencias y devoluciones sucursales'
-                                        : 'Importar el Reporte de disponibilidad de inventario'
-                                  }
+                                  title={tituloDeImportacion(i.clave)}
                                 >
                                   <Upload className="h-3 w-3" aria-hidden />
-                                  Importar CSV
+                                  {esExcelClave(i.clave) ? 'Importar Excel' : 'Importar CSV'}
                                   <input
                                     type="file"
-                                    accept=".csv,text/csv"
+                                    accept={esExcelClave(i.clave) ? '.xlsx' : '.csv,text/csv'}
                                     className="sr-only"
-                                    aria-label={`Importar el CSV de ${i.nombre}`}
+                                    aria-label={`Importar el archivo de ${i.nombre}`}
                                     onChange={(e) => void importarCsv(i, e)}
                                   />
                                 </label>
+                              ) : null}
+                              {cierre && !cerrado && puedeCerrar && esApi ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void consultarPermisos(i)}
+                                  disabled={consultando}
+                                  title="Consultar la API de Talento Humano y declarar el punto"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white shadow-sm transition-colors hover:bg-primary-700 disabled:opacity-60"
+                                >
+                                  <Upload className="h-3 w-3" aria-hidden />
+                                  {consultando ? 'Consultando…' : 'Consultar API'}
+                                </button>
                               ) : null}
                               {imp?.ruta ? (
                                 <button
                                   type="button"
                                   onClick={() => void descargarCsv(i.clave)}
                                   title={`Descargar ${imp.nombre}`}
-                                  aria-label={`Descargar el CSV importado de ${i.nombre}`}
+                                  aria-label={`Descargar el archivo importado de ${i.nombre}`}
                                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-600 transition-colors hover:bg-slate-50"
                                 >
                                   <Download className="h-3 w-3" aria-hidden />
@@ -878,6 +1014,11 @@ export function CierresPage() {
                                     <b className="font-bold text-slate-700">{imp.r.vencidos}</b> de{' '}
                                     {imp.r.conStock} con stock fuera de tope · {fechaCorta(imp.creado)}
                                   </>
+                                ) : imp.tipo === 'th' ? (
+                                  <>
+                                    <b className="font-bold text-slate-700">{imp.r.cumplen}</b> de{' '}
+                                    {imp.r.total} cumplen · {fechaCorta(imp.creado)}
+                                  </>
                                 ) : (
                                   <>
                                     <b className="font-bold text-slate-700">{imp.r.faltas}</b> de{' '}
@@ -894,7 +1035,11 @@ export function CierresPage() {
                               ? 'Evaluación'
                               : i.fuente === 'MANUAL'
                                 ? 'Declarado a mano'
-                                : 'Importación CSV'}
+                                : i.fuente === 'EXCEL'
+                                  ? 'Importación Excel'
+                                  : i.fuente === 'API'
+                                    ? 'Consulta a API'
+                                    : 'Importación CSV'}
                           </Badge>
                         )}
                       </td>
@@ -1478,7 +1623,7 @@ export function CierresPage() {
                                   menos.
                                 </p>
                               </>
-                            ) : (
+                            ) : imp.tipo === 'transferencias' ? (
                               <>
                                 <div className="-mx-1 overflow-x-auto px-1">
                                   <table className="w-full min-w-[560px] text-xs">
@@ -1558,7 +1703,60 @@ export function CierresPage() {
                                   menos.
                                 </p>
                               </>
-                            )}
+                            ) : imp.tipo === 'th' ? (
+                              /* Los puntos de Talento Humano: una fila por
+                                 sucursal, área o permiso, con el valor que
+                                 se miró y si pasó la regla. */
+                              <>
+                                <div className="-mx-1 overflow-x-auto px-1">
+                                  <table className="w-full min-w-[560px] text-xs">
+                                    <thead>
+                                      <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+                                        <th className="py-1 pr-4">{imp.r.filas[0]?.nombre?.includes('·') ? 'Permiso' : 'Sucursal / área'}</th>
+                                        <th className="py-1 pr-4 text-right">Valor</th>
+                                        <th className="py-1 text-right">Resultado</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      <tr className="border-b-2 border-slate-300">
+                                        <td className="py-1.5 pr-4 font-black text-slate-900">Total del período</td>
+                                        <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                                          {imp.r.cumplen} de {imp.r.total}
+                                        </td>
+                                        <td className="py-1.5 text-right">
+                                          {imp.r.porcentaje === null ? (
+                                            <Badge color={0}>Sin datos</Badge>
+                                          ) : imp.r.porcentaje >= i.objetivo ? (
+                                            <Badge color={2}>Aprueba</Badge>
+                                          ) : (
+                                            <Badge color={4}>No aprueba</Badge>
+                                          )}
+                                        </td>
+                                      </tr>
+                                      {imp.r.filas.map((f, idx) => (
+                                        <tr key={`${f.nombre}-${idx}`} className="border-t border-slate-100">
+                                          <td className="py-1.5 pr-4 font-semibold text-slate-700">{f.nombre}</td>
+                                          <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                            {f.valor === null ? '—' : `${f.valor}%`}
+                                          </td>
+                                          <td className="py-1.5 text-right">
+                                            {f.ok ? (
+                                              <Badge color={2}>Cumple</Badge>
+                                            ) : (
+                                              <Badge color={4}>No cumple</Badge>
+                                            )}
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                                <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                                  {imp.r.resumen} El punto es <b>binario</b>: 100 % sólo si la condición se
+                                  cumple <b>entera</b>; una sola fila fuera de la regla lo deja en 0 %.
+                                </p>
+                              </>
+                            ) : null}
                           </div>
                         </td>
                       </tr>

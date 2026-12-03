@@ -22,8 +22,9 @@ export interface CierreIndicador {
   clave: string
   nombre: string
   /** De dónde sale el número: una evaluación del período, una importación
-   *  de CSV o tecleado a mano (los puntos con banda, como Rentabilidad). */
-  fuente: 'EVALUACION' | 'CSV' | 'MANUAL'
+   *  de CSV o Excel, una consulta a una API, o tecleado a mano (los puntos
+   *  con banda, como Rentabilidad). */
+  fuente: 'EVALUACION' | 'CSV' | 'MANUAL' | 'EXCEL' | 'API'
   /**
    * ORIGEN AUTOMÁTICO: con `modulo` + `item` cargados, el % de este punto NO
    * se declara a mano — sale del promedio de la conciliación de ese ítem en
@@ -31,6 +32,14 @@ export interface CierreIndicador {
    */
   modulo: string | null
   item: string | null
+  /**
+   * MÓDULOS DE UN PUNTO QUE ABARCA VARIOS: «Evaluación en sucursal» de
+   * Talento Humano son DOS módulos (Talento Humano Sucursal y Seguridad
+   * Laboral (Adm)). Cuando está cargado, la RPC puntúa cada módulo de la
+   * lista en cada evaluación y promedia. `modulo`/`item` siguen mandando
+   * para el punto de un solo módulo (el de CENDIS).
+   */
+  modulos: string[] | null
   /** Peso del punto en la nota (los del departamento suman 100). */
   peso: number
   /** % mínimo que hay que declarar para que apruebe. */
@@ -227,7 +236,7 @@ export async function listarIndicadores(departamento: string): Promise<CierreInd
   const { data, error } = await supabase
     .from('cierre_indicador')
     .select(
-      'id, departamento, clave, nombre, fuente, modulo, item, peso, objetivo, banda_min, banda_max, sku_departamento, proporcional, orden, activo'
+      'id, departamento, clave, nombre, fuente, modulo, item, modulos, peso, objetivo, banda_min, banda_max, sku_departamento, proporcional, orden, activo'
     )
     .eq('departamento', departamento)
     .eq('activo', true)
@@ -272,16 +281,19 @@ export async function usosEnCierreKpi(): Promise<UsosCierreKpi> {
   try {
     const { data, error } = await supabase
       .from('cierre_indicador')
-      .select('departamento, clave, nombre, modulo, item')
+      .select('departamento, clave, nombre, modulo, item, modulos')
       .eq('activo', true)
-      .not('modulo', 'is', null)
+      // El punto de «Evaluación en sucursal» no tiene `modulo`: tiene un
+      // ARRAY `modulos`. Sin traerlo, ese punto queda sin el aviso.
+      .or('modulo.not.is.null,modulos.not.is.null')
     if (error) throw error
     const filas = (data ?? []) as {
       departamento: string
       clave: string
       nombre: string
-      modulo: string
+      modulo: string | null
       item: string | null
+      modulos: string[] | null
     }[]
     const mapa: UsosCierreKpi = new Map()
     const meter = (llave: string, f: (typeof filas)[number]) => {
@@ -291,19 +303,30 @@ export async function usosEnCierreKpi(): Promise<UsosCierreKpi> {
     }
     // Los puntos que apuntan a un ÍTEM: se marcan por su texto.
     const porItem = filas.filter((f) => !!f.item)
-    for (const f of porItem) meter(claveItemEnCierre(f.modulo, f.item as string), f)
+    for (const f of porItem) if (f.modulo) meter(claveItemEnCierre(f.modulo, f.item as string), f)
     // Los que apuntan al MÓDULO ENTERO (`item` null): ahí alimenta el punto
-    // CADA ÍTEM del módulo, así que se marca la llave de todos.
-    const modulos = filas.filter((f) => !f.item).map((f) => f.modulo)
-    if (modulos.length) {
+    // CADA ÍTEM del módulo, así que se marca la llave de todos. Y los que
+    // traen un ARRAY `modulos` («Evaluación en sucursal») alimentan el
+    // punto con los ítems de TODOS esos módulos.
+    const nombresModulos = new Set<string>()
+    for (const f of filas) {
+      if (f.item) continue
+      if (f.modulo) nombresModulos.add(f.modulo)
+      for (const m of f.modulos ?? []) nombresModulos.add(m)
+    }
+    if (nombresModulos.size) {
       const { data: items } = await supabase
         .from('items')
         .select('texto, modulos(nombre)')
-        .in('modulos.nombre', modulos)
+        .in('modulos.nombre', [...nombresModulos])
       for (const it of (items ?? []) as { texto: string; modulos: { nombre: string }[] }[]) {
         const modulo = it.modulos?.[0]?.nombre
         if (!modulo) continue
-        for (const f of filas) if (!f.item && f.modulo === modulo) meter(claveItemEnCierre(modulo, it.texto), f)
+        for (const f of filas) {
+          if (f.item) continue
+          const apunta = f.modulo === modulo || (f.modulos ?? []).includes(modulo)
+          if (apunta) meter(claveItemEnCierre(modulo, it.texto), f)
+        }
       }
     }
     return mapa

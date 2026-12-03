@@ -6041,13 +6041,22 @@ alter table public.cierre_indicador add column if not exists banda_max numeric(5
 -- COMESTIBLES, IMPORTADOS…). Vacío = todos los SKU, que es lo que hace el
 -- punto de Inventario.
 alter table public.cierre_indicador add column if not exists sku_departamento text;
+-- MÓDULOS DE UN PUNTO DE EVALUACIÓN QUE ABARCA VARIOS: «Evaluación en
+-- sucursal» de Talento Humano no es un ítem ni un módulo solo, son DOS
+-- (Talento Humano Sucursal y Seguridad Laboral (Adm)). Cuando está
+-- cargado, `cierre_promedios` puntúa CADA módulo de la lista en cada
+-- evaluación y promedia. `modulo`/`item` siguen mandando para el punto
+-- de un solo módulo (el de CENDIS), así que los dos caminos conviven.
+alter table public.cierre_indicador add column if not exists modulos text[];
 -- DE DÓNDE SALE EL NÚMERO. `MANUAL` es el punto que se declara tecleando el
--- % —sin CSV ni evaluación detrás—, como Rentabilidad de Importados. El
--- `check` de la columna no lo toca `create table if not exists` en una tabla
--- ya creada, así que se rehace con drop + add (el patrón de siempre).
+-- % —sin CSV ni evaluación detrás—, como Rentabilidad de Importados. `EXCEL`
+-- y `API` son los de Talento Humano: los tres que se importan de una
+-- planilla .xlsx y el que sale de la API de permisos. El `check` de la
+-- columna no lo toca `create table if not exists` en una tabla ya creada,
+-- así que se rehace con drop + add (el patrón de siempre).
 alter table public.cierre_indicador drop constraint if exists cierre_indicador_fuente_check;
 alter table public.cierre_indicador add constraint cierre_indicador_fuente_check
-  check (fuente in ('EVALUACION', 'CSV', 'MANUAL'));
+  check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'EXCEL', 'API'));
 
 create table if not exists public.cierre (
   id uuid primary key default gen_random_uuid(),
@@ -6387,6 +6396,37 @@ update public.cierre_indicador
    and clave = 'exhibiciones'
    and (modulo is null or modulo = 'Importados');
 
+-- ============================================================================
+-- TALENTO HUMANO: SIETE INDICADORES
+--
+-- CUATRO se importan de un archivo —TRES Excel de ag-grid y un CSV de
+-- AppSheet— con reglas BINARIAS (100 % si la condición se cumple entera,
+-- 0 % si falla una sola fila); uno sale de la API de permisos de Talento
+-- Humano; uno es el PROMEDIO del puntaje de DOS módulos en las
+-- evaluaciones de sucursal del período; y el último se declara a mano.
+--
+-- Los pesos son un EJEMPLO que el Líder ajusta desde «Pesos y objetivos».
+-- ============================================================================
+insert into public.cierre_indicador (departamento, clave, nombre, fuente, peso, objetivo, orden)
+values
+  ('Talento Humano', 'rotacion_personal', 'Rotación de personal', 'EXCEL', 15, 100, 1),
+  ('Talento Humano', 'ausentismo', 'Ausentismo', 'EXCEL', 15, 100, 2),
+  ('Talento Humano', 'cobertura_plantilla', 'Cobertura de la plantilla', 'EXCEL', 15, 100, 3),
+  ('Talento Humano', 'presupuesto', 'Control del presupuesto', 'CSV', 15, 100, 4),
+  ('Talento Humano', 'permisos_vigencia', 'Vigencia de los permisos', 'API', 10, 100, 5),
+  ('Talento Humano', 'evaluacion_sucursal', 'Evaluación en sucursal', 'EVALUACION', 20, 80, 6),
+  ('Talento Humano', 'casos_legales', 'Casos legales generados', 'MANUAL', 10, 100, 7)
+on conflict (departamento, clave) do nothing;
+
+-- «Evaluación en sucursal» abarca DOS módulos: va en `modulos` (array) y
+-- sólo se llena si todavía está vacío, para no pisar un puntero a mano.
+update public.cierre_indicador
+   set modulos = array['Talento Humano Sucursal', 'Seguridad Laboral (Adm)'],
+       updated_at = now()
+ where departamento = 'Talento Humano'
+   and clave = 'evaluacion_sucursal'
+   and modulos is null;
+
 -- LA CONCILIACIÓN DE IMPORTADOS TAMBIÉN ES DE EVALUACIÓN, no de CSV: sale
 -- del MISMO ítem No Perecedero que la de Inventario, pero contando SÓLO los
 -- SKU del departamento IMPORTADOS (la conciliación trae SKU de varios
@@ -6443,6 +6483,238 @@ update public.cierre_indicador
 -- `security definer` a propósito: la RLS de evaluaciones deja a un EVALUADOR
 -- viendo sólo las de sus módulos asignados, y el promedio tiene que ser el
 -- MISMO para el que cierra sea quien sea.
+-- LA PROPORCIÓN DE UN ÍTEM (0..1), o null si no puntúa.
+--
+-- Es la MISMA regla que `proporcionItem` de la app, escrita en la base
+-- para que el puntaje de un MÓDULO calculado acá sea idéntico al que
+-- muestra el detalle de la evaluación. Si algún día divergen, manda la
+-- app —éste sólo existe para poder promediar sin pasar por el navegador.
+create or replace function public.proporcion_item(p_tipo text, p_opciones jsonb, p_valor jsonb)
+returns numeric language plpgsql stable security definer set search_path = public as $$
+declare
+  v_nc int;          -- ord de la primera fila sin los dos números
+  v_d int;           -- ord de la primera fila que descuadra
+  v_total numeric;
+  v_obtenido numeric;
+  v_cuentan int := 0;
+  v_cumplen int := 0;
+  v_con_puntos boolean;
+  col jsonb;
+  v_posible numeric;
+  v_sel int;
+  v_aplicables int;
+  -- Las tres cuentas del CHECKLIST: van aparte de v_nc/v_d porque éstas
+  -- son ORDENES (int) y acá hay un boolean —mezclarlas hacía que
+  -- Postgres intentara leer 't' como entero.
+  v_sin_puntos int;
+  v_hay_marca boolean;
+begin
+  if p_valor is null or jsonb_typeof(p_valor) <> 'object' then
+    return null;
+  end if;
+
+  if p_tipo = 'CUMPLE_NO_CUMPLE' then
+    if coalesce((p_valor ->> 'informativo')::boolean, false) then return null; end if;
+    if jsonb_typeof(p_valor -> 'value') <> 'boolean' then return null; end if;
+    return case when (p_valor ->> 'value')::boolean then 1 else 0 end;
+  end if;
+
+  if p_tipo = 'CONCILIACION' then
+    if coalesce((p_valor ->> 'informativo')::boolean, false) then return null; end if;
+    if jsonb_typeof(p_valor -> 'productos') is distinct from 'array' then return null; end if;
+    if jsonb_array_length(p_valor -> 'productos') = 0 then return null; end if;
+    -- Un sin-hablador es un descuadre deliberado: mira TODAS las filas
+    -- antes de recorrerlas, igual que `valorBinario`.
+    if exists (
+      select 1 from jsonb_array_elements(p_valor -> 'productos') pr
+       where jsonb_typeof(pr -> 'sinHablador') = 'boolean' and (pr ->> 'sinHablador')::boolean
+    ) then
+      return 0;
+    end if;
+    -- LA PRIMERA FILA DECISIVA MANDA, en orden: la primera sin números
+    -- deja el ítem sin datos y la primera que no cuadra lo deja en 0 —
+    -- si una no cuadra DESPUÉS de otra que falta, manda la que falta.
+    with f as (
+      select t.ord,
+             (jsonb_typeof(t.pr -> 'teorica') = 'number'
+          and jsonb_typeof(t.pr -> 'fisica') = 'number') as comp,
+             ((jsonb_typeof(t.pr -> 'teorica') = 'number'
+           and jsonb_typeof(t.pr -> 'fisica') = 'number')
+           and (t.pr ->> 'fisica')::numeric <> (t.pr ->> 'teorica')::numeric) as descuadra
+        from jsonb_array_elements(p_valor -> 'productos') with ordinality as t(pr, ord)
+    )
+    select (select min(ord) filter (where not comp) from f),
+           (select min(ord) filter (where descuadra) from f)
+      into v_nc, v_d;
+    if v_d is not null and (v_nc is null or v_d < v_nc) then return 0; end if;
+    if v_nc is not null then return null; end if;
+    return 1;
+  end if;
+
+  if p_tipo = 'CHECKLIST' then
+    -- Puntos de las opciones que aplican (sin los «no aplica»), sin
+    -- puntos pendientes y con algo marcado; si no, no hay respuesta.
+    select
+      (select coalesce(sum((o ->> 'puntos')::numeric), 0)
+         from jsonb_array_elements(coalesce(p_opciones, '[]'::jsonb)) o
+        where not exists (
+          select 1 from jsonb_array_elements(coalesce(p_valor -> 'informativos', '[]'::jsonb)) inf
+           where inf #>> '{}' = o ->> 'id')) as total,
+      (select count(*)
+         from jsonb_array_elements(coalesce(p_opciones, '[]'::jsonb)) o
+        where not exists (
+          select 1 from jsonb_array_elements(coalesce(p_valor -> 'informativos', '[]'::jsonb)) inf
+           where inf #>> '{}' = o ->> 'id')
+          and not (jsonb_typeof(o -> 'puntos') = 'number' and (o ->> 'puntos')::numeric > 0)) as sin_puntos,
+      exists (
+        select 1 from jsonb_array_elements(coalesce(p_opciones, '[]'::jsonb)) o
+         where not exists (
+           select 1 from jsonb_array_elements(coalesce(p_valor -> 'informativos', '[]'::jsonb)) inf
+            where inf #>> '{}' = o ->> 'id')
+           and exists (
+             select 1 from jsonb_array_elements(coalesce(p_valor -> 'selected', '[]'::jsonb)) y
+              where y #>> '{}' = o ->> 'id')
+           and (jsonb_typeof(coalesce(p_valor -> 'existe', 'null'::jsonb)) is distinct from 'array'
+                or exists (
+                  select 1 from jsonb_array_elements(p_valor -> 'existe') z
+                   where z #>> '{}' = o ->> 'id'))) as hay_marca,
+      (select coalesce(sum((o ->> 'puntos')::numeric), 0)
+         from jsonb_array_elements(coalesce(p_opciones, '[]'::jsonb)) o
+        where not exists (
+          select 1 from jsonb_array_elements(coalesce(p_valor -> 'informativos', '[]'::jsonb)) inf
+           where inf #>> '{}' = o ->> 'id')
+          and exists (
+            select 1 from jsonb_array_elements(coalesce(p_valor -> 'selected', '[]'::jsonb)) y
+             where y #>> '{}' = o ->> 'id')
+          and (jsonb_typeof(coalesce(p_valor -> 'existe', 'null'::jsonb)) is distinct from 'array'
+               or exists (
+                 select 1 from jsonb_array_elements(p_valor -> 'existe') z
+                  where z #>> '{}' = o ->> 'id'))
+          and coalesce(o ->> 'estado_permiso', '') <> 'VENCIDO'
+          and ((o ->> 'tipo_respuesta') is distinct from 'RANGO'
+               or (jsonb_typeof(p_valor -> 'valores' -> (o ->> 'id')) = 'number'
+                   and jsonb_typeof(o -> 'minimo') = 'number'
+                   and (p_valor -> 'valores' ->> (o ->> 'id'))::numeric >= (o ->> 'minimo')::numeric))) as obtenido
+      into v_total, v_sin_puntos, v_hay_marca, v_obtenido;
+    if v_total is null or v_total <= 0 or v_sin_puntos <> 0 or not v_hay_marca then
+      return null;
+    end if;
+    return least(1, v_obtenido / v_total);
+  end if;
+
+  if p_tipo = 'LISTA_COLABORADORES' then
+    if coalesce((p_valor ->> 'informativo')::boolean, false) then return null; end if;
+    if jsonb_array_length(coalesce(p_opciones, '[]'::jsonb)) = 0 then return null; end if;
+    -- ¿TODAS las opciones traen puntos? Si no, se cuenta por trabajador
+    -- cumplido y no por proporción (`proporcionListaColaboradores`).
+    select bool_and(jsonb_typeof(o -> 'puntos') = 'number' and (o ->> 'puntos')::numeric > 0)
+      into v_con_puntos
+      from jsonb_array_elements(coalesce(p_opciones, '[]'::jsonb)) o;
+    for col in
+      select c from jsonb_array_elements(coalesce(p_valor -> 'colaboradores', '[]'::jsonb)) c
+    loop
+      -- Las opciones que le aplican a ESTE trabajador (sin sus «no aplica»).
+      select count(*) into v_aplicables
+        from jsonb_array_elements(coalesce(p_opciones, '[]'::jsonb)) o
+       where not exists (
+         select 1 from jsonb_array_elements(coalesce(col -> 'noAplica', '[]'::jsonb)) na
+          where na #>> '{}' = o ->> 'id');
+      if v_aplicables = 0 then continue; end if;  -- no se revisó: no cuenta
+      v_cuentan := v_cuentan + 1;
+      if v_con_puntos then
+        select coalesce(sum((o ->> 'puntos')::numeric), 0),
+               coalesce(sum(case when exists (
+                          select 1 from jsonb_array_elements(coalesce(col -> 'selected', '[]'::jsonb)) s
+                           where s #>> '{}' = o ->> 'id')
+                        then (o ->> 'puntos')::numeric else 0 end), 0)
+          into v_posible, v_obtenido
+          from jsonb_array_elements(coalesce(p_opciones, '[]'::jsonb)) o
+         where not exists (
+           select 1 from jsonb_array_elements(coalesce(col -> 'noAplica', '[]'::jsonb)) na
+            where na #>> '{}' = o ->> 'id');
+        v_total := v_total + case when v_posible > 0 then least(1, v_obtenido / v_posible) else 0 end;
+      else
+        select count(*) into v_sel
+          from jsonb_array_elements(coalesce(p_opciones, '[]'::jsonb)) o
+         where not exists (
+           select 1 from jsonb_array_elements(coalesce(col -> 'noAplica', '[]'::jsonb)) na
+            where na #>> '{}' = o ->> 'id')
+           and exists (
+             select 1 from jsonb_array_elements(coalesce(col -> 'selected', '[]'::jsonb)) s
+              where s #>> '{}' = o ->> 'id');
+        -- ¿Cumple? Sólo si le aplican y las tiene todas marcadas.
+        if v_sel = v_aplicables then v_cumplen := v_cumplen + 1; end if;
+      end if;
+    end loop;
+    if v_cuentan = 0 then return null; end if;
+    if v_con_puntos then
+      return least(1, v_total / v_cuentan);
+    end if;
+    return v_cumplen::numeric / v_cuentan;
+  end if;
+
+  -- CONTENEDOR, PLANO_XY, UNIDAD_CHECKLIST y lo que venga después: este
+  -- punto no los sabe puntuar y prefiere no devolver un número adivinado.
+  return null;
+end $$;
+
+-- EL PUNTAJE DE UN MÓDULO EN UNA EVALUACIÓN (0..100), o null si no hay
+-- nada puntuable. Es `agregarPuntaje` de la app: la proporción de cada
+-- ítem respondido con el peso de su `puntaje` —si NINGÚN ítem tiene
+-- puntaje, todos pesan 1— y redondeo a dos decimales.
+create or replace function public.puntaje_de_modulo(p_evaluacion uuid, p_modulo text)
+returns numeric language plpgsql stable security definer set search_path = public as $$
+declare
+  v_ponderado boolean;
+  v_peso numeric;
+  v_prop numeric;
+  v_total numeric := 0;
+  v_ok numeric := 0;
+  v_n int := 0;
+  -- OJO: NO se llama `r` — el alias de `public.respuestas r` de abajo se
+  -- resolvería contra esta variable y Postgres tira «record r is not
+  -- assigned yet» antes de poder correr la consulta.
+  fila record;
+begin
+  select exists (
+    select 1
+      from public.respuestas r
+      join public.items i on i.id = r.item_id
+      join public.modulos m on m.id = i.modulo_id
+     where r.evaluacion_id = p_evaluacion
+       and m.nombre = p_modulo
+       and i.activo
+       and i.tipo <> 'CONTENEDOR'
+       and coalesce(i.puntaje, 0) > 0
+  ) into v_ponderado;
+
+  for fila in
+    select i.tipo, coalesce(i.puntaje, 0) as puntaje, i.opciones, resp.valor
+      from public.respuestas resp
+      join public.items i on i.id = resp.item_id
+      join public.modulos m on m.id = i.modulo_id
+     where resp.evaluacion_id = p_evaluacion
+       and m.nombre = p_modulo
+       and i.activo
+       and i.tipo in ('CUMPLE_NO_CUMPLE', 'CONCILIACION', 'CHECKLIST', 'LISTA_COLABORADORES')
+  loop
+    v_prop := public.proporcion_item(fila.tipo, fila.opciones, fila.valor);
+    if v_prop is null then continue; end if;
+    v_peso := case when v_ponderado then fila.puntaje else 1 end;
+    v_total := v_total + v_peso;
+    v_ok := v_ok + v_peso * v_prop;
+    v_n := v_n + 1;
+  end loop;
+
+  if v_n = 0 or v_total <= 0 then return null; end if;
+  return round(v_ok / v_total * 100, 2);
+end $$;
+
+revoke execute on function public.proporcion_item(text, jsonb, jsonb) from public, anon;
+grant  execute on function public.proporcion_item(text, jsonb, jsonb) to authenticated;
+revoke execute on function public.puntaje_de_modulo(uuid, text) from public, anon;
+grant  execute on function public.puntaje_de_modulo(uuid, text) to authenticated;
+
 create or replace function public.cierre_promedios(p_periodo text, p_departamento text)
 returns jsonb language plpgsql stable security definer set search_path = public as $$
 declare
@@ -6468,14 +6740,117 @@ begin
   v_desde := to_date(p_periodo || '-01', 'YYYY-MM-DD');
 
   for v_ind in
-    select clave, modulo, item, sku_departamento
+    select clave, modulo, item, modulos, sku_departamento
       from public.cierre_indicador
      where departamento = p_departamento
        and activo
-       and modulo is not null
-       -- `item` null = el punto es el MÓDULO ENTERO (arriba).
+       -- Con módulos (lista) O con módulo + ítem cargados es automático.
+       and (modulos is not null or modulo is not null)
   loop
     v_sku_depto := v_ind.sku_departamento;
+
+    -- ============================================================
+    -- EL PUNTO ABARCA VARIOS MÓDULOS (`modulos`, un array): ése es el
+    -- caso de «Evaluación en sucursal» de Talento Humano, que son DOS
+    -- módulos (Talento Humano Sucursal y Seguridad Laboral (Adm)).
+    --
+    -- En CADA evaluación del período que toque alguno de ellos se
+    -- puntúa cada módulo con `puntaje_de_modulo` (la MISMA cuenta que
+    -- `agregarPuntaje` de la app) y se promedian; después se promedia
+    -- por unidad y entre unidades, igual que todos los puntos.
+    --
+    -- POR QUÉ NO `puntuacion`: ese número es el de la evaluación ENTERA,
+    -- con todos los módulos que la sucursal tenga asignados (en
+    -- noviembre traían 4 o 5), y acá sólo importan estos dos.
+    -- ============================================================
+    if v_ind.modulos is not null and coalesce(array_length(v_ind.modulos, 1), 0) > 0 then
+      with evs as (
+        select e.id, e.sucursal_id
+          from public.evaluaciones e
+         where e.fecha >= v_desde
+           and e.fecha < v_desde + interval '1 month'
+           and exists (
+             select 1
+               from public.respuestas resp
+               join public.items i on i.id = resp.item_id
+               join public.modulos m on m.id = i.modulo_id
+              where resp.evaluacion_id = e.id
+                and m.nombre = any (v_ind.modulos)
+           )
+      ),
+      -- El puntaje de CADA MÓDULO de la evaluación, y el promedio de los
+      -- que traen datos (si sólo uno se contestó, manda ese).
+      puntajes as (
+        select ev.id,
+               ev.sucursal_id,
+               (
+                 select round(avg(x.p), 2)
+                   from unnest(v_ind.modulos) with ordinality as t(nombre, ord)
+                  cross join lateral (select public.puntaje_de_modulo(ev.id, t.nombre) as p) x
+                  where x.p is not null
+               ) as puntaje
+          from evs ev
+      ),
+      -- Sólo las evaluaciones con ALGÚN módulo puntuable entran.
+      con_datos as (
+        select * from puntajes where puntaje is not null
+      ),
+      por_sucursal as (
+        select sucursal_id,
+               round(avg(puntaje), 2) as promedio,
+               count(*)::int as evaluaciones
+          from con_datos
+         group by 1
+      ),
+      del_periodo as (
+        select round(avg(promedio), 2) as promedio,
+               sum(evaluaciones)::int as evaluaciones
+          from por_sucursal
+      )
+      select d.promedio, d.evaluaciones,
+             coalesce((
+               select jsonb_agg(
+                        jsonb_build_object(
+                          'id', ps.sucursal_id,
+                          'sucursal', coalesce(s.nombre, 'Departamento centralizado'),
+                          'promedio', ps.promedio,
+                          'evaluaciones', ps.evaluaciones,
+                          'sku', jsonb_build_object(
+                            'escaneados', 0, 'conciliados', 0, 'faltantes', 0,
+                            'sobrantes', 0, 'sinDatos', 0, 'noMatch', 0))
+                        order by ps.promedio desc nulls last, ps.evaluaciones desc)
+                 from por_sucursal ps
+                 left join public.sucursales s on s.id = ps.sucursal_id
+             ), '[]'::jsonb)
+        into v_promedio, v_evals, v_sucursales
+        from del_periodo d;
+
+      -- El conteo de ítems es el de TODOS los módulos de la lista, para
+      -- que la pantalla pueda decir «módulo no encontrado» si está mal.
+      select count(*) into v_items
+        from public.items i
+        join public.modulos m on m.id = i.modulo_id
+       where m.nombre = any (v_ind.modulos)
+         and i.activo;
+
+      v_resultado := v_resultado || jsonb_build_object(
+        v_ind.clave, jsonb_build_object(
+          'promedio', v_promedio,
+          'items', v_items,
+          'evaluaciones', coalesce(v_evals, 0),
+          'tipo_item', 'MODULOS',
+          'sku', jsonb_build_object(
+            'escaneados', 0, 'conciliados', 0, 'faltantes', 0,
+            'sobrantes', 0, 'sinDatos', 0, 'noMatch', 0),
+          'sucursales', v_sucursales
+        )
+      );
+      v_items := 0;
+      v_evals := 0;
+      v_promedio := null;
+      v_sucursales := '[]'::jsonb;
+      continue;
+    end if;
 
     -- ============================================================
     -- EL PUNTO ES EL MODULO ENTERO (`item` null): el % es el PROMEDIO

@@ -16,9 +16,9 @@ const sql = fuente('../../supabase/schema.sql')
 
 /** Tres puntos de mentira: 25 + 15 + 60 = 100. El primero es automático. */
 const indicadores: CierreIndicador[] = [
-  { id: 'i1', departamento: 'Inventario', clave: 'conciliacion', nombre: 'Conciliación', fuente: 'EVALUACION', modulo: 'Movimientos del Inventario en sucursal', item: 'Muestra de conciliación', peso: 25, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, orden: 1, activo: true },
-  { id: 'i2', departamento: 'Inventario', clave: 'saldos', nombre: 'Saldos negativos', fuente: 'CSV', modulo: null, item: null, peso: 15, objetivo: 100, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, orden: 2, activo: true },
-  { id: 'i3', departamento: 'Inventario', clave: 'botes', nombre: 'Botes', fuente: 'EVALUACION', modulo: null, item: null, peso: 60, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, orden: 3, activo: true }
+  { id: 'i1', departamento: 'Inventario', clave: 'conciliacion', nombre: 'Conciliación', fuente: 'EVALUACION', modulo: 'Movimientos del Inventario en sucursal', item: 'Muestra de conciliación', modulos: null, peso: 25, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, orden: 1, activo: true },
+  { id: 'i2', departamento: 'Inventario', clave: 'saldos', nombre: 'Saldos negativos', fuente: 'CSV', modulo: null, item: null, modulos: null, peso: 15, objetivo: 100, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, orden: 2, activo: true },
+  { id: 'i3', departamento: 'Inventario', clave: 'botes', nombre: 'Botes', fuente: 'EVALUACION', modulo: null, item: null, modulos: null, peso: 60, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, orden: 3, activo: true }
 ]
 
 /** Los valores declarados, por CLAVE (que es como los guarda la pantalla). */
@@ -403,8 +403,9 @@ describe('cierres · dónde vive', () => {
     expect(cerrar).toContain('v.porcentaje >= i.banda_min and v.porcentaje <= i.banda_max')
     expect(cerrar).toContain('v.porcentaje >= i.objetivo')
     // Los puntos que se teclean tienen su propia fuente, y la pantalla usa
-    // la MISMA función en vez de repetir la regla.
-    expect(sql).toContain("check (fuente in ('EVALUACION', 'CSV', 'MANUAL'))")
+    // la MISMA función en vez de repetir la regla. Talento Humano agregó
+    // EXCEL (los tres que se importan de una planilla) y API (permisos).
+    expect(sql).toContain("check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'EXCEL', 'API'))")
     expect(pagina).toContain('alcanzaElPunto(i, numero)')
     expect(pagina).toContain("i.fuente === 'MANUAL'")
     // La columna se llama igual en la base y en el tipo: el listado no mapea.
@@ -418,7 +419,9 @@ describe('cierres · dónde vive', () => {
     // El filtro vive en `cierre_promedios`, antes de agrupar por evaluación.
     const desde = sql.indexOf('create or replace function public.cierre_promedios')
     const fn = sql.slice(desde, sql.indexOf('$$;', desde))
-    expect(fn).toContain('select clave, modulo, item, sku_departamento')
+    // `modulos` es el array de los puntos que abarcan VARIOS módulos
+    // (Talento Humano); el resto sigue con `modulo` + `item`.
+    expect(fn).toContain('select clave, modulo, item, modulos, sku_departamento')
     expect(fn).toContain('v_sku_depto is null')
     expect(fn).toContain("upper(coalesce(p.pro ->> 'departamento', '')) = upper(v_sku_depto)")
     // La semilla apunta la conciliación de Importados al MISMO ítem que la

@@ -186,6 +186,15 @@ export default defineConfig({
         changeOrigin: true,
         secure: true,
         rewrite: (path) => path.replace(/^\/api\/flota/, '/api/v1')
+      },
+      // Talento Humano (permisos). El path interno es FIJO: la API sólo
+      // acepta el header `API_KEY`, que en dev manda el cliente (con
+      // VITE_TH_API_KEY) y en prod inyecta la edge function /api/th-permisos.
+      '/api/th-permisos': {
+        target: 'https://desarrolloluxor.lat',
+        changeOrigin: true,
+        secure: true,
+        rewrite: () => '/api/talentohumano/permit/samir/ssst'
       }
     }
   },
