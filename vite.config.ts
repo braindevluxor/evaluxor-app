@@ -2,9 +2,18 @@ import { defineConfig, type Plugin } from 'vite'
 import { execSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import dns from 'node:dns'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
+
+// EL PROXY DE DEV reenvía `/api/th-permisos` a desarrolloluxor.lat, que
+// publica AAAA (IPv6) además de A: en redes sin salida por IPv6, node se
+// queda esperando en el IPv6 y el proxy devuelve 502 (Bad Gateway) al botón
+// «Consultar la API» — mientras curl, que prueba las dos direcciones, llega
+// bien. Prefiriendo IPv4 la llamada del dev sale igual que la de afuera.
+// Sólo afecta a este proceso (el dev server), no al build.
+dns.setDefaultResultOrder('ipv4first')
 
 /**
  * Identidad de esta build. Se inyecta en el bundle (`__APP_VERSION__` /
