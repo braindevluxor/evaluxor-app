@@ -1169,11 +1169,13 @@ export function CierresPage() {
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {esAutomatico(i) || importable ? (
+                        {esAutomatico(i) || importable || esApi ? (
                           // SIN campo que tipear: el valor sale del promedio
-                          // del período (automático) o del resultado de la
-                          // importación (puntos CSV) — es el que lee la
-                          // nota y el que se congela al cerrar.
+                          // del período (automático), del resultado de la
+                          // importación (CSV/Excel) o de la consulta a la API
+                          // — es el que lee la nota y el que se congela al
+                          // cerrar. El de permisos NO se teclea: el cálculo
+                          // vive en la API.
                           <span
                             className={cn(
                               'text-xs font-bold tabular-nums',
@@ -1182,7 +1184,9 @@ export function CierresPage() {
                             title={
                               esAutomatico(i)
                                 ? detalleAutomatico(i)
-                                : 'Se declara sólo con la importación del CSV: no se edita a mano.'
+                                : esApi
+                                  ? 'Se declara sólo al consultar la API: no se edita a mano.'
+                                  : 'Se declara sólo con la importación del CSV: no se edita a mano.'
                             }
                           >
                             {crudo || '—'}
@@ -1836,7 +1840,8 @@ export function CierresPage() {
             <b>objetivo</b>. Los puntos marcados <b>Automático</b> no se declaran: salen sólo del promedio de
             la conciliación de su ítem en las <b>sucursales</b> del período —cada tienda pesa lo mismo— y se
             recalculan cada vez que se abre el corte. Los de <b>Importación CSV</b> se declaran sólo al
-            importar su reporte: su % no se edita a mano. Al cerrar, la nota se escribe en los pagos de bono{' '}
+            importar su reporte y el de <b>API</b> sólo al consultarla: su % no se edita a mano. Al cerrar,
+            la nota se escribe en los pagos de bono{' '}
             <b>pendientes</b> de {departamento} en{' '}
             {etiquetaPeriodo(periodo)} —con la misma regla de la nota mínima que usa Bonos— y los valores
             quedan sin poder modificarse.

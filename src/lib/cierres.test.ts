@@ -304,6 +304,9 @@ describe('cierres · dónde vive', () => {
     // importación (mismo tratamiento visual que un punto automático).
     expect(pagina).toContain('const importable')
     expect(pagina).toContain('no se edita a mano')
+    // El punto de API tampoco tiene campo: su % sale de la consulta y no
+    // se teclea (la condición de sólo-lectura lo incluye).
+    expect(pagina).toContain('esAutomatico(i) || importable || esApi')
     // Y la fila DESPLEGABLE por localización —el mismo modelo del detalle
     // por sucursal de las conciliaciones—: SKU, unidades, no cumplen y
     // resultado, con el total del período arriba.
