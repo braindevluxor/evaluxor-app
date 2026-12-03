@@ -1703,17 +1703,38 @@ export function CierresPage() {
                                   </table>
                                 </div>
                                 <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
-                                  Sólo se miran los renglones con <b>Cantidad en Mano &gt; 0</b>: sin stock
-                                  no hay rotación que medir. Su <b>Últ. Cant. Recibida</b> —la fecha de la
-                                  última recepción— no puede pasarse del <b>tope de su localización</b>{' '}
-                                  hasta el <b>último día del período</b>: <b>30 días</b> en las sucursales
-                                  y <b>90 en el Centro de Distribución</b> (es almacén, no góndola). Las
-                                  que <b>no traen fecha</b> también cuentan: la migración no les cargó la
-                                  recepción y el stock está desde antes del <b>08/12/2025</b>, así que no
-                                  se puede probar que esté al día — van aparte en la columna «Sin fecha».
-                                  El punto es <b>binario</b>: 100 % sólo si ninguno se pasa. Las
-                                  localizaciones van de la que más stock fuera de tope tiene a la que
-                                  menos.
+                                  {i.clave === 'rotacion_centro' ? (
+                                    <>
+                                      Sólo se miran los renglones con <b>Cantidad en Mano &gt; 0</b>: sin
+                                      stock no hay rotación que medir. Su <b>Últ. Cant. Recibida</b> —la
+                                      fecha de la última recepción— no puede pasarse de{' '}
+                                      <b>14 días</b> hasta el <b>último día del período</b>. Las que{' '}
+                                      <b>no traen fecha</b> también cuentan: la migración no les cargó la
+                                      recepción y el stock está desde antes del <b>08/12/2025</b>, así
+                                      que no se puede probar que esté al día — van aparte en la columna
+                                      «Sin fecha». Se miden <b>sólo las localizaciones de Centro de
+                                      Distribución</b> y quedan <b>fuera IMPORTADOS, SERVICIOS GENERALES
+                                      y MERCADEO</b>: sus renglones ni se cuentan ni se juzgan. El punto
+                                      es <b>binario</b>: 100 % sólo si ninguno se pasa. Las
+                                      localizaciones van de la que más stock fuera de tope tiene a la
+                                      que menos.
+                                    </>
+                                  ) : (
+                                    <>
+                                      Sólo se miran los renglones con <b>Cantidad en Mano &gt; 0</b>:
+                                      sin stock no hay rotación que medir. Su <b>Últ. Cant. Recibida</b>
+                                      —la fecha de la última recepción— no puede pasarse del{' '}
+                                      <b>tope de su localización</b> hasta el <b>último día del
+                                      período</b>: <b>30 días</b> en las sucursales y <b>90 en el Centro
+                                      de Distribución</b> (es almacén, no góndola). Las que{' '}
+                                      <b>no traen fecha</b> también cuentan: la migración no les cargó
+                                      la recepción y el stock está desde antes del <b>08/12/2025</b>,
+                                      así que no se puede probar que esté al día — van aparte en la
+                                      columna «Sin fecha». El punto es <b>binario</b>: 100 % sólo si
+                                      ninguno se pasa. Las localizaciones van de la que más stock
+                                      fuera de tope tiene a la que menos.
+                                    </>
+                                  )}
                                 </p>
                               </>
                             ) : imp.tipo === 'transferencias' ? (

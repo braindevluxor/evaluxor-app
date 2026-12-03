@@ -394,6 +394,23 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('Por localización')
   })
 
+  it('el pie de la Rotación del CENTRO dice 14 días y los departamentos que quedan fuera', () => {
+    /* El pie compartido decía «30 días en las sucursales y 90 en el Centro»,
+       que es la regla del otro punto. El de Almacén y logística mide 14 y
+       sólo CD, con IMPORTADOS, SERVICIOS GENERALES y MERCADEO afuera: si el
+       texto no cambia con la clave, el que importa el archivo se lleva una
+       explicación de una regla que no se aplicó. */
+    expect(pagina).toContain("i.clave === 'rotacion_centro'")
+    // LA RAMA DEL CENTRO: 14 días y los tres departamentos afuera.
+    expect(pagina).toContain('<b>14 días</b>')
+    expect(pagina).toContain('IMPORTADOS, SERVICIOS GENERALES')
+    expect(pagina).toContain('sólo las localizaciones de Centro de')
+    // Y LA DEL PUNTO DE SIEMPRE, que sigue con 30/90: los dos textos viven.
+    expect(pagina).toContain('<b>30 días</b> en las sucursales')
+    expect(pagina).toContain('90 en el Centro')
+    expect(pagina.match(/Sólo se miran los renglones con/g)?.length).toBe(2)
+  })
+
   it('la BANDA vive en la base y en la MISMA función que cierra', () => {
     // Las columnas: el alter es idempotente, como el resto del bloque.
     expect(sql).toContain('add column if not exists banda_min numeric(5,2)')
