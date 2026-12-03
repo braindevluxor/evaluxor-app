@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ausentismoDelExcel,
-  coberturaDelExcel,
+  ausentismoDeLaApi,
   numeroTH,
   permisosDeLaApi,
+  plantillaDeLaApi,
   presupuestoDelCsv,
-  rotacionDelExcel
+  rotacionDeLaApi
 } from './cierresTalento'
 
 /**
@@ -17,68 +17,73 @@ import {
  * dicen con el número real y no con un fixture inventado.
  */
 
-/** `rotacion.xlsx`: encabezado doble (ag-grid) con DOS meses lado a lado. */
-const ROTACION: unknown[][] = [
-  ['Sucursal', 'Mes anterior (Octubre 2026)', null, null, null, 'Mes solicitado (Noviembre 2026)', null, null, null],
-  ['Nombre', 'Activo Inicio', 'Activo Final', 'Egresados', 'Rotación', 'Activo Inicio', 'Activo Final', 'Egresados', 'Rotación'],
-  ['BARQUISIMETO', 56, 54, 6, 10.91, 52, 55, 4, 7.48],
-  ['CENTRAL', 264, 274, 17, 6.32, 272, 296, 9, 3.17],
-  ['CÍRCULO MILITAR', 151, 160, 12, 7.72, 159, 162, 17, 10.59],
-  ['EL BOSQUE', 200, 204, 12, 5.94, 202, 206, 8, 3.92],
-  ['EL CASTAÑO', 85, 92, 2, 2.26, 88, 89, 7, 7.91],
-  ['EUROMAXX (SAN DIEGO)', 195, 190, 9, 4.68, 182, 190, 7, 3.76],
-  ['EUROMAXX (VILLAS)', 62, 66, 3, 4.69, 64, 66, 3, 4.62],
-  ['GUACARA', 153, 168, 10, 6.23, 162, 182, 10, 5.81],
-  ['I.P.S.F.A', 109, 111, 6, 5.45, 111, 110, 8, 7.24],
-  ['LA VICTORIA', 98, 100, 8, 8.08, 96, 97, 3, 3.11],
-  ['LAS ACACIAS', 73, 77, 2, 2.67, 75, 78, 0, 0],
-  ['MORA', 65, 69, 5, 7.46, 65, 67, 3, 4.55],
-  ['NAGUANAGUA', 152, 157, 10, 6.47, 151, 160, 9, 5.79],
-  ['SAN JUAN', 111, 110, 7, 6.33, 111, 112, 10, 8.97],
-  ['SANTA RITA', 90, 94, 6, 6.52, 96, 95, 6, 6.28],
-  ['TUCACAS', 95, 95, 12, 12.63, 93, 103, 4, 4.08]
+/**
+ * LOS DATOS DE LA API, con los números REALES que devuelven hoy —son los
+ * mismos que traían los Excel que se reemplazaron, así que las reglas no
+ * cambian: rotación y ausentismo «todas por debajo de su umbral» y
+ * cobertura «más del 70 % en 95 % o más».
+ *
+ * `staff_rotation` envuelve los datos en `{ params, result }`; los otros
+ * dos vienen como array directo.
+ */
+const ROTACION_API = {
+  params: { mode: 'mixed', month: '11', year: '2026', previous_month: '10', previous_year: '2026' },
+  result: [
+    { branch_id: 14, branch_name: 'BARQUISIMETO', start: 52, end: 55, dismissal: 4, rotation: 7.48 },
+    { branch_id: 5, branch_name: 'CENTRAL', start: 272, end: 296, dismissal: 9, rotation: 3.17 },
+    { branch_id: 6, branch_name: 'CÍRCULO MILITAR', start: 159, end: 162, dismissal: 17, rotation: 10.59 },
+    { branch_id: 12, branch_name: 'EL BOSQUE', start: 202, end: 206, dismissal: 8, rotation: 3.92 },
+    { branch_id: 4, branch_name: 'EL CASTAÑO', start: 88, end: 89, dismissal: 7, rotation: 7.91 },
+    { branch_id: 8, branch_name: 'EUROMAXX (SAN DIEGO)', start: 182, end: 190, dismissal: 7, rotation: 3.76 },
+    { branch_id: 3, branch_name: 'EUROMAXX (VILLAS)', start: 64, end: 66, dismissal: 3, rotation: 4.62 },
+    { branch_id: 2, branch_name: 'GUACARA', start: 162, end: 182, dismissal: 10, rotation: 5.81 },
+    { branch_id: 7, branch_name: 'I.P.S.F.A', start: 111, end: 110, dismissal: 8, rotation: 7.24 },
+    { branch_id: 11, branch_name: 'LA VICTORIA', start: 96, end: 97, dismissal: 3, rotation: 3.11 },
+    { branch_id: 1, branch_name: 'LAS ACACIAS', start: 75, end: 78, dismissal: 0, rotation: 0 },
+    { branch_id: 13, branch_name: 'MORA', start: 65, end: 67, dismissal: 3, rotation: 4.55 },
+    { branch_id: 18, branch_name: 'NAGUANAGUA', start: 151, end: 160, dismissal: 9, rotation: 5.79 },
+    { branch_id: 10, branch_name: 'SAN JUAN', start: 111, end: 112, dismissal: 10, rotation: 8.97 },
+    { branch_id: 15, branch_name: 'SANTA RITA', start: 96, end: 95, dismissal: 6, rotation: 6.28 },
+    { branch_id: 16, branch_name: 'TUCACAS', start: 93, end: 103, dismissal: 4, rotation: 4.08 }
+  ]
+}
+
+const AUSENTISMO_API = [
+  { branch_id: 5, branch_name: 'CENTRAL', employees_average: 284, absence_index: 4.89 },
+  { branch_id: 6, branch_name: 'CÍRCULO MILITAR', employees_average: 161, absence_index: 2.29 },
+  { branch_id: 1, branch_name: 'LAS ACACIAS', employees_average: 77, absence_index: 2.56 },
+  { branch_id: 8, branch_name: 'EUROMAXX (SAN DIEGO)', employees_average: 186, absence_index: 3.13 },
+  { branch_id: 3, branch_name: 'EUROMAXX (VILLAS)', employees_average: 65, absence_index: 14.55 },
+  { branch_id: 10, branch_name: 'SAN JUAN', employees_average: 111, absence_index: 1.54 },
+  { branch_id: 12, branch_name: 'EL BOSQUE', employees_average: 204, absence_index: 0.89 },
+  { branch_id: 2, branch_name: 'GUACARA', employees_average: 172, absence_index: 6.08 },
+  { branch_id: 14, branch_name: 'BARQUISIMETO', employees_average: 53, absence_index: 0.11 },
+  { branch_id: 7, branch_name: 'I.P.S.F.A', employees_average: 111, absence_index: 3.57 },
+  { branch_id: 13, branch_name: 'MORA', employees_average: 66, absence_index: 2.96 },
+  { branch_id: 11, branch_name: 'LA VICTORIA', employees_average: 97, absence_index: 0.87 },
+  { branch_id: 18, branch_name: 'NAGUANAGUA', employees_average: 156, absence_index: 0.2 },
+  { branch_id: 15, branch_name: 'SANTA RITA', employees_average: 95, absence_index: 2.53 },
+  { branch_id: 16, branch_name: 'TUCACAS', employees_average: 98, absence_index: 0.08 },
+  { branch_id: 4, branch_name: 'EL CASTAÑO', employees_average: 89, absence_index: 4.85 }
 ]
 
-/** `ausentismo.xlsx`: una sola fila de encabezado. */
-const AUSENTISMO: unknown[][] = [
-  ['Sucursal', 'Empleados', 'Horas laborables', 'Horas no laboradas', 'Ausentismo', 'Ausencias Justificadas', 'Ausencias Injustificadas'],
-  ['CENTRAL', 284, 49984, 2442, 4.89, 4.27, 0.61],
-  ['CÍRCULO MILITAR', 161, 28336, 648, 2.29, 2.15, 0.14],
-  ['LAS ACACIAS', 77, 13552, 347, 2.56, 2.48, 0.08],
-  ['EUROMAXX (SAN DIEGO)', 186, 32736, 1023, 3.13, 2.76, 0.36],
-  ['EUROMAXX (VILLAS)', 65, 11440, 1665, 14.55, 14.16, 0.4],
-  ['SAN JUAN', 111, 19536, 300, 1.54, 1.06, 0.47],
-  ['EL BOSQUE', 204, 35904, 319, 0.89, 0.71, 0.18],
-  ['GUACARA', 172, 30272, 1842, 6.08, 5.48, 0.6],
-  ['BARQUISIMETO', 53, 9328, 10, 0.11, 0, 0.11],
-  ['I.P.S.F.A', 111, 19536, 697, 3.57, 1.84, 1.72],
-  ['MORA', 66, 11616, 344, 2.96, 2.89, 0.07],
-  ['LA VICTORIA', 97, 17072, 148, 0.87, 0.75, 0.12],
-  ['NAGUANAGUA', 156, 27456, 56, 0.2, 0.06, 0.15],
-  ['SANTA RITA', 95, 16720, 423, 2.53, 1.14, 1.39],
-  ['TUCACAS', 98, 17248, 14, 0.08, 0, 0.08],
-  ['EL CASTAÑO', 89, 15664, 759, 4.85, 4.65, 0.2]
-]
-
-/** `COBERTURA DE PLANTILLA.xlsx`. */
-const COBERTURA: unknown[][] = [
-  ['Sucursal', 'Personal aprobado', 'Personal actual', 'Vacantes', 'Congelados', 'Cobertura (%)'],
-  ['CENTRAL', 310, 296, 14, 6, 95],
-  ['BARQUISIMETO', 56, 55, 1, 4, 98],
-  ['CÍRCULO MILITAR', 168, 162, 6, 5, 96],
-  ['EL BOSQUE', 217, 206, 11, 2, 94],
-  ['EL CASTAÑO', 92, 89, 3, 3, 96],
-  ['EUROMAXX (SAN DIEGO)', 210, 190, 20, 7, 90],
-  ['EUROMAXX (VILLAS)', 67, 66, 1, 1, 98],
-  ['GUACARA', 191, 182, 9, 7, 95],
-  ['I.P.S.F.A', 115, 110, 5, 2, 95],
-  ['LA VICTORIA', 101, 97, 4, 1, 96],
-  ['LAS ACACIAS', 81, 78, 3, 3, 96],
-  ['MORA', 68, 67, 1, 4, 98],
-  ['NAGUANAGUA', 170, 160, 10, 5, 94],
-  ['SAN JUAN', 119, 112, 7, 1, 94],
-  ['SANTA RITA', 98, 94, 4, 2, 95],
-  ['TUCACAS', 108, 103, 5, 5, 95]
+const COBERTURA_API = [
+  { branch_id: 5, branch_name: 'CENTRAL', approved: 310, current: 296, frozen: 6, coverage: 95 },
+  { branch_id: 14, branch_name: 'BARQUISIMETO', approved: 56, current: 55, frozen: 4, coverage: 98 },
+  { branch_id: 6, branch_name: 'CÍRCULO MILITAR', approved: 168, current: 162, frozen: 5, coverage: 96 },
+  { branch_id: 12, branch_name: 'EL BOSQUE', approved: 217, current: 206, frozen: 2, coverage: 94 },
+  { branch_id: 4, branch_name: 'EL CASTAÑO', approved: 92, current: 89, frozen: 3, coverage: 96 },
+  { branch_id: 8, branch_name: 'EUROMAXX (SAN DIEGO)', approved: 210, current: 190, frozen: 7, coverage: 90 },
+  { branch_id: 3, branch_name: 'EUROMAXX (VILLAS)', approved: 67, current: 66, frozen: 1, coverage: 98 },
+  { branch_id: 2, branch_name: 'GUACARA', approved: 191, current: 182, frozen: 7, coverage: 95 },
+  { branch_id: 7, branch_name: 'I.P.S.F.A', approved: 115, current: 110, frozen: 2, coverage: 95 },
+  { branch_id: 11, branch_name: 'LA VICTORIA', approved: 101, current: 97, frozen: 1, coverage: 96 },
+  { branch_id: 1, branch_name: 'LAS ACACIAS', approved: 81, current: 78, frozen: 3, coverage: 96 },
+  { branch_id: 13, branch_name: 'MORA', approved: 68, current: 67, frozen: 4, coverage: 98 },
+  { branch_id: 18, branch_name: 'NAGUANAGUA', approved: 170, current: 160, frozen: 5, coverage: 94 },
+  { branch_id: 10, branch_name: 'SAN JUAN', approved: 119, current: 112, frozen: 1, coverage: 94 },
+  { branch_id: 15, branch_name: 'SANTA RITA', approved: 98, current: 94, frozen: 2, coverage: 95 },
+  { branch_id: 16, branch_name: 'TUCACAS', approved: 108, current: 103, frozen: 5, coverage: 95 }
 ]
 
 /** El CSV de AppSheet, tal cual (formato venezolano, separador `;`). */
@@ -114,41 +119,41 @@ describe('numeroTH · los números de estos archivos', () => {
   })
 })
 
-describe('rotacionDelExcel · todas por debajo de 5 %', () => {
-  it('toma la ÚLTIMA columna «Rotación» (la del mes solicitado), no la del anterior', () => {
-    // Octubre tenía BARQUISIMETO en 10,91 y LA VICTORIA en 8,08; con la
-    // columna equivocada el conteo saldría distinto.
-    const r = rotacionDelExcel(ROTACION)
+describe('rotacionDeLaApi · todas por debajo de 5 %', () => {
+  it('lee `result` (el envoltorio de staff_rotation) y cuenta las que llegan a 5', () => {
+    const r = rotacionDeLaApi(ROTACION_API)
     expect(r.total).toBe(16)
-    // En Noviembre llegan o pasan de 5: BARQUISIMETO 7,48 · CÍRCULO 10,59 ·
+    // Llegan o pasan de 5: BARQUISIMETO 7,48 · CÍRCULO 10,59 ·
     // EL CASTAÑO 7,91 · GUACARA 5,81 · I.P.S.F.A 7,24 · NAGUANAGUA 5,79 ·
     // SAN JUAN 8,97 · SANTA RITA 6,28 = 8. Las otras 8 quedan por debajo.
     expect(r.cumplen).toBe(8)
     expect(r.porcentaje).toBe(0)
     expect(r.resumen).toContain('8 llegan o pasan de 5 %')
+    expect(r.resumen).toContain('API consultada')
   })
 
-  it('una planilla donde TODAS pasan el umbral da 100', () => {
-    const r = rotacionDelExcel([
-      ROTACION[0],
-      ROTACION[1],
-      ['A', 1, 1, 0, 9, 1, 1, 0, 1],
-      ['B', 1, 1, 0, 9, 1, 1, 0, 2.5]
-    ])
+  it('una respuesta donde TODAS pasan el umbral da 100', () => {
+    const r = rotacionDeLaApi({
+      params: { month: '11', year: '2026' },
+      result: [
+        { branch_name: 'A', rotation: 1 },
+        { branch_name: 'B', rotation: 2.5 }
+      ]
+    })
     expect(r).toMatchObject({ porcentaje: 100, total: 2, cumplen: 2 })
     expect(r.resumen).toContain('todas por debajo de 5 %')
   })
 
-  it('sin la columna «Rotación» no inventa un número', () => {
-    const r = rotacionDelExcel([['Sucursal'], ['A', 1]])
-    expect(r.porcentaje).toBeNull()
-    expect(r.resumen).toContain('no trae la columna')
+  it('si la API no devuelve la lista, no inventa un número', () => {
+    expect(rotacionDeLaApi({ message: 'Es necesario iniciar sesión' }).porcentaje).toBeNull()
+    expect(rotacionDeLaApi(null).porcentaje).toBeNull()
+    expect(rotacionDeLaApi([]).porcentaje).toBeNull()
   })
 })
 
-describe('ausentismoDelExcel · todas por debajo de 3 %', () => {
+describe('ausentismoDeLaApi · todas por debajo de 3 %', () => {
   it('cuenta las sucursales que llegan o pasan de 3 %', () => {
-    const r = ausentismoDelExcel(AUSENTISMO)
+    const r = ausentismoDeLaApi(AUSENTISMO_API)
     expect(r.total).toBe(16)
     // CENTRAL 4,89 · EUROMAXX SD 3,13 · EUROMAXX VILLAS 14,55 ·
     // GUACARA 6,08 · I.P.S.F.A 3,57 · EL CASTAÑO 4,85 = 6 fuera.
@@ -157,19 +162,22 @@ describe('ausentismoDelExcel · todas por debajo de 3 %', () => {
     expect(r.resumen).toContain('6 llegan o pasan de 3 %')
   })
 
-  it('una planilla limpia da 100', () => {
-    const r = ausentismoDelExcel([
-      AUSENTISMO[0],
-      ['A', 1, 1, 1, 0.5],
-      ['B', 1, 1, 1, 2.99]
+  it('una respuesta limpia da 100', () => {
+    const r = ausentismoDeLaApi([
+      { branch_name: 'A', absence_index: 0.5 },
+      { branch_name: 'B', absence_index: 2.99 }
     ])
     expect(r).toMatchObject({ porcentaje: 100, total: 2, cumplen: 2 })
   })
+
+  it('si la API no devuelve la lista, no inventa un número', () => {
+    expect(ausentismoDeLaApi({ error: 'x' }).porcentaje).toBeNull()
+  })
 })
 
-describe('coberturaDelExcel · más del 70 % de las sucursales en 95 % o más', () => {
+describe('plantillaDeLaApi · más del 70 % de las sucursales en 95 % o más', () => {
   it('con las 16 del archivo hacen falta 12 y hay exactamente 12', () => {
-    const r = coberturaDelExcel(COBERTURA)
+    const r = plantillaDeLaApi(COBERTURA_API)
     expect(r.total).toBe(16)
     // Las que están EN 95 o más: las 4 abajo (94, 90, 94, 94) no cuentan.
     expect(r.cumplen).toBe(12)
@@ -180,22 +188,24 @@ describe('coberturaDelExcel · más del 70 % de las sucursales en 95 % o más', 
   })
 
   it('con 11 de 16 (68,75 %) NO pasa: hay que superar el 70 %', () => {
-    const filas: unknown[][] = [COBERTURA[0]]
-    for (let i = 0; i < 16; i++) filas.push([`S${i}`, 100, i < 11 ? 95 : 80, 0, 0, i < 11 ? 95 : 80])
-    const r = coberturaDelExcel(filas)
-    expect(r).toMatchObject({ total: 16, cumplen: 11, porcentaje: 0 })
-    expect(r.resumen).toContain('sólo 11')
+    const filas = Array.from({ length: 16 }, (_, i) => ({
+      branch_name: `S${i}`,
+      coverage: i < 11 ? 95 : 80
+    }))
+    expect(plantillaDeLaApi(filas)).toMatchObject({ total: 16, cumplen: 11, porcentaje: 0 })
+    expect(plantillaDeLaApi(filas).resumen).toContain('sólo 11')
   })
 
-  it('con exactamente el 70 % (11,2 de 16 no es posible) — el corte es estricto', () => {
-    // 70 % exacto NO es «más del 70 %»: con 10 de 15 (66,7) no pasa y
-    // con 11 de 15 (73,3) sí.
-    const filas: unknown[][] = [COBERTURA[0]]
-    for (let i = 0; i < 15; i++) filas.push([`S${i}`, 100, i < 10 ? 95 : 80, 0, 0, i < 10 ? 95 : 80])
-    expect(coberturaDelExcel(filas).porcentaje).toBe(0)
-    const filas2: unknown[][] = [COBERTURA[0]]
-    for (let i = 0; i < 15; i++) filas2.push([`S${i}`, 100, i < 11 ? 95 : 80, 0, 0, i < 11 ? 95 : 80])
-    expect(coberturaDelExcel(filas2).porcentaje).toBe(100)
+  it('el corte del 70 % es estricto: 70 % exacto NO pasa', () => {
+    // Con 10 de 15 (66,7 %) no pasa y con 11 de 15 (73,3 %) sí.
+    const diez = Array.from({ length: 15 }, (_, i) => ({ branch_name: `S${i}`, coverage: i < 10 ? 95 : 80 }))
+    expect(plantillaDeLaApi(diez).porcentaje).toBe(0)
+    const once = Array.from({ length: 15 }, (_, i) => ({ branch_name: `S${i}`, coverage: i < 11 ? 95 : 80 }))
+    expect(plantillaDeLaApi(once).porcentaje).toBe(100)
+  })
+
+  it('si la API no devuelve la lista, no inventa un número', () => {
+    expect(plantillaDeLaApi(undefined).porcentaje).toBeNull()
   })
 })
 

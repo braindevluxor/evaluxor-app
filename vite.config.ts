@@ -111,6 +111,18 @@ function pluginLandingGranCosecha(): Plugin {
 
 const build = identidadBuild()
 
+/**
+ * Los recursos de la API de Talento Humano que deja pasar el proxy de
+ * desarrollo. Es el MISMO mapa que usa `api/th-evaluaciones.js` en
+ * producción: si se agrega uno, va en los dos lados. La lista cerrada es
+ * lo que evita que el proxy se convierta en un fetch arbitrario.
+ */
+const TH_RECURSOS: Record<string, string> = {
+  staff_rotation: '/api/evaluaciones/talentohumano/staff_rotation',
+  monthly_absences: '/api/evaluaciones/talentohumano/monthly_absences',
+  staff_coverage: '/api/evaluaciones/talentohumano/staff_coverage'
+}
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(build.version),
@@ -204,6 +216,20 @@ export default defineConfig({
         changeOrigin: true,
         secure: true,
         rewrite: () => '/api/talentohumano/permit/samir/ssst'
+      },
+      // Talento Humano (rotación, ausentismo y cobertura de plantilla). El
+      // recurso va en `?recurso=` y el PERÍODO en `year`/`month`; el mapa es
+      // el MISMO que usa la edge function /api/th-evaluaciones en prod.
+      '/api/th-evaluaciones': {
+        target: 'https://desarrolloluxor.lat',
+        changeOrigin: true,
+        secure: true,
+        rewrite: (path) => {
+          const url = new URL(path, 'http://localhost')
+          const recurso = TH_RECURSOS[url.searchParams.get('recurso') ?? '']
+          url.searchParams.delete('recurso')
+          return recurso ? `${recurso}${url.search}` : path
+        }
       }
     }
   },

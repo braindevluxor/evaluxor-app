@@ -22,14 +22,13 @@ import {
   type ResultadoTransferencias
 } from '../lib/cierresCsv'
 import {
-  ausentismoDelExcel,
-  coberturaDelExcel,
+  ausentismoDeLaApi,
   permisosDeLaApi,
+  plantillaDeLaApi,
   presupuestoDelCsv,
-  rotacionDelExcel,
+  rotacionDeLaApi,
   type ResultadoTH
 } from '../lib/cierresTalento'
-import readXlsxFile from 'read-excel-file/browser'
 import { etiquetaPeriodo, periodosRecientes, periodoDe } from '../lib/data/bonos'
 import {
   alcanzaElPunto,
@@ -76,17 +75,14 @@ function nUnidades(n: number): string {
 
 /**
  * Los puntos que se declaran IMPORTANDO UN ARCHIVO (y no tecleando):
- * los cuatro de CSV más los tres Excel de Talento Humano. El formato se
- * decide por la extensión del archivo que se sube.
+ * todos son CSV. Los tres que eran Excel de Talento Humano pasaron a la
+ * API (ver `CLAVES_API`), así que ya no queda ningún `.xlsx` que subir.
  */
 const CLAVES_IMPORTABLES = [
   'saldos_negativos',
   'devoluciones_25_dias',
   'transferencias_abiertas',
   'rotacion_importados',
-  'rotacion_personal',
-  'ausentismo',
-  'cobertura_plantilla',
   'presupuesto',
   // Almacén y logistica: las mismas reglas acotadas al Centro de Distribución
   // y el cronograma semanal de despachos.
@@ -96,34 +92,46 @@ const CLAVES_IMPORTABLES = [
 ] as const
 
 /**
- * Los puntos que se declaran CONSULTANDO UNA API (Talento Humano):
- * «Vigencia de los permisos» mira la API de Talento Humano y aprueba si
- * ningún permiso está vencido. Su respuesta se guarda como `consulta.json`
- * en el bucket: al restaurar hay que buscarla. Si se DECLARA es por
- * `fuente`, no por ésta lista — Almacén y logistica tiene el mismo
- * indicador declarado a mano.
+ * Los puntos que se declaran CONSULTANDO UNA API (Talento Humano).
+ *
+ * `permisos_vigencia` va a su propio endpoint (no depende del período);
+ * los otros tres piden el recurso CON EL PERÍODO del cierre en
+ * `year`/`month`, así que el número es el del mes que se cierra. Esos
+ * tres venían de un Excel: es el mismo número, sin exportar ni subir
+ * archivo. La respuesta se guarda como `consulta.json` en el bucket para
+ * restaurarla al recargar. Si se DECLARA es por `fuente`, no por ésta
+ * lista — Almacén y logistica tiene «Vigencia de los permisos» declarado
+ * a mano con la misma clave.
  */
-const CLAVES_API = ['permisos_vigencia'] as const
+const CLAVES_API = ['permisos_vigencia', 'rotacion_personal', 'ausentismo', 'cobertura_plantilla'] as const
 
-/** Los puntos cuyo archivo es un `.xlsx` de ag-grid (los tres de TH). */
-const CLAVES_EXCEL = ['rotacion_personal', 'ausentismo', 'cobertura_plantilla'] as const
-
-/** ¿Este punto se importa de un Excel y no de un CSV? */
-function esExcelClave(clave: string): boolean {
-  return (CLAVES_EXCEL as readonly string[]).includes(clave)
+/** La clave del punto → el recurso que se le pide a `/api/th-evaluaciones`. */
+const RECURSOS_API: Record<string, string> = {
+  rotacion_personal: 'staff_rotation',
+  ausentismo: 'monthly_absences',
+  cobertura_plantilla: 'staff_coverage'
 }
 
-/**
- * Lee un `.xlsx` y devuelve la matriz de SU hoja con datos.
- *
- * `readXlsxFile` (read-excel-file 9.x) devuelve `Sheet[]` — `{sheet, data}`—
- * y NO la matriz cruda: si se le pasa eso a los parsers, la fila 1 es un
- * objeto y no encuentran sus columnas («no trae la columna Rotación»).
- * El importador de menú ya trabajaba así; acá se sigue el mismo patrón.
- */
-async function matrizDeExcel(archivo: Blob): Promise<unknown[][]> {
-  const hojas = await readXlsxFile(archivo)
-  return hojas.find((h) => h.data?.length)?.data ?? []
+/** La URL de la consulta a la API de Talento Humano para esta clave. */
+function urlDeConsulta(clave: string, periodo: string): string {
+  if (clave === 'permisos_vigencia') return '/api/th-permisos'
+  const [year, month] = periodo.split('-')
+  const consulta = new URLSearchParams({ recurso: RECURSOS_API[clave], year, month })
+  return `/api/th-evaluaciones?${consulta.toString()}`
+}
+
+/** El parser de la respuesta, según el punto que la pidió. */
+function parsearApi(clave: string, datos: unknown): ResultadoTH {
+  switch (clave) {
+    case 'permisos_vigencia':
+      return permisosDeLaApi(datos)
+    case 'rotacion_personal':
+      return rotacionDeLaApi(datos)
+    case 'ausentismo':
+      return ausentismoDeLaApi(datos)
+    default:
+      return plantillaDeLaApi(datos)
+  }
 }
 
 /** El título del botón de importación, que nombra el reporte esperado. */
@@ -133,12 +141,6 @@ function tituloDeImportacion(clave: string): string {
       return 'Importar el reporte de Devoluciones al proveedor'
     case 'transferencias_abiertas':
       return 'Importar el reporte de Transferencias y devoluciones sucursales'
-    case 'rotacion_personal':
-      return 'Importar el Excel de Rotación de personal'
-    case 'ausentismo':
-      return 'Importar el Excel de Ausentismo'
-    case 'cobertura_plantilla':
-      return 'Importar el Excel de Cobertura de plantilla'
     case 'presupuesto':
       return 'Importar el CSV de Control del presupuesto (AppSheet)'
     case 'devoluciones_centro':
@@ -354,21 +356,10 @@ export function CierresPage() {
           const bytes = new Uint8Array(await archivo.blob.arrayBuffer())
           let imp: Importado
           if (/\.json$/i.test(archivo.nombre)) {
-            // Evidencia de la consulta a la API de permisos: la respuesta
-            // se guardó como JSON al declarar el punto.
-            const r = permisosDeLaApi(JSON.parse(new TextDecoder().decode(bytes)))
-            if (r.porcentaje === null) return
-            imp = { tipo: 'th', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
-          } else if (/\.xlsx$/i.test(archivo.nombre)) {
-            // Los TRES Excel de Talento Humano se leen como matriz, igual
-            // que en la importación.
-            const m = await matrizDeExcel(archivo.blob)
-            const r =
-              clave === 'rotacion_personal'
-                ? rotacionDelExcel(m)
-                : clave === 'ausentismo'
-                  ? ausentismoDelExcel(m)
-                  : coberturaDelExcel(m)
+            // Evidencia de la consulta a la API: la respuesta se guardó como
+            // JSON al declarar el punto (permisos, rotación, ausentismo o
+            // cobertura — el parser lo elige la clave).
+            const r = parsearApi(clave, JSON.parse(new TextDecoder().decode(bytes)))
             if (r.porcentaje === null) return
             imp = { tipo: 'th', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
           } else {
@@ -515,37 +506,17 @@ export function CierresPage() {
     e.target.value = '' // así se puede reimportar el mismo archivo
     if (!archivo) return
     try {
-      // Los TRES Excel de Talento Humano se leen como matriz; el resto
-      // (y el CSV de presupuesto) como texto, como siempre.
-      const esExcel = /\.xlsx$/i.test(archivo.name)
-      const matriz = esExcel ? await matrizDeExcel(archivo) : null
-      let imp: Importado
-      if (esExcel) {
-        const m = matriz ?? []
-        const r =
-          indicador.clave === 'rotacion_personal'
-            ? rotacionDelExcel(m)
-            : indicador.clave === 'ausentismo'
-              ? ausentismoDelExcel(m)
-              : coberturaDelExcel(m)
-        if (r.porcentaje === null) {
-          avisar(r.resumen, 'aviso')
-          return
-        }
-        imp = { tipo: 'th', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
-      } else {
-        const texto = textoDeCsv(new Uint8Array(await archivo.arrayBuffer()))
-        const leido = importadoDeCsv(indicador.clave, texto, periodo, {
-          nombre: archivo.name,
-          ruta: '',
-          creado: hoyISO()
-        })
-        if (leido.r.porcentaje === null) {
-          avisar(avisoDeSinDatos(leido), 'aviso')
-          return
-        }
-        imp = leido
+      const texto = textoDeCsv(new Uint8Array(await archivo.arrayBuffer()))
+      const leido = importadoDeCsv(indicador.clave, texto, periodo, {
+        nombre: archivo.name,
+        ruta: '',
+        creado: hoyISO()
+      })
+      if (leido.r.porcentaje === null) {
+        avisar(avisoDeSinDatos(leido), 'aviso')
+        return
       }
+      let imp: Importado = leido
       await declarar(indicador, String(imp.r.porcentaje))
       try {
         const subido = await subirCsvCierros(periodo, departamento, indicador.clave, archivo)
@@ -564,19 +535,24 @@ export function CierresPage() {
   }
 
   /**
-   * «Vigencia de los permisos»: consulta la API de Talento Humano y
-   * declara el punto. Va por el proxy same-origin (`/api/th-permisos`)
-   * porque la API no acepta el header `API_KEY` en preflight —en el
-   * navegador sólo deja pasar `token`, que devuelve 401—; la clave la
-   * inyecta el proxy en dev y la edge function en producción.
+   * Los puntos que se declaran CONSULTANDO LA API de Talento Humano:
+   * permisos, rotación, ausentismo o cobertura. Va por un proxy
+   * same-origin (`/api/th-permisos` o `/api/th-evaluaciones`) porque la
+   * API no acepta el header `API_KEY` en preflight —en el navegador sólo
+   * deja pasar `token`, que devuelve 401—; la clave la inyecta el proxy
+   * en dev y la edge function en producción.
+   *
+   * La RESPUESTA queda guardada como evidencia (`consulta.json`) en el
+   * bucket: es lo que permite restaurar el desglose al recargar y
+   * descargar lo que la API respondió en el momento de declarar.
    */
-  const consultarPermisos = async (indicador: CierreIndicador) => {
+  const consultarApi = async (indicador: CierreIndicador) => {
     setConsultando(true)
     try {
       // En dev el cliente manda la clave al proxy same-origin (sin preflight,
       // así que el header `API_KEY` pasa); en prod la manda la edge function.
       const keyLocal = import.meta.env.DEV ? import.meta.env.VITE_TH_API_KEY || null : null
-      const respuesta = await fetch('/api/th-permisos', {
+      const respuesta = await fetch(urlDeConsulta(indicador.clave, periodo), {
         cache: 'no-store',
         headers: keyLocal ? { API_KEY: keyLocal } : {}
       })
@@ -585,16 +561,13 @@ export function CierresPage() {
         throw new Error(cuerpo?.message ?? cuerpo?.detail ?? `La API respondió ${respuesta.status}.`)
       }
       const datos = await respuesta.json()
-      const r = permisosDeLaApi(datos)
+      const r = parsearApi(indicador.clave, datos)
       if (r.porcentaje === null) {
         avisar(r.resumen, 'aviso')
         return
       }
       let imp: Importado = { tipo: 'th', r, nombre: 'consulta.json', ruta: '', creado: hoyISO() }
       await declarar(indicador, String(r.porcentaje))
-      // La RESPUESTA queda guardada como evidencia: es lo que permite
-      // restaurar el desplegable (sólo las que no cumplen) al recargar y
-      // descargar lo que la API respondió en el momento de declarar.
       try {
         const subido = await subirJsonCierros(
           periodo,
@@ -614,8 +587,8 @@ export function CierresPage() {
     } catch (err) {
       avisar(
         err instanceof Error
-          ? `No se pudieron leer los permisos: ${err.message}`
-          : 'No se pudieron leer los permisos.',
+          ? `No se pudo consultar la API: ${err.message}`
+          : 'No se pudo consultar la API.',
         'error'
       )
     } finally {
@@ -1036,10 +1009,10 @@ export function CierresPage() {
                                   title={tituloDeImportacion(i.clave)}
                                 >
                                   <Upload className="h-3 w-3" aria-hidden />
-                                  {esExcelClave(i.clave) ? 'Importar Excel' : 'Importar CSV'}
+                                  Importar CSV
                                   <input
                                     type="file"
-                                    accept={esExcelClave(i.clave) ? '.xlsx' : '.csv,text/csv'}
+                                    accept=".csv,text/csv"
                                     className="sr-only"
                                     aria-label={`Importar el archivo de ${i.nombre}`}
                                     onChange={(e) => void importarCsv(i, e)}
@@ -1049,7 +1022,7 @@ export function CierresPage() {
                               {cierre && !cerrado && puedeCerrar && esApi ? (
                                 <button
                                   type="button"
-                                  onClick={() => void consultarPermisos(i)}
+                                  onClick={() => void consultarApi(i)}
                                   disabled={consultando}
                                   title="Consultar la API de Talento Humano y declarar el punto"
                                   className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white shadow-sm transition-colors hover:bg-primary-700 disabled:opacity-60"
@@ -1122,11 +1095,9 @@ export function CierresPage() {
                               ? 'Evaluación'
                               : i.fuente === 'MANUAL'
                                 ? 'Declarado a mano'
-                                : i.fuente === 'EXCEL'
-                                  ? 'Importación Excel'
-                                  : i.fuente === 'API'
-                                    ? 'Consulta a API'
-                                    : 'Importación CSV'}
+                                : i.fuente === 'API'
+                                  ? 'Consulta a API'
+                                  : 'Importación CSV'}
                           </Badge>
                         )}
                       </td>

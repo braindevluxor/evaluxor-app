@@ -63,37 +63,53 @@ export function numeroTH(c: unknown): number | null {
   return Number.isFinite(n) ? n : null
 }
 
-/** El índice de la columna con ese encabezado, en la fila dada. */
-function indiceDe(matriz: unknown[][], fila: number, nombre: string, ultima = false): number {
-  const f = matriz[fila] ?? []
-  const buscado = nombre.toLowerCase()
-  let idx = -1
-  for (let c = 0; c < f.length; c++) {
-    if (texto(f[c]).toLowerCase() !== buscado) continue
-    if (!ultima) return c
-    idx = c
+/**
+ * La lista de sucursales de la respuesta de la API, con el campo del %
+ * que mira cada punto.
+ *
+ * `staff_rotation` envuelve los datos en `{ params, result: [...] }` y los
+ * otros dos vienen como array directo, por eso `desdeResultado`.
+ */
+function listaDe(
+  datos: unknown,
+  campo: string,
+  desdeResultado = false
+): { nombre: string; valor: number | null }[] | null {
+  let crudo: unknown = datos
+  if (desdeResultado) {
+    if (!datos || typeof datos !== 'object' || Array.isArray(datos)) return null
+    crudo = (datos as Record<string, unknown>).result
   }
-  return idx
+  if (!Array.isArray(crudo)) return null
+  return crudo.map((f) => {
+    const o = (f ?? {}) as Record<string, unknown>
+    const v = o[campo]
+    return {
+      nombre: texto(o.branch_name),
+      valor: typeof v === 'number' && Number.isFinite(v) ? v : null
+    }
+  })
 }
 
 /**
- * Las filas de datos de debajo de la fila de encabezado, descartando las
- * que no traen nombre (el ruido de abajo de una planilla de Excel).
+ * Arma el resultado de una regla «todas deben…»: 100 si no falta ninguna.
+ * `origen` es de dónde salió el dato, para que el aviso lo diga.
  */
-function datosDebajo(matriz: unknown[][], filaEncabezado: number): unknown[][] {
-  return matriz.slice(filaEncabezado + 1).filter((f) => texto(f?.[0]))
-}
-
-/** Arma el resultado de una regla «todas deben…»: 100 si no falta ninguna. */
 function todasPasan(
   filas: { nombre: string; valor: number | null; ok: boolean }[],
-  condicion: string,
-  cuenta: (total: number, cumplen: number) => string
+  origen: string,
+  umbral: number
 ): ResultadoTH {
   const total = filas.length
   const cumplen = filas.filter((f) => f.ok).length
   if (!total) {
-    return { porcentaje: null, total: 0, cumplen: 0, resumen: 'El archivo no trae filas para evaluar.', filas: [] }
+    return {
+      porcentaje: null,
+      total: 0,
+      cumplen: 0,
+      resumen: `${origen} no trae sucursales para evaluar.`,
+      filas: []
+    }
   }
   const falta = total - cumplen
   return {
@@ -102,86 +118,78 @@ function todasPasan(
     cumplen,
     resumen:
       falta === 0
-        ? `Excel importado: ${total} sucursales · todas ${condicion} → 100 %.`
-        : cuenta(total, falta),
+        ? `${origen}: ${total} sucursales · todas por debajo de ${umbral} % → 100 %.`
+        : `${origen}: ${total} sucursales · ${falta} llegan o pasan de ${umbral} % → 0 %.`,
     filas
   }
 }
 
 /**
- * ROTACIÓN DE PERSONAL — `rotacion.xlsx`.
+ * ROTACIÓN DE PERSONAL — la API `staff_rotation`.
  *
- * La planilla de ag-grid trae DOS meses lado a lado («Mes anterior» y
- * «Mes solicitado»), cada uno con su columna «Rotación»; se mira la
- * ÚLTIMA, que es la del mes que se está cerrando. La regla: **todas las
- * sucursales por debajo de 5 %**.
+ * La API manda `{ params, result: [...] }` con un renglón por sucursal y su
+ * `rotation` del mes que se pide (el mismo número que traía el Excel). La
+ * regla: **todas las sucursales por debajo de 5 %**.
  */
-export function rotacionDelExcel(matriz: unknown[][]): ResultadoTH {
-  // El encabezado doble: «Sucursal» en la fila 0 y los títulos de columna
-  // en la 1 (ahí están las DOS «Rotación»).
-  const filaRot = 1
-  const colNombre = 0
-  const colRot = indiceDe(matriz, filaRot, 'Rotación', true)
-  if (colRot < 0) {
-    return { porcentaje: null, total: 0, cumplen: 0, resumen: 'El archivo no trae la columna «Rotación».', filas: [] }
+export function rotacionDeLaApi(datos: unknown): ResultadoTH {
+  const lista = listaDe(datos, 'rotation', true)
+  if (!lista) {
+    return {
+      porcentaje: null,
+      total: 0,
+      cumplen: 0,
+      resumen: 'La API no devolvió la rotación por sucursal.',
+      filas: []
+    }
   }
-  const filas = datosDebajo(matriz, filaRot).map((f) => {
-    const valor = numeroTH(f[colRot])
-    return { nombre: texto(f[colNombre]), valor, ok: valor !== null && valor < UMBRAL_ROTACION }
-  })
-  return todasPasan(
-    filas,
-    `por debajo de ${UMBRAL_ROTACION} %`,
-    (total, falta) =>
-      `Excel importado: ${total} sucursales · ${falta} llegan o pasan de ${UMBRAL_ROTACION} % → 0 %.`
-  )
+  const filas = lista.map((f) => ({ ...f, ok: f.valor !== null && f.valor < UMBRAL_ROTACION }))
+  return todasPasan(filas, 'API consultada', UMBRAL_ROTACION)
 }
 
 /**
- * AUSENTISMO — `ausentismo.xlsx`.
+ * AUSENTISMO — la API `monthly_absences`.
  *
- * Una sola fila de encabezado. La regla: **todas las sucursales por
- * debajo de 3 %** de horas no laboradas.
+ * Array directo con `absence_index` por sucursal. La regla: **todas las
+ * sucursales por debajo de 3 %** de horas no laboradas.
  */
-export function ausentismoDelExcel(matriz: unknown[][]): ResultadoTH {
-  const filaEnc = 0
-  const colAus = indiceDe(matriz, filaEnc, 'Ausentismo')
-  if (colAus < 0) {
-    return { porcentaje: null, total: 0, cumplen: 0, resumen: 'El archivo no trae la columna «Ausentismo».', filas: [] }
+export function ausentismoDeLaApi(datos: unknown): ResultadoTH {
+  const lista = listaDe(datos, 'absence_index')
+  if (!lista) {
+    return {
+      porcentaje: null,
+      total: 0,
+      cumplen: 0,
+      resumen: 'La API no devolvió el ausentismo por sucursal.',
+      filas: []
+    }
   }
-  const filas = datosDebajo(matriz, filaEnc).map((f) => {
-    const valor = numeroTH(f[colAus])
-    return { nombre: texto(f[0]), valor, ok: valor !== null && valor < UMBRAL_AUSENTISMO }
-  })
-  return todasPasan(
-    filas,
-    `por debajo de ${UMBRAL_AUSENTISMO} %`,
-    (total, falta) =>
-      `Excel importado: ${total} sucursales · ${falta} llegan o pasan de ${UMBRAL_AUSENTISMO} % → 0 %.`
-  )
+  const filas = lista.map((f) => ({ ...f, ok: f.valor !== null && f.valor < UMBRAL_AUSENTISMO }))
+  return todasPasan(filas, 'API consultada', UMBRAL_AUSENTISMO)
 }
 
 /**
- * COBERTURA DE LA PLANTILLA — `COBERTURA DE PLANTILLA.xlsx`.
+ * COBERTURA DE LA PLANTILLA — la API `staff_coverage`.
  *
- * Ésta NO es «todas»: la regla es que **MÁS DEL 70 % de las sucursales
- * lleguen al 95 %** de cobertura (personal actual sobre el aprobado).
- * Con las 16 del archivo hacen falta 12 —justo las que están en 95 o más.
+ * Array directo con `coverage` por sucursal (personal actual sobre el
+ * aprobado). Ésta NO es «todas»: la regla es que **MÁS DEL 70 % de las
+ * sucursales lleguen al 95 %**. Con las 16 del archivo hacen falta 12.
  */
-export function coberturaDelExcel(matriz: unknown[][]): ResultadoTH {
-  const filaEnc = 0
-  const colCob = indiceDe(matriz, filaEnc, 'Cobertura (%)')
-  if (colCob < 0) {
-    return { porcentaje: null, total: 0, cumplen: 0, resumen: 'El archivo no trae la columna «Cobertura (%)».', filas: [] }
+export function plantillaDeLaApi(datos: unknown): ResultadoTH {
+  const lista = listaDe(datos, 'coverage')
+  if (!lista) {
+    return {
+      porcentaje: null,
+      total: 0,
+      cumplen: 0,
+      resumen: 'La API no devolvió la cobertura de plantilla.',
+      filas: []
+    }
   }
-  const filas = datosDebajo(matriz, filaEnc).map((f) => {
-    const valor = numeroTH(f[colCob])
-    return { nombre: texto(f[0]), valor, ok: valor !== null && valor >= UMBRAL_COBERTURA }
-  })
+  const filas = lista.map((f) => ({ ...f, ok: f.valor !== null && f.valor >= UMBRAL_COBERTURA }))
   const total = filas.length
   const cumplen = filas.filter((f) => f.ok).length
   if (!total) {
-    return { porcentaje: null, total: 0, cumplen: 0, resumen: 'El archivo no trae filas para evaluar.', filas: [] }
+    return { porcentaje: null, total: 0, cumplen: 0, resumen: 'La API no devolvió sucursales para evaluar.', filas: [] }
   }
   const proporcion = cumplen / total
   const pide = Math.floor(total * PROPORCION_COBERTURA) + 1 // el mínimo para ser «más del 70 %»
@@ -191,8 +199,8 @@ export function coberturaDelExcel(matriz: unknown[][]): ResultadoTH {
     cumplen,
     resumen:
       proporcion > PROPORCION_COBERTURA
-        ? `Excel importado: ${total} sucursales · ${cumplen} en ${UMBRAL_COBERTURA} % o más (hacían falta ${pide}) → 100 %.`
-        : `Excel importado: ${total} sucursales · sólo ${cumplen} en ${UMBRAL_COBERTURA} % o más (hacían falta ${pide}) → 0 %.`,
+        ? `API consultada: ${total} sucursales · ${cumplen} en ${UMBRAL_COBERTURA} % o más (hacían falta ${pide}) → 100 %.`
+        : `API consultada: ${total} sucursales · sólo ${cumplen} en ${UMBRAL_COBERTURA} % o más (hacían falta ${pide}) → 0 %.`,
     filas
   }
 }

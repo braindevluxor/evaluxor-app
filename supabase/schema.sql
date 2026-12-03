@@ -6049,14 +6049,19 @@ alter table public.cierre_indicador add column if not exists sku_departamento te
 -- de un solo módulo (el de CENDIS), así que los dos caminos conviven.
 alter table public.cierre_indicador add column if not exists modulos text[];
 -- DE DÓNDE SALE EL NÚMERO. `MANUAL` es el punto que se declara tecleando el
--- % —sin CSV ni evaluación detrás—, como Rentabilidad de Importados. `EXCEL`
--- y `API` son los de Talento Humano: los tres que se importan de una
--- planilla .xlsx y el que sale de la API de permisos. El `check` de la
--- columna no lo toca `create table if not exists` en una tabla ya creada,
--- así que se rehace con drop + add (el patrón de siempre).
+-- % —sin CSV ni evaluación detrás—, como Rentabilidad de Importados. `API`
+-- es el de Talento Humano: sale de consultarla, no de importar un archivo
+-- (antes eran `EXCEL`, y acá se migra cualquier fila que todavía lo traiga,
+-- ANTES de rehacer el check — si no, el `add constraint` fallaría con un
+-- 23514 sobre las filas viejas). El `check` de la columna no lo toca
+-- `create table if not exists` en una tabla ya creada, así que se rehace
+-- con drop + add (el patrón de siempre).
+update public.cierre_indicador
+   set fuente = 'API', updated_at = now()
+ where fuente = 'EXCEL';
 alter table public.cierre_indicador drop constraint if exists cierre_indicador_fuente_check;
 alter table public.cierre_indicador add constraint cierre_indicador_fuente_check
-  check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'EXCEL', 'API'));
+  check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'API'));
 
 create table if not exists public.cierre (
   id uuid primary key default gen_random_uuid(),
@@ -6409,9 +6414,9 @@ update public.cierre_indicador
 -- ============================================================================
 insert into public.cierre_indicador (departamento, clave, nombre, fuente, peso, objetivo, orden)
 values
-  ('Talento Humano', 'rotacion_personal', 'Rotación de personal', 'EXCEL', 15, 100, 1),
-  ('Talento Humano', 'ausentismo', 'Ausentismo', 'EXCEL', 15, 100, 2),
-  ('Talento Humano', 'cobertura_plantilla', 'Cobertura de la plantilla', 'EXCEL', 15, 100, 3),
+  ('Talento Humano', 'rotacion_personal', 'Rotación de personal', 'API', 15, 100, 1),
+  ('Talento Humano', 'ausentismo', 'Ausentismo', 'API', 15, 100, 2),
+  ('Talento Humano', 'cobertura_plantilla', 'Cobertura de la plantilla', 'API', 15, 100, 3),
   ('Talento Humano', 'presupuesto', 'Control del presupuesto', 'CSV', 15, 100, 4),
   ('Talento Humano', 'permisos_vigencia', 'Vigencia de los permisos', 'API', 10, 100, 5),
   ('Talento Humano', 'evaluacion_sucursal', 'Evaluación en sucursal', 'EVALUACION', 20, 80, 6),

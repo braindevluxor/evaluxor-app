@@ -423,9 +423,10 @@ describe('cierres · dónde vive', () => {
     expect(cerrar).toContain('v.porcentaje >= i.banda_min and v.porcentaje <= i.banda_max')
     expect(cerrar).toContain('v.porcentaje >= i.objetivo')
     // Los puntos que se teclean tienen su propia fuente, y la pantalla usa
-    // la MISMA función en vez de repetir la regla. Talento Humano agregó
-    // EXCEL (los tres que se importan de una planilla) y API (permisos).
-    expect(sql).toContain("check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'EXCEL', 'API'))")
+    // la MISMA función en vez de repetir la regla. Talento Humano usa API
+    // (antes EXCEL: los tres Excel pasaron a consultar la API — la
+    // migración de las filas viejas vive en el propio schema).
+    expect(sql).toContain("check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'API'))")
     expect(pagina).toContain('alcanzaElPunto(i, numero)')
     expect(pagina).toContain("i.fuente === 'MANUAL'")
     // La columna se llama igual en la base y en el tipo: el listado no mapea.
@@ -489,12 +490,15 @@ describe('cierres · dónde vive', () => {
     // La restauración recorre TODOS los puntos con resultado (importables Y
     // API) y decide el parser por la EXTENSIÓN del archivo en el bucket.
     expect(pagina).toContain('[...CLAVES_IMPORTABLES, ...CLAVES_API]')
-    // read-excel-file 9.x devuelve Sheet[] ({sheet, data}), no la matriz:
-    // sin pasar por `matrizDeExcel`, los parsers no encuentran sus columnas.
-    expect(pagina).toContain('async function matrizDeExcel')
-    expect(pagina).toContain('matrizDeExcel(archivo.blob)')
+    // Un `.json` es la respuesta de la API guardada al declarar: el parser
+    // lo elige la CLAVE (permisos, rotación, ausentismo o cobertura).
+    expect(pagina).toContain('parsearApi(clave, JSON.parse(')
+    expect(pagina).toContain('/api/th-evaluaciones?')
     expect(pagina).toContain('presupuestoDelCsv(texto)')
-    expect(pagina).toContain('permisosDeLaApi(JSON.parse(')
+    // Los TRES Excel de Talento Humano dejaron de importarse: ya no queda
+    // `matrizDeExcel` ni `read-xlsx-file` en esta pantalla.
+    expect(pagina).not.toContain('matrizDeExcel')
+    expect(pagina).not.toContain('read-excel-file')
     // Cada punto se restaura POR SEPARADO: un archivo ilegible borra SÓLO
     // ese punto —antes un solo error vaciaba todo el mapa y no volvía
     // nada de lo importado.

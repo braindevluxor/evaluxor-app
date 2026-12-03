@@ -92,13 +92,13 @@ Los datos viven en `supabase/schema.sql`, bloque `cierres-indicadores.sql` (tabl
 
 ## Cierres de KPI · Talento Humano
 
-El segundo departamento con cierre: **siete indicadores**, con `departamento = 'Talento Humano'` en `cierre_indicador`. Tres tienen fuente nueva —`EXCEL` y `API`—, que la pantalla reconoce aparte de `CSV`.
+El segundo departamento con cierre: **siete indicadores**, con `departamento = 'Talento Humano'` en `cierre_indicador`. Cuatro tienen fuente `API` y la pantalla los reconoce aparte de `CSV`.
 
 | Indicador | Fuente | Regla |
 |---|---|---|
-| **Rotación de personal** | `EXCEL` (`rotacion.xlsx`) | **Todas** las sucursales por debajo de **5 %**. Se lee la **última** columna «Rotación»: la planilla de ag-grid trae dos meses lado a lado («Mes anterior» y «Mes solicitado») y la que cuenta es la del mes que se cierra. |
-| **Ausentismo** | `EXCEL` (`ausentismo.xlsx`) | **Todas** las sucursales por debajo de **3 %**. |
-| **Cobertura de la plantilla** | `EXCEL` (`COBERTURA DE PLANTILLA.xlsx`) | **Más del 70 %** de las sucursales en **95 % o más** (con 16 hacen falta 12; el 70 % exacto **no** pasa). |
+| **Rotación de personal** | `API` (`staff_rotation`) | **Todas** las sucursales por debajo de **5 %**. Se lee el `rotation` del **mes pedido** (la API lo trae junto al del mes anterior). |
+| **Ausentismo** | `API` (`monthly_absences`) | **Todas** las sucursales por debajo de **3 %** (`absence_index`). |
+| **Cobertura de la plantilla** | `API` (`staff_coverage`) | **Más del 70 %** de las sucursales en **95 % o más** (`coverage`; con 16 hacen falta 12; el 70 % exacto **no** pasa). |
 | **Control del presupuesto** | `CSV` (AppSheet) | **Por fila**: cada **ÁREA** tiene que tener `GASTO` **y** `PAGADO` por debajo de su `PRESUPUESTO`. Si una sola se pasa en cualquiera de los dos → 0 %. Lee el formato venezolano (`528.480,15 $`). |
 | **Vigencia de los permisos** | `API` | **Ningún** permiso con estado **«Vencido»**. Los «Vigente» e «Inhabilitado» no cuentan en contra. |
 | **Evaluación en sucursal** | `EVALUACION` | El puntaje de **DOS módulos** (Talento Humano Sucursal y Seguridad Laboral (Adm)) en las evaluaciones de sucursal del período. |
@@ -106,9 +106,16 @@ El segundo departamento con cierre: **siete indicadores**, con `departamento = '
 
 Los cuatro primeros son **binarios**: **100 %** si la condición se cumple **entera**, **0 %** si falla **una sola fila** — una sucursal fuera de umbral hunde el punto, que es justamente lo que hace visible el problema. El desglose (botón **«Detalles»**) lista fila por fila lo que se miró y si pasó.
 
-**Los Excel** se leen con `read-excel-file` (ya era dependencia, la usa el editor de menú) y sus parsers son funciones puras en `src/lib/cierresTalento.ts`, probadas con los datos reales de los archivos.
+**Los parsers** son funciones puras en `src/lib/cierresTalento.ts`, probadas con los **números reales** que devuelve la API hoy —los mismos que traían los Excel que reemplazaron (`rotation`, `absence_index`, `coverage`), así que las reglas no cambiaron: sólo cambió de dónde sale el dato.
 
-**La API de permisos** va por un proxy same-origin `/api/th-permisos`: la API de Talento Humano sólo acepta el header `API_KEY` y su preflight de CORS **sólo deja pasar `token`** (que devuelve 401), así que el navegador no puede llamarla directa. En **dev** la clave la manda el cliente (`VITE_TH_API_KEY` en `.env`, mismo patrón que `VITE_PRECIOS_API_KEY`) y el proxy de Vite la reenvía; en **producción** la inyecta la edge function `api/th-permisos.js` con `TH_API_KEY` (variable de entorno de Vercel).
+**La API de Talento Humano** va por un proxy same-origin: la API sólo acepta el header `API_KEY` y su preflight de CORS **sólo deja pasar `token`** (que devuelve 401), así que el navegador no puede llamarla directa. Hay **dos proxies**, porque los endpoints viven en rutas distintas:
+
+- `/api/th-permisos` → `api/talentohumano/permit/samir/ssst` (permisos; no depende del período)
+- `/api/th-evaluaciones?recurso=…&year=…&month=…` → `api/evaluaciones/talentohumano/…` (rotación, ausentismo y cobertura, **con el período del cierre**)
+
+El recurso sale de **una lista cerrada** (`RECURSOS_API` en la pantalla y el mismo mapa en `vite.config.ts` y en `api/th-evaluaciones.js`), que es lo que evita convertir el proxy en un fetch arbitrario. En **dev** la clave la manda el cliente (`VITE_TH_API_KEY` en `.env`, mismo patrón que `VITE_PRECIOS_API_KEY`); en **producción** la inyecta la edge function con `TH_API_KEY` (variable de entorno de Vercel).
+
+**La respuesta se guarda como evidencia** (`consulta.json` en el bucket `cierres`) al declarar: es lo que permite restaurar el desglose al recargar y descargar lo que la API respondió en ese momento. Los tres puntos **dejaron de importar Excel** — ya no queda `read-excel-file` en esta pantalla (sigue usándolo el editor de menú).
 
 **«Evaluación en sucursal»** abarca dos módulos, así que vive en la columna nueva **`modulos`** (`text[]`) de `cierre_indicador`, no en `modulo` + `item`. La RPC usa **`puntaje_de_modulo()`**, que replica `agregarPuntaje` de la app —la proporción de cada ítem con el peso de su `puntaje`, y si **ningún** ítem tiene puntaje todos pesan 1— con **`proporcion_item()`**, que es `proporcionItem` escrito en SQL para los tipos CUMPLE_NO_CUMPLE, CONCILIACIÓN, CHECKLIST y LISTA_COLABORADORES (CONTENEDOR, PLANO_XY y UNIDAD_CHECKLIST devuelven `null`: ese punto prefiere no inventar un número). Se puntúa **cada módulo por separado** en cada evaluación y se promedia entre los que traen datos —no se usa `evaluaciones.puntuacion`, que es el puntaje de la evaluación **entera**, con los 4 o 5 módulos que la sucursal tenga asignados.
 

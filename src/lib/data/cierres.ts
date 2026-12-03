@@ -21,9 +21,9 @@ export interface CierreIndicador {
   clave: string
   nombre: string
   /** De dónde sale el número: una evaluación del período, una importación
-   *  de CSV o Excel, una consulta a una API, o tecleado a mano (los puntos
-   *  con banda, como Rentabilidad). */
-  fuente: 'EVALUACION' | 'CSV' | 'MANUAL' | 'EXCEL' | 'API'
+   *  de CSV, una consulta a una API, o tecleado a mano (los puntos con
+   *  banda, como Rentabilidad). */
+  fuente: 'EVALUACION' | 'CSV' | 'MANUAL' | 'API'
   /**
    * ORIGEN AUTOMÁTICO: con `modulo` + `item` cargados, el % de este punto NO
    * se declara a mano — sale del promedio de la conciliación de ese ítem en
