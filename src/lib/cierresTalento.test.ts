@@ -247,6 +247,23 @@ describe('permisosDeLaApi · ninguno vencido', () => {
     expect(r.resumen).toContain('1 vencidos')
   })
 
+  it('el renglón dice SUCURSAL · TIPO · CATEGORÍA · ESTADO', () => {
+    // El nombre del desglose identifica el permiso COMPLETO: sin tipo y
+    // categoría, «BARQUISIMETO · Vencido» no dice qué permiso venció.
+    const r = permisosDeLaApi([
+      {
+        branch_name: 'BARQUISIMETO',
+        type_name: 'Permiso Sanitario',
+        category_name: 'INSOPESCA',
+        status_name: 'Vencido'
+      }
+    ])
+    expect(r.filas[0].nombre).toBe('BARQUISIMETO · Permiso Sanitario · INSOPESCA · Vencido')
+    // Un campo vacío no deja separadores colgando.
+    const s = permisosDeLaApi([{ branch_name: 'A', status_name: 'Vigente' }])
+    expect(s.filas[0].nombre).toBe('A · Vigente')
+  })
+
   it('«Inhabilitado» NO es vencido: sólo el vencido hunde el punto', () => {
     const r = permisosDeLaApi([
       { branch_name: 'A', status_name: 'Vigente' },

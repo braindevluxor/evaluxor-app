@@ -276,10 +276,19 @@ export function permisosDeLaApi(datos: unknown): ResultadoTH {
     return { porcentaje: null, total: 0, cumplen: 0, resumen: 'La API no devolvió una lista de permisos.', filas: [] }
   }
   const filas = datos.map((p) => {
-    const f = p as { branch_name?: unknown; status_name?: unknown }
+    const f = p as {
+      branch_name?: unknown
+      type_name?: unknown
+      category_name?: unknown
+      status_name?: unknown
+    }
     const estado = texto(f.status_name)
+    // SUCURSAL · TIPO · CATEGORÍA · ESTADO: con el tipo y la categoría el
+    // renglón dice QUÉ permiso es (Permiso Sanitario · INSOPESCA), no sólo
+    // de dónde salió — los campos vacíos se saltean para no dejar « · · ».
+    const partes = [texto(f.branch_name), texto(f.type_name), texto(f.category_name), estado].filter(Boolean)
     return {
-      nombre: `${texto(f.branch_name)} · ${estado}`,
+      nombre: partes.join(' · '),
       valor: null,
       ok: estado.toLowerCase() !== 'vencido'
     }
