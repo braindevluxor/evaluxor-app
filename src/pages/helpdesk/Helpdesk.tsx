@@ -9,10 +9,7 @@ import {
   crearTicketHelpdesk,
   enviarMensajeHelpdesk,
   actualizarTicketHelpdesk,
-  listarTecnicosHelpdesk,
   listarCandidatosHelpdesk,
-  agregarTecnicoHelpdesk,
-  quitarTecnicoHelpdesk,
   type TicketHelpdesk,
   type MensajeHelpdesk,
   type TecnicoHelpdesk,
@@ -33,11 +30,6 @@ import {
   type Proyecto,
 } from '../../lib/data/devproyectos';
 import { sucursalesPublicas } from '../../lib/data/menuSucursal';
-import {
-  listarTrabajadoresEquipo,
-  type TrabajadorNomina,
-} from '../../lib/data/granCosecha';
-import { nombreCompleto } from '../../lib/data/colaboradores';
 import {
   Store,
   Plus,
@@ -233,14 +225,10 @@ export function HelpdeskPage() {
   const [cargandoCasos, setCargandoCasos] = useState(true);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
 
-  // Sucursales reales (la RPC pública de la carta) y equipo TI de la nómina.
+  // Sucursales reales (la RPC pública de la carta).
   const [sucursales, setSucursales] = useState<{ id: string; nombre: string }[]>([]);
-  const [tecnicos, setTecnicos] = useState<TecnicoHelpdesk[]>([]);
-  /** La LISTA DE ASIGNACIÓN: los usuarios con rol TECNICO_TI (ver data layer). */
+  /** La LISTA DE ASIGNACIÓN: los usuarios con rol DEVELOPER (ver data layer). */
   const [candidatos, setCandidatos] = useState<TecnicoHelpdesk[]>([]);
-  // Búsqueda en la nómina para agregar técnicos al equipo.
-  const [busquedaTec, setBusquedaTec] = useState('');
-  const [resultadosTec, setResultadosTec] = useState<TrabajadorNomina[]>([]);
 
   // Filtros de la vista de casos
   const [searchQuery, setSearchQuery] = useState('');
@@ -332,17 +320,7 @@ export function HelpdeskPage() {
       }
     })();
 
-    // 3) El equipo de GUARDIA: de acá depende la tarjeta del Dashboard.
-    void (async () => {
-      try {
-        const tec = await listarTecnicosHelpdesk();
-        if (vivo) setTecnicos(tec);
-      } catch (e) {
-        aviso('No se pudo cargar el equipo TI', e);
-      }
-    })();
-
-    // 4) La LISTA DE ASIGNACIÓN: los usuarios con rol DEVELOPER. De acá salen
+    // 3) La LISTA DE ASIGNACIÓN: los usuarios con rol DEVELOPER. De acá salen
     //    los selectores de «Técnico asignado» y los filtros por técnico.
     void (async () => {
       try {
@@ -353,7 +331,7 @@ export function HelpdeskPage() {
       }
     })();
 
-    // 5) Los PROYECTOS y el selector de responsable (pestaña Proyectos).
+    // 4) Los PROYECTOS y el selector de responsable (submenú Proyectos).
     void (async () => {
       try {
         const [proy, resp] = await Promise.all([listarProyectos(), responsablesDev()]);
@@ -372,17 +350,14 @@ export function HelpdeskPage() {
 
   /**
    * Quiénes pueden APARECER como dueño de un caso: la LISTA DE ASIGNACIÓN
-   * (usuarios con rol TECNICO_TI) MÁS el equipo de guardia -los casos viejos
-   * pueden tener asignado a alguien de ese equipo-, sin repetir por id.
+   * (usuarios con rol DEVELOPER) — sirve para los filtros, la carga por
+   * técnico y para buscar quién está asignado.
    *
-   * Sirve para los filtros, la carga por técnico y para buscar quién está
-   * asignado. Para ASIGNAR se usa sólo la lista de asignación.
+   * El «equipo de guardia» que se declaraba antes YA NO EXISTE: son dos
+   * personas que siempre están activas con el rol DEVELOPER, así que no
+   * hace falta registrar a nadie para poder asignarle un caso.
    */
-  const atendedores = useMemo(() => {
-    const porId = new Map<string, TecnicoHelpdesk>();
-    for (const t of [...candidatos, ...tecnicos]) porId.set(t.id, t);
-    return [...porId.values()];
-  }, [candidatos, tecnicos]);
+  const atendedores = useMemo(() => candidatos, [candidatos]);
 
   // Sucursales como lista de nombres: lo que usan los selects y el
   // gráfico de distribución (antes era el array fijo de maqueta).
@@ -402,61 +377,6 @@ export function HelpdeskPage() {
     [sucursales, profile?.sucursal_id]
   );
   const sucursalBloqueada = Boolean(sucursalPropia);
-
-  // Búsqueda en la nómina para agregar técnicos: sólo con2 letras y con
-  // debounce, para no martillar la RPC en cada tecla.
-  useEffect(() => {
-    const texto = busquedaTec.trim();
-    if (texto.length < 2) {
-      setResultadosTec([]);
-      return;
-    }
-    let vivo = true;
-    const t = window.setTimeout(() => {
-      void listarTrabajadoresEquipo(texto)
-        .then((r) => {
-          if (vivo) setResultadosTec(r);
-        })
-        .catch(() => {
-          if (vivo) setResultadosTec([]);
-        });
-    }, 250);
-    return () => {
-      vivo = false;
-      window.clearTimeout(t);
-    };
-  }, [busquedaTec]);
-
-  // Alta y baja del equipo TI desde la nómina: sólo el Líder (lo decide el
-  // RLS de `helpdesk_tecnico`) y la lista vuelve a leerse de la base.
-  const agregarTecnico = async (w: TrabajadorNomina) => {
-    try {
-      await agregarTecnicoHelpdesk({
-        dni: w.dni,
-        nacionalidad: w.nacionalidad ?? 'V',
-        nombre: nombreCompleto(w),
-      });
-      setBusquedaTec('');
-      setResultadosTec([]);
-      setTecnicos(await listarTecnicosHelpdesk());
-      showToast(`${nombreCompleto(w)} se sumó al equipo TI`);
-    } catch {
-      showToast('No se pudo agregar al técnico.');
-    }
-  };
-
-  const quitarTecnico = async (tech: TecnicoHelpdesk) => {
-    // El equipo de guardia siempre viene de la nómina (con DNI); si no lo
-    // trae no hay nada que quitar de `helpdesk_tecnico`.
-    if (tech.dni == null) return;
-    try {
-      await quitarTecnicoHelpdesk(tech.dni);
-      setTecnicos((prev) => prev.filter((t) => t.dni !== tech.dni));
-      showToast(`${tech.name} salió del equipo TI`);
-    } catch {
-      showToast('No se pudo quitar al técnico.');
-    }
-  };
 
   // Ticket seleccionado actualmente
   const selectedTicket = useMemo(
@@ -786,9 +706,9 @@ export function HelpdeskPage() {
       await actualizarTicketHelpdesk(
         ticketId,
         {
-          // La identidad del atendedor: el DNI (si viene de la nómina del
-          // equipo de guardia) o el USUARIO con rol TECNICO_TI —nunca los
-          // dos—, más el nombre que se muestra.
+          // La identidad del atendedor: el USUARIO con rol DEVELOPER
+          // (los de hoy no tienen DNI) o, en casos viejos, el DNI de la
+          // nómina —nunca los dos—, más el nombre que se muestra.
           tecnicoDni: techObj?.usuarioId ? null : techObj?.dni ?? null,
           tecnicoUsuario: techObj?.usuarioId ?? null,
           tecnicoNombre: techObj?.name ?? null,
@@ -1150,134 +1070,10 @@ export function HelpdeskPage() {
                 </div>
               </section>
 
-              {/* EL EQUIPO TI Y LA GUARDIA: lo que vivía en la barra lateral
-                  propia de esta pantalla. Con la barra de la consola, el
-                  equipo se administra acá, en el Dashboard del rol TI. */}
-              {role === 'it' ? (
-                <section className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                    <div>
-                      <h3 className="text-base font-bold text-slate-900">
-                        Equipo TI ({tecnicos.length})
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        Quien atiende los casos: se suma desde la nómina y se quita con la X.
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-semibold text-slate-500">Guardia TI</span>
-                      <div className="flex -space-x-1.5 overflow-hidden">
-                        {tecnicos.map((tech) => (
-                          <div
-                            key={tech.id}
-                            title={`${tech.name} - ${tech.role}`}
-                            className={`w-7 h-7 rounded-full ${tech.color} ring-2 ring-white flex items-center justify-center text-[10px] font-bold text-white`}
-                          >
-                            {tech.avatar}
-                          </div>
-                        ))}
-                        {!tecnicos.length ? (
-                          <span className="text-[11px] text-slate-500">Sin técnicos</span>
-                        ) : null}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className={puedeAdministrarTecnicos ? 'grid gap-4 md:grid-cols-2' : 'grid gap-4'}>
-                    <ul className="space-y-1.5">
-                      {tecnicos.map((tech) => (
-                        <li
-                          key={tech.id}
-                          className="flex items-center gap-2 rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-2"
-                        >
-                          <span
-                            className={`w-7 h-7 shrink-0 rounded-full ${tech.color} flex items-center justify-center text-[10px] font-bold text-white`}
-                          >
-                            {tech.avatar}
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-xs font-semibold text-slate-800 truncate">
-                              {tech.name}
-                            </span>
-                            <span className="block text-[11px] text-slate-500 truncate">
-                              {tech.role}
-                            </span>
-                          </span>
-                          {/* Sólo Líder o Gerente de TI sacan gente del
-                              equipo: el Técnico lo mira, no lo edita. */}
-                          {puedeAdministrarTecnicos ? (
-                            <button
-                              type="button"
-                              onClick={() => void quitarTecnico(tech)}
-                              title={`Quitar a ${tech.name} del equipo`}
-                              aria-label={`Quitar a ${tech.name} del equipo`}
-                              className="shrink-0 p-1 text-slate-500 hover:text-red-600 cursor-pointer"
-                            >
-                              <X className="w-4 h-4" />
-                            </button>
-                          ) : null}
-                        </li>
-                      ))}
-                      {!tecnicos.length ? (
-                        <li className="text-xs text-slate-500 px-1">
-                          Sin técnicos cargados todavía.
-                        </li>
-                      ) : null}
-                    </ul>
-
-                    {puedeAdministrarTecnicos ? (
-                      <div className="space-y-1.5">
-                        <label
-                          htmlFor="buscar-tecnico"
-                          className="block text-[11px] font-bold uppercase tracking-wider text-slate-500"
-                        >
-                          Agregar desde la nómina
-                        </label>
-                        <input
-                          id="buscar-tecnico"
-                          type="text"
-                          value={busquedaTec}
-                          onChange={(e) => setBusquedaTec(e.target.value)}
-                          placeholder="Buscar por nombre…"
-                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary/30"
-                        />
-                        {busquedaTec.trim().length >= 2 ? (
-                          <ul className="space-y-1">
-                            {resultadosTec
-                              .filter((r) => !tecnicos.some((t) => t.dni === r.dni))
-                              .slice(0, 5)
-                              .map((r) => (
-                                <li key={`${r.nacionalidad ?? 'V'}-${r.dni}`}>
-                                  <button
-                                    type="button"
-                                    onClick={() => void agregarTecnico(r)}
-                                    className="w-full flex items-center justify-between gap-2 rounded-lg bg-white border border-slate-200 px-2.5 py-2 text-left hover:bg-primary-50 cursor-pointer"
-                                  >
-                                    <span className="min-w-0">
-                                      <span className="block text-xs font-semibold text-slate-800 truncate">
-                                        {nombreCompleto(r)}
-                                      </span>
-                                      <span className="block text-[11px] text-slate-500">
-                                        {r.nacionalidad ?? 'V'}-{r.dni}
-                                        {r.sucursal ? ` · ${r.sucursal}` : ''}
-                                      </span>
-                                    </span>
-                                    <Plus className="w-4 h-4 shrink-0 text-primary" />
-                                  </button>
-                                </li>
-                              ))}
-                            {!resultadosTec.length ? (
-                              <li className="text-[11px] text-slate-500 px-1">
-                                Sin coincidencias en la nómina.
-                              </li>
-                            ) : null}
-                          </ul>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                </section>
-              ) : null}
+              {/* SIN «EQUIPO TI» POR DECLARAR: eran dos personas y SIEMPRE
+                  están de guardia —con el rol DEVELOPER ya aparecen en la
+                  lista de asignación—, así que no hace falta registrar a
+                  nadie en `helpdesk_tecnico` desde la pantalla. */}
 
               {/* ANALÍTICA INTERMEDIA: INCIDENCIAS POR SUCURSAL (SÓLO SI NO
                   ES EL GERENTE DE UNA) Y POR CATEGORÍA */}
