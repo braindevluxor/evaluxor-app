@@ -610,10 +610,9 @@ function RolBadge({ rol }: { rol: Rol }) {
     GERENTE_C: 2,
     GERENTE_TH: 3,
     SIN_ROL: 4,
-    // El equipo de TI: el Gerente manda (mismo tono que el Líder) y el
-    // Técnico resuelve (verde), para que se distingan de un vistazo.
-    GERENTE_TI: 5,
-    TECNICO_TI: 2,
+    // El equipo Dev (Métricas Dev): un tono propio para distinguirlo de un
+    // vistazo.
+    DEVELOPER: 2,
     // Acuerdos Comerciales: el Coordinador gestiona (primario) y el Auditor
     // cobra (ámbar, como el control de pagos).
     COOR_ACU: 1,

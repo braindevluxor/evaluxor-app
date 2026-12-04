@@ -72,11 +72,13 @@ const enlaces: SeccionMenu[] = [
     // sólo el menú: la ruta y la RLS siguen pidiendo lo mismo).
     { to: '/gran-cosecha/pagina', label: 'Página', icon: <Globe className="h-5 w-5" />, soloLider: true }
   ], submenu: { label: 'Gran Cosecha', icon: <Trophy className="h-5 w-5" /> } },
-  // La Mesa de Ayuda va en SU sección, sin `roles`: la abre cualquier
-  // colaborador con sesión (reporta un caso desde su vista de sucursal) y
-  // la vista de TI que gestiona la habilita el RLS, no el menú.
-  { seccion: 'Soporte', items: [
-    { to: '/helpdesk', label: 'Mesa de Ayuda', icon: <Headset className="h-5 w-5" /> }
+  // MÉTRICAS DEV (antes «Mesa de Ayuda»): el tablero de proyectos y
+  // solicitudes del equipo Dev. Van SÓLO el Líder —que lo vigila— y el
+  // DEVELOPER: las sucursales ya no reportan casos ni ven el módulo (la
+  // ruta lleva la misma cerradura con `RequireRol` y la RLS con
+  // `es_equipo_dev()`), y así tampoco le llegan solicitudes a nadie más.
+  { seccion: 'Métricas Dev', items: [
+    { to: '/helpdesk', label: 'Métricas Dev', icon: <Headset className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] }
   ]},
   // ACUERDOS COMERCIALES: el alquiler de espacios del piso de venta. Van
   // los TRES roles del módulo —el Líder sólo ve— y para los otros dos es
@@ -129,13 +131,13 @@ function seccionesDe(rol: string | undefined): SeccionMenu[] {
       items: s.items.filter((i) => !i.roles || i.roles.includes(rol ?? '')).filter((i) => !i.soloLider || rol === 'LIDER')
     }))
     .filter((s) => s.items.length > 0)
-  // El JUEZ no ve Resultados: sólo la sección del concurso — y la Mesa de
-  // Ayuda, que es de todos los que tienen sesión (su ruta no pide rol).
-  if (rol === 'JUEZ') return visibles.filter((s) => s.seccion === 'Gran Cosecha' || s.seccion === 'Soporte')
-  // El equipo de TI entra SÓLO a la Mesa de Ayuda: su consola es ese módulo
-  // (mismo criterio que el JUEZ con Gran Cosecha), y así ningún enlace los
-  // rebotaría — Resultados, Bonos y Gran Cosecha piden roles que no tienen.
-  if (rol === 'GERENTE_TI' || rol === 'TECNICO_TI') return visibles.filter((s) => s.seccion === 'Soporte')
+  // El JUEZ no ve Resultados: sólo la sección del concurso (el enlace de
+  // Métricas Dev ya no le sigue: se lo saca su `roles`).
+  if (rol === 'JUEZ') return visibles.filter((s) => s.seccion === 'Gran Cosecha')
+  // El equipo Dev entra SÓLO a Métricas Dev: su consola es su tablero de
+  // proyectos y solicitudes (mismo criterio que el JUEZ con Gran Cosecha),
+  // y así ningún enlace los rebotaría.
+  if (rol === 'DEVELOPER') return visibles.filter((s) => s.seccion === 'Métricas Dev')
   // El equipo de Acuerdos Comerciales sólo ve SU sección: el Coordinador
   // gestiona y el Auditor cobra, y ninguna otra pantalla les sirve.
   if (rol === 'COOR_ACU' || rol === 'AUD_EX') return visibles.filter((s) => s.seccion === 'Comercial')
@@ -175,8 +177,8 @@ const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
   // de la barra para cambiar la contraseña se sentía como otra app.
   '/perfil': { titulo: 'Configuración', subtitulo: 'Administra tus datos personales y la seguridad de tu cuenta' },
   '/helpdesk': {
-    titulo: 'Mesa de Ayuda',
-    subtitulo: 'Casos de soporte TI: reportar un incidente y darle seguimiento'
+    titulo: 'Métricas Dev',
+    subtitulo: 'Tablero de seguimiento: proyectos y solicitudes del equipo Dev'
   },
   '/acuerdos': {
     titulo: 'Acuerdos comerciales',

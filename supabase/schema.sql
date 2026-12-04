@@ -72,7 +72,7 @@ create table if not exists public.profiles (
   usuario text not null default '',
   nombre text not null default '',
   rol text not null default 'SIN_ROL'
-    check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','GERENTE_TI','TECNICO_TI','COOR_ACU','AUD_EX')),
+    check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','DEVELOPER','COOR_ACU','AUD_EX')),
   -- La FK a `sucursales` va DESPUES de crear las dos tablas: se referencian
   -- entre si y con la FK en linea la segunda en aparecer fallaria.
   sucursal_id uuid,
@@ -209,7 +209,7 @@ create table if not exists public.invitaciones (
   id uuid primary key default gen_random_uuid(),
   email text not null,
   usuario text not null,
-  rol text not null check (rol in ('LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','GERENTE_TI','TECNICO_TI','COOR_ACU','AUD_EX')),
+  rol text not null check (rol in ('LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','DEVELOPER','COOR_ACU','AUD_EX')),
   sucursal_id uuid references public.sucursales(id) on delete set null,
   token text not null unique default gen_random_uuid()::text,
   usado boolean not null default false,
@@ -7837,6 +7837,32 @@ end $$;
 -- Aplicar en el SQL Editor de Supabase. Es idempotente: se puede correr de
 -- nuevo.
 -- ============================================================================
+-- ============================================================================
+-- EL ROL DEVELOPER (reemplaza a GERENTE_TI y TECNICO_TI)
+--
+-- Los dos roles de TI desaparecieron: el módulo pasó a llamarse «Métricas
+-- Dev» y hoy lo usan sólo DEVELOPER (y el Líder, que lo vigila). Los
+-- usuarios que todavía tengan esos roles se ELIMINAN desde `auth.users`,
+-- que trae su `profiles` en cascada (la FK es `on delete cascade`); el
+-- resto de las tablas los referencian con `set null` o `cascade`, así que
+-- no queda nada colgado —y los casos conservan sus nombres
+-- desnormalizados (reportado_nombre, tecnico_nombre, sender_name).
+--
+-- VA ANTES de rehacer los checks de `rol`: un check que ya no conoce
+-- GERENTE_TI/TECNICO_TI se negaría a existir con filas viejas (23514).
+-- Idempotente: a la segunda corrida no hay filas que borrar.
+-- ============================================================================
+do $$
+declare u record;
+begin
+  for u in select id from public.profiles where rol in ('GERENTE_TI', 'TECNICO_TI') loop
+    delete from auth.users where id = u.id;
+  end loop;
+  -- …y las INVITACIONES pendientes con esos roles: el check nuevo no los
+  -- admite (23514) y ya no hay nadie a quien invitar con un rol borrado.
+  delete from public.invitaciones where rol in ('GERENTE_TI', 'TECNICO_TI');
+end $$;
+
 -- EL ROL JUEZ
 --
 -- `create table if not exists` no toca el `check` de una tabla ya creada, y
@@ -7847,11 +7873,11 @@ end $$;
 -- al juez, y con el check viejo la invitación no se podría emitir.
 alter table public.profiles drop constraint if exists profiles_rol_check;
 alter table public.profiles add constraint profiles_rol_check
-  check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','GERENTE_TI','TECNICO_TI','COOR_ACU','AUD_EX'));
+  check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','DEVELOPER','COOR_ACU','AUD_EX'));
 
 alter table public.invitaciones drop constraint if exists invitaciones_rol_check;
 alter table public.invitaciones add constraint invitaciones_rol_check
-  check (rol in ('LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','GERENTE_TI','TECNICO_TI','COOR_ACU','AUD_EX'));
+  check (rol in ('LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','DEVELOPER','COOR_ACU','AUD_EX'));
 
 create table if not exists public.gran_cosecha_proyecto (
   id uuid primary key default gen_random_uuid(),
@@ -8842,21 +8868,22 @@ grant execute on function public.ver_sucursales_menu() to anon, authenticated;
 -- ============================================================================
 -- MESA DE AYUDA (HELPDESK TI) MULTISUCURSAL
 --
--- Casos de soporte que cualquier colaborador CON SESIÓN puede abrir (su vista
--- es la de sucursal) y que atiende el EQUIPO DE TI —la vista TI: asignar,
--- estados, prioridad, analítica—. La Mesa de Ayuda tiene SUS DOS
--- cerraduras, para que el Técnico atienda sin administrar:
+-- MÉTRICAS DEV (antes «Mesa de Ayuda»): el tablero de proyectos y
+-- solicitudes del EQUIPO DEV —vista Dev: asignar, estados, prioridad,
+-- analítica—. Lo alimentan SÓLO el DEVELOPER y el Líder: las sucursales
+-- ni crean ni leen casos (así no les llegan solicitudes de las tiendas a
+-- nadie más). Tiene SUS DOS cerraduras:
 --
---  - `es_equipo_ti()`: LÍDER, GERENTE_TI y TECNICO_TI — ver todos los
---    casos, tomarlos, cambiar el estado, chatear como TI y notas internas.
---  - `es_gerente_ti()`: LÍDER y GERENTE_TI — administrar el equipo de
---    técnicos (alta y baja).
+--  - `es_equipo_dev()`: LÍDER y DEVELOPER — ver todos los casos,
+--    tomarlos, cambiar el estado, chatear y notas internas.
+--  - `es_gerente_dev()`: LÍDER y DEVELOPER — administrar el equipo de
+--    guardia (alta y baja) y asignar casos.
 --
--- `es_lider()` NO se toca: ésa es la de Bonos y Configuración, que el
--- equipo de TI no ve. El catálogo de TÉCNICOS se carga desde la API de
--- trabajadores (`helpdesk_tecnico`): nombres reales de la nómina, elegidos
--- por el Gerente de TI o el Líder; el chat registra QUIÉN escribió con el
--- usuario real.
+-- `es_lider()` NO se toca: ésa es la de Bonos y Configuración. El
+-- catálogo de GUARDIA se carga desde la API de trabajadores
+-- (`helpdesk_tecnico`): nombres reales de la nómina, elegidos por el
+-- Líder o el DEVELOPER; el chat registra QUIÉN escribió con el usuario
+-- real.
 --
 -- TRES tablas:
 --  - `helpdesk_ticket`: el caso. Su `codigo` (HD-1043…) sale de una
@@ -8915,7 +8942,7 @@ create table if not exists public.helpdesk_tecnico (
   dni bigint not null,
   nacionalidad text not null default 'V',
   nombre text not null,
-  especialidad text not null default 'Mesa de Ayuda',
+  especialidad text not null default 'Métricas Dev',
   activo boolean not null default true,
   unique (nacionalidad, dni)
 );
@@ -8946,58 +8973,65 @@ for each row execute function public.helpdesk_tocar_ticket();
 -- en PUBLIC (la misma regla de todo el schema, ver permisos-sql.test).
 revoke execute on function public.helpdesk_tocar_ticket() from public, anon;
 
--- LAS DOS CERRADURAS DE LA MESA DE AYUDA (ver la cabecera del bloque).
+-- LAS DOS CERRADURAS DE MÉTRICAS DEV (ver la cabecera del bloque).
 -- Son `security definer` como `es_lider()` y `puede_bonos()`: leen
 -- `profiles` sin que sus políticas se interpongan.
-create or replace function public.es_equipo_ti()
+create or replace function public.es_equipo_dev()
 returns boolean language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from public.profiles p
      where p.id = auth.uid() and p.activo
-       and p.rol in ('LIDER', 'GERENTE_TI', 'TECNICO_TI')
+       and p.rol in ('LIDER', 'DEVELOPER')
   );
 $$;
 
-create or replace function public.es_gerente_ti()
+create or replace function public.es_gerente_dev()
 returns boolean language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from public.profiles p
      where p.id = auth.uid() and p.activo
-       and p.rol in ('LIDER', 'GERENTE_TI')
+       and p.rol in ('LIDER', 'DEVELOPER')
   );
 $$;
 
 -- Sólo con sesión: las políticas las evalúan con el privilegio de quien
--- consulta, y anon no llega a la mesa de ayuda de todas formas.
-revoke execute on function public.es_equipo_ti() from public, anon;
-grant execute on function public.es_equipo_ti() to authenticated;
-revoke execute on function public.es_gerente_ti() from public, anon;
-grant execute on function public.es_gerente_ti() to authenticated;
+-- consulta, y anon no llega al tablero de todas formas.
+revoke execute on function public.es_equipo_dev() from public, anon;
+grant execute on function public.es_equipo_dev() to authenticated;
+revoke execute on function public.es_gerente_dev() from public, anon;
+grant execute on function public.es_gerente_dev() to authenticated;
 
 -- EL ATEDEDOR PUEDE SER UN USUARIO: quien atiende puede ser un USUARIO con
--- rol TECNICO_TI (que no tiene DNI en la nómina) o una persona de la nómina
+-- rol DEVELOPER (que no tiene DNI en la nómina) o una persona de la nómina
 -- del equipo de guardia. Los DOS van guardados: el uuid del usuario o el
 -- DNI de la nómina — nunca los dos a la vez.
 alter table public.helpdesk_ticket
   add column if not exists tecnico_usuario uuid references public.profiles(id) on delete set null;
 
--- SÓLO EL GERENTE DE TI (o el Líder) ASIGNA CASOS: ni el Técnico se
+-- SÓLO EL EQUIPO DEV (o el Líder) ASIGNA CASOS: nadie más ni se
 -- autoasigna ni reparte, ni desde la pantalla ni desde la API. RLS no
 -- puede mirar COLUMNAS, así que esto va en un disparador y se fija sólo
 -- cuando el atendedor de la fila CAMBIA — cambiar el estado sigue siendo
--- de todo el equipo de TI.
+-- de todo el equipo Dev.
 create or replace function public.helpdesk_solo_gerente_asigna()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
+  -- SIN SESIÓN (SQL Editor, Management API, la cascada de un `delete`):
+  -- el que toca la tabla desde acá es admin. Los CLIENTES no llegan
+  -- acá sin pasar antes por la RLS (`es_equipo_dev()`), que sí mira el
+  -- rol — éste disparador sólo resuelve DENTRO del equipo.
+  if auth.uid() is null then
+    return new;
+  end if;
   if tg_op = 'INSERT' then
     if (new.tecnico_dni is not null or new.tecnico_usuario is not null)
-       and not public.es_gerente_ti() then
-      raise exception 'Sólo el Gerente de TI (o el Líder) asigna casos.';
+       and not public.es_gerente_dev() then
+      raise exception 'Sólo el equipo Dev (o el Líder) asigna casos.';
     end if;
   elsif (new.tecnico_dni is distinct from old.tecnico_dni)
      or (new.tecnico_usuario is distinct from old.tecnico_usuario) then
-    if not public.es_gerente_ti() then
-      raise exception 'Sólo el Gerente de TI (o el Líder) asigna casos.';
+    if not public.es_gerente_dev() then
+      raise exception 'Sólo el equipo Dev (o el Líder) asigna casos.';
     end if;
   end if;
   return new;
@@ -9017,51 +9051,52 @@ alter table public.helpdesk_ticket enable row level security;
 alter table public.helpdesk_mensaje enable row level security;
 alter table public.helpdesk_tecnico enable row level security;
 
--- Casos: todos con sesión los LEEN (multisucursal); el que gestiona
--- —tomarlo, asignarlo, estados, prioridad, borrar— es el EQUIPO DE TI.
+-- Casos: los LEE sólo el equipo Dev (multisucursal entre ellos): las
+-- sucursales ni ven ni crean — el tablero es del DEVELOPER y el Líder.
 drop policy if exists helpdesk_ticket_select on public.helpdesk_ticket;
 create policy helpdesk_ticket_select on public.helpdesk_ticket
-  for select to authenticated using (true);
+  for select to authenticated using (public.es_equipo_dev());
 
--- Alta: con la SUCURSAL DEL QUE REPORTA. Quien tiene sucursal en el perfil
--- sólo puede abrirla en la SUYA —la pantalla ya la muestra bloqueada y este
--- `with check` es lo que impide mandarla a otra desde afuera—; quien no
--- tiene ninguna (roles corporativos, incluido el equipo de TI) elige.
+-- Alta: SÓLO el equipo Dev (el mismo que lee). La sucursal es un DATO
+-- opcional —si el perfil tiene una, la pantalla la muestra bloqueada—:
+-- los casos internos del tablero van sin tienda.
 drop policy if exists helpdesk_ticket_insert on public.helpdesk_ticket;
 create policy helpdesk_ticket_insert on public.helpdesk_ticket
   for insert to authenticated
-  with check (
-    public.es_equipo_ti()
-    or (select p.sucursal_id from public.profiles p where p.id = auth.uid()) is null
-    or sucursal_id = (select p.sucursal_id from public.profiles p where p.id = auth.uid())
-  );
+  with check (public.es_equipo_dev());
 
 drop policy if exists helpdesk_ticket_lider on public.helpdesk_ticket;
 drop policy if exists helpdesk_ticket_gestion on public.helpdesk_ticket;
 create policy helpdesk_ticket_gestion on public.helpdesk_ticket
-  for all to authenticated using (public.es_equipo_ti()) with check (public.es_equipo_ti());
+  for all to authenticated using (public.es_equipo_dev()) with check (public.es_equipo_dev());
 
--- Mensajes: se leen todos salvo las NOTAS INTERNAS (del equipo de TI) y se
--- escribe como 'branch'; 'it' y 'system' los arma sólo el equipo de TI, así
--- que nadie de sucursal puede hacerse pasar por TI.
+-- Mensajes: los LEE y los ESCRIBE sólo el equipo Dev —incluidas las NOTAS
+-- INTERNAS y los globos `it`/`system`—: las sucursales no vuelven a ver ni
+-- a escribir en los casos (el histórico queda guardado en la tabla).
 drop policy if exists helpdesk_mensaje_select on public.helpdesk_mensaje;
 create policy helpdesk_mensaje_select on public.helpdesk_mensaje
   for select to authenticated
-  using (es_nota_interna = false or public.es_equipo_ti());
+  using (public.es_equipo_dev());
 drop policy if exists helpdesk_mensaje_insert on public.helpdesk_mensaje;
 create policy helpdesk_mensaje_insert on public.helpdesk_mensaje
   for insert to authenticated
-  with check (sender_type = 'branch' or public.es_equipo_ti());
+  with check (public.es_equipo_dev());
 
--- Técnicos: se leen para armar los selectores; los carga y quita SÓLO
--- LÍDER o GERENTE_TI — el Técnico de TI atiende, no arma el equipo.
+-- Guardia: se lee para armar los selectores; la cargan y quitan SÓLO
+-- LÍDER o DEVELOPER — es el catálogo con el que se atiende.
 drop policy if exists helpdesk_tecnico_select on public.helpdesk_tecnico;
 create policy helpdesk_tecnico_select on public.helpdesk_tecnico
   for select to authenticated using (true);
 drop policy if exists helpdesk_tecnico_lider on public.helpdesk_tecnico;
 drop policy if exists helpdesk_tecnico_gestion on public.helpdesk_tecnico;
 create policy helpdesk_tecnico_gestion on public.helpdesk_tecnico
-  for all to authenticated using (public.es_gerente_ti()) with check (public.es_gerente_ti());
+  for all to authenticated using (public.es_gerente_dev()) with check (public.es_gerente_dev());
+
+-- Las cerraduras VIEJAS (de la Mesa de Ayuda) se retiran DESPUÉS de
+-- rehacer las políticas de arriba: si se soltan antes, Postgres se niega
+-- a dropear una función que una política todavía menciona.
+drop function if exists public.es_equipo_ti();
+drop function if exists public.es_gerente_ti();
 
 -- Sin datos de nadie para anon (los defaults de Supabase le dan todo).
 do $$
@@ -9069,6 +9104,87 @@ begin
   execute 'revoke all on public.helpdesk_ticket from anon';
   execute 'revoke all on public.helpdesk_mensaje from anon';
   execute 'revoke all on public.helpdesk_tecnico from anon';
+end $$;
+
+-- ============================================================================
+-- MÉTRICAS DEV · PROYECTOS Y SUS HITOS
+--
+-- El tablero tiene DOS cosas: los CASOS (helpdesk_ticket, las
+-- solicitudes) y los PROYECTOS, con su checklist de HITOS. El avance de un
+-- proyecto se CALCULA de los hitos: `listos ÷ total × 100` — sin hitos no
+-- hay % que mostrar, y eso es deliberado (un proyecto sin plan no tiene
+-- avance).
+--
+-- TRES piezas:
+--  - `dev_proyecto`: el proyecto. Su `codigo` (DP-1…) sale de una
+--    SECUENCIA, igual que los casos, por la misma razón: numeración
+--    estable sin carreras entre clientes.
+--  - `dev_hito`: el checklist del proyecto (nombre, orden, listo).
+--  - `helpdesk_ticket.proyecto_id`: el vínculo OPCIONAL — una solicitud
+--    puede colgar de un proyecto; al borrar el proyecto el caso queda
+--    SIN proyecto (`on delete set null`), no se borra con él.
+--
+-- Las MISMAS dos cerraduras del resto de Métricas Dev: lee y escribe
+-- sólo el equipo Dev (LÍDER y DEVELOPER).
+--
+-- Aplicar en el SQL Editor de Supabase. Idempotente.
+-- ============================================================================
+
+create sequence if not exists dev_proyecto_numero start 1;
+
+create table if not exists public.dev_proyecto (
+  codigo text primary key default ('DP-' || nextval('dev_proyecto_numero')),
+  nombre text not null check (length(trim(nombre)) > 0),
+  descripcion text not null default '',
+  estado text not null default 'Planificado'
+    check (estado in ('Planificado', 'En Curso', 'Pausado', 'Terminado')),
+  prioridad text not null default 'Media' check (prioridad in ('Baja', 'Media', 'Alta', 'Crítica')),
+  responsable_usuario uuid references public.profiles(id) on delete set null,
+  responsable_nombre text not null default '',
+  fecha_inicio date,
+  fecha_fin date,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.dev_hito (
+  id uuid primary key default gen_random_uuid(),
+  proyecto_codigo text not null references public.dev_proyecto(codigo) on delete cascade,
+  nombre text not null check (length(trim(nombre)) > 0),
+  orden integer not null default 0,
+  listo boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_dev_hito_proyecto on public.dev_hito(proyecto_codigo);
+
+-- El vínculo OPCIONAL: una solicitud puede colgar de un proyecto.
+alter table public.helpdesk_ticket
+  add column if not exists proyecto_id text references public.dev_proyecto(codigo) on delete set null;
+
+-- RLS: las MISMAS dos cerraduras del resto del tablero.
+alter table public.dev_proyecto enable row level security;
+alter table public.dev_hito enable row level security;
+
+drop policy if exists dev_proyecto_select on public.dev_proyecto;
+create policy dev_proyecto_select on public.dev_proyecto
+  for select to authenticated using (public.es_equipo_dev());
+drop policy if exists dev_proyecto_gestion on public.dev_proyecto;
+create policy dev_proyecto_gestion on public.dev_proyecto
+  for all to authenticated using (public.es_equipo_dev()) with check (public.es_equipo_dev());
+
+drop policy if exists dev_hito_select on public.dev_hito;
+create policy dev_hito_select on public.dev_hito
+  for select to authenticated using (public.es_equipo_dev());
+drop policy if exists dev_hito_gestion on public.dev_hito;
+create policy dev_hito_gestion on public.dev_hito
+  for all to authenticated using (public.es_equipo_dev()) with check (public.es_equipo_dev());
+
+-- Sin datos de nadie para anon (los defaults de Supabase le dan todo).
+do $$
+begin
+  execute 'revoke all on public.dev_proyecto from anon';
+  execute 'revoke all on public.dev_hito from anon';
 end $$;
 
 -- Archivo consolidado: modulos-fotos.sql
@@ -9379,11 +9495,11 @@ end $$;
 -- ----------------------------------------------------------------------------
 alter table public.profiles drop constraint if exists profiles_rol_check;
 alter table public.profiles add constraint profiles_rol_check
-  check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','GERENTE_TI','TECNICO_TI','COOR_ACU','AUD_EX'));
+  check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','DEVELOPER','COOR_ACU','AUD_EX'));
 
 alter table public.invitaciones drop constraint if exists invitaciones_rol_check;
 alter table public.invitaciones add constraint invitaciones_rol_check
-  check (rol in ('LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','GERENTE_TI','TECNICO_TI','COOR_ACU','AUD_EX'));
+  check (rol in ('LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','DEVELOPER','COOR_ACU','AUD_EX'));
 
 -- ----------------------------------------------------------------------------
 -- QUIÉN ES QUIÉN EN ESTE MÓDULO. `security definer` como `es_lider()`:
@@ -9748,7 +9864,7 @@ create policy acuerdos_borrado on storage.objects
 -- vence el próximo paso.
 --
 -- UNA tabla (`legales_caso`) con numeración `LEG-…` salida de una SECUENCIA
--- (mismo criterio que la Mesa de Ayuda: la numeración no se repite aunque
+-- (mismo criterio que en Métricas Dev: la numeración no se repite aunque
 -- dos usuarios creen a la vez) y UNA cerradura:
 --
 --  - `puede_legales()`: LÍDER y GERENTE DE TALENTO HUMANO —los mismos que
@@ -9908,7 +10024,7 @@ create policy trabajadores_nomina_select on public.trabajadores_nomina
 create table if not exists public.legales_nota (
   id uuid primary key default gen_random_uuid(),
   -- `on delete cascade`: si un caso se borra, su bitácora se va con él
-  -- (mismo criterio que los mensajes de la Mesa de Ayuda).
+  -- (mismo criterio que los mensajes de Métricas Dev).
   codigo_caso text not null references public.legales_caso (codigo) on delete cascade,
   autor_id uuid,
   autor_nombre text not null default '',

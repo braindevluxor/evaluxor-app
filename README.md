@@ -18,8 +18,7 @@ Vite + React 19 + TypeScript, Tailwind CSS (color primario azul oscuro `#0B2545`
 | `GERENTE_S` | Gerente de sucursal: ve sólo los resultados de su sucursal, consulta el menú de su tienda en **sólo lectura** (lo edita el Líder), no entra a los proyectos de Gran Cosecha y en la Mesa de Ayuda su dashboard es **sólo de su tienda** (sin el gráfico que compara sucursales). |
 | `GERENTE_C` | Gerente corporativo: ve todas las sucursales. |
 | `GERENTE_TH` | Talento Humano: ve todas las tiendas y gestiona los bonos por desempeño. |
-| `GERENTE_TI` | Gerente de TI: atiende la Mesa de Ayuda —asigna casos, cambia estados y prioridad, escribe notas internas— y administra el equipo de técnicos. Su consola es sólo la Mesa de Ayuda. |
-| `TECNICO_TI` | Técnico de TI: atiende los casos —los toma, cambia el estado, responde en el chat como TI y deja notas internas—, pero no administra el equipo de técnicos. Su consola es sólo la Mesa de Ayuda. |
+| `DEVELOPER` | Developer: alimenta **Métricas Dev** (antes «Mesa de Ayuda») —crea proyectos y solicitudes, asigna casos, cambia estados y prioridad, escribe notas internas— y administra el equipo de guardia. Su consola es sólo Métricas Dev. Las sucursales **ya no ven ni crean** casos: el tablero lo alimenta el equipo. |
 | `COOR_ACU` | Coordinador de Acuerdos: crea y gestiona los acuerdos comerciales —espacios del plano, proveedores, acuerdos y bajas—. Su consola es sólo Acuerdos Comerciales. |
 | `AUD_EX` | Auditor de Acuerdos: registra los cobros, sube los comprobantes (PDF o imagen) y marca la mora. Su consola es sólo Acuerdos Comerciales. |
 

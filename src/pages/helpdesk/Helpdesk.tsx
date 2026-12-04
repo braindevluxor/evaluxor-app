@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef, type FormEvent } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { PortalCabecera } from '../../components/PortalCabecera';
-import { esEquipoTi, gestionaMesaAyuda } from '../../lib/roles';
+import { esEquipoDev, gestionaMetricasDev } from '../../lib/roles';
 import {
   listarTicketsHelpdesk,
   listarMensajesHelpdesk,
@@ -18,6 +18,19 @@ import {
   type EstadoHelpdesk,
   type PrioridadHelpdesk,
 } from '../../lib/data/helpdesk';
+import { Proyectos } from './Proyectos';
+import {
+  agregarHito,
+  alternarHito,
+  borrarHito,
+  borrarProyecto,
+  crearProyecto,
+  editarProyecto,
+  listarProyectos,
+  responsablesDev,
+  type DatosProyecto,
+  type Proyecto,
+} from '../../lib/data/devproyectos';
 import { sucursalesPublicas } from '../../lib/data/menuSucursal';
 import {
   listarTrabajadoresEquipo,
@@ -168,9 +181,9 @@ export function HelpdeskPage() {
   // la que arma el menú; el resto ve la de sucursal.
   const { profile } = useAuth();
   const rol = profile?.rol ?? 'SIN_ROL';
-  const role = esEquipoTi(rol) ? 'it' : 'branch';
+  const role = esEquipoDev(rol) ? 'it' : 'branch';
   /** Sólo Líder o Gerente de TI arman el equipo de técnicos. */
-  const puedeAdministrarTecnicos = gestionaMesaAyuda(rol);
+  const puedeAdministrarTecnicos = gestionaMetricasDev(rol);
   /**
    * El Gerente de Sucursal sólo mira lo SUYO: sus estadísticas no deben
    * mezclar las de las demás tiendas, así que su dashboard se acota a su
@@ -180,8 +193,8 @@ export function HelpdeskPage() {
   const esGerenteSucursal = rol === 'GERENTE_S';
 
   // Vista activa: 'dashboard' | 'tickets' | 'detail'
-  const [activeView, setActiveView] = useState<'dashboard' | 'tickets' | 'detail'>('dashboard');
-  const [previousView, setPreviousView] = useState<'dashboard' | 'tickets'>('tickets');
+  const [activeView, setActiveView] = useState<'dashboard' | 'proyectos' | 'tickets' | 'detail'>('dashboard');
+  const [previousView, setPreviousView] = useState<'dashboard' | 'proyectos' | 'tickets'>('tickets');
 
   // Los casos: se cargan de la base al abrir la pantalla (vacía mientras).
   const [tickets, setTickets] = useState<TicketHelpdesk[]>([]);
@@ -216,6 +229,11 @@ export function HelpdeskPage() {
   const [newCategory, setNewCategory] = useState(CATEGORIES[0]);
   const [newPriority, setNewPriority] = useState('Media');
   const [newAssignTo, setNewAssignTo] = useState('');
+  /** El proyecto al que cuelga la solicitud (opcional, '' = sin proyecto). */
+  const [newProyecto, setNewProyecto] = useState('');
+  /** Los PROYECTOS del tablero y el selector de responsable (pestaña Proyectos). */
+  const [proyectos, setProyectos] = useState<Proyecto[]>([]);
+  const [responsables, setResponsables] = useState<{ id: string; nombre: string }[]>([]);
 
   // Estado del chat en el detalle del caso
   const [chatInput, setChatInput] = useState('');
@@ -292,7 +310,7 @@ export function HelpdeskPage() {
       }
     })();
 
-    // 4) La LISTA DE ASIGNACIÓN: los usuarios con rol TECNICO_TI. De acá salen
+    // 4) La LISTA DE ASIGNACIÓN: los usuarios con rol DEVELOPER. De acá salen
     //    los selectores de «Técnico asignado» y los filtros por técnico.
     void (async () => {
       try {
@@ -300,6 +318,18 @@ export function HelpdeskPage() {
         if (vivo) setCandidatos(cand);
       } catch (e) {
         aviso('No se pudo cargar la lista de técnicos', e);
+      }
+    })();
+
+    // 5) Los PROYECTOS y el selector de responsable (pestaña Proyectos).
+    void (async () => {
+      try {
+        const [proy, resp] = await Promise.all([listarProyectos(), responsablesDev()]);
+        if (!vivo) return;
+        setProyectos(proy);
+        setResponsables(resp);
+      } catch (e) {
+        aviso('No se pudieron cargar los proyectos', e);
       }
     })();
 
@@ -557,6 +587,49 @@ export function HelpdeskPage() {
   // ACCIONES DE NAVEGACIÓN Y GESTIÓN DE CASOS
   // ==========================================================================
 
+  /**
+   * PROYECTOS: cada acción recarga la pestaña entera (son pocas filas y
+   * así el avance de los hitos siempre se ve fresco).
+   */
+  const recargarProyectos = async () => {
+    try {
+      setProyectos(await listarProyectos());
+    } catch {
+      showToast('No se pudieron recargar los proyectos.');
+    }
+  };
+
+  const onCrearProyecto = async (datos: DatosProyecto): Promise<string> => {
+    const codigo = await crearProyecto(datos);
+    await recargarProyectos();
+    return codigo;
+  };
+
+  const onEditarProyecto = async (codigo: string, datos: Omit<DatosProyecto, 'hitos'>) => {
+    await editarProyecto(codigo, datos);
+    await recargarProyectos();
+  };
+
+  const onBorrarProyecto = async (codigo: string) => {
+    await borrarProyecto(codigo);
+    await recargarProyectos();
+  };
+
+  const onAgregarHito = async (proyecto: string, nombre: string, orden: number) => {
+    await agregarHito(proyecto, nombre, orden);
+    await recargarProyectos();
+  };
+
+  const onAlternarHito = async (id: string, listo: boolean) => {
+    await alternarHito(id, listo);
+    await recargarProyectos();
+  };
+
+  const onBorrarHito = async (id: string) => {
+    await borrarHito(id);
+    await recargarProyectos();
+  };
+
   // Abrir la sala de atención: primero el chat (lo que más tarda), después
   // la vista — así nunca se ve un detalle sin su conversación.
   const handleOpenTicketDetail = async (ticketId: string) => {
@@ -606,6 +679,7 @@ export function HelpdeskPage() {
         reporterName: reporter,
         categoria: newCategory,
         prioridad: newPriority as PrioridadHelpdesk,
+        proyectoId: newProyecto || null,
       });
       setTickets((prev) => [creado, ...prev]);
       setSelectedTicketId(creado.id);
@@ -649,9 +723,10 @@ export function HelpdeskPage() {
       setNewDescription('');
       setNewReporter('');
       setNewAssignTo('');
+      setNewProyecto('');
       setIsCreateModalOpen(false);
       setActiveView('detail');
-      showToast(`Caso ${creado.id} creado y enviado a Mesa TI`);
+      showToast(`Caso ${creado.id} creado`);
     } catch {
       showToast('No se pudo crear el caso. Revisá los datos e intentá de nuevo.');
     }
@@ -910,12 +985,12 @@ export function HelpdeskPage() {
       {/* Las acciones de la vista viven en la BARRA de la consola
           (PortalCabecera): cambiar entre Dashboard y Casos es un filtro de
           ESTA pantalla, no una navegación aparte —y la consola ya pone el
-          título «Mesa de Ayuda» con su subtítulo. */}
+          título «Métricas Dev» con su subtítulo. */}
       <PortalCabecera>
         <div
           className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1"
           role="group"
-          aria-label="Vista de la Mesa de Ayuda"
+          aria-label="Vista de Métricas Dev"
         >
           <button
             type="button"
@@ -928,6 +1003,18 @@ export function HelpdeskPage() {
             }`}
           >
             Dashboard
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView('proyectos')}
+            aria-pressed={activeView === 'proyectos'}
+            className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+              activeView === 'proyectos'
+                ? 'bg-primary text-white'
+                : 'text-slate-600 hover:bg-primary-50 hover:text-primary-900'
+            }`}
+          >
+            Proyectos{proyectos.length ? ` (${proyectos.length})` : ''}
           </button>
           <button
             type="button"
@@ -974,6 +1061,23 @@ export function HelpdeskPage() {
         {/* ===================================================================== */}
         {/* VISTA 1: DASHBOARD EJECUTIVO DE MÉTRICAS Y ANALÍTICA                  */}
         {/* ===================================================================== */}
+        {/* PESTAÑA PROYECTOS: el tablero de proyectos con sus hitos y sus
+            casos vinculados —presentación aparte, en `Proyectos.tsx`. */}
+        {activeView === 'proyectos' && (
+          <Proyectos
+            proyectos={proyectos}
+            casos={tickets}
+            responsables={responsables}
+            onVerCaso={(codigo) => void handleOpenTicketDetail(codigo)}
+            onCrear={onCrearProyecto}
+            onEditar={onEditarProyecto}
+            onBorrar={onBorrarProyecto}
+            onAgregarHito={onAgregarHito}
+            onAlternarHito={onAlternarHito}
+            onBorrarHito={onBorrarHito}
+            avisar={showToast}
+          />
+        )}
         {activeView === 'dashboard' && (
           <main className="space-y-6">
             <div className="max-w-[1500px] w-full mx-auto space-y-6">
@@ -1568,7 +1672,7 @@ export function HelpdeskPage() {
                       No se encontraron casos con los filtros actuales
                     </p>
                     <p className="text-xs text-slate-500 mt-1">
-                      Intenta limpiar los filtros o crea un nuevo caso desde una sucursal.
+                      Intenta limpiar los filtros o crea un nuevo caso con «Reportar Caso».
                     </p>
                   </div>
                 ) : (
@@ -1957,7 +2061,7 @@ export function HelpdeskPage() {
                         <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm font-semibold text-slate-800">
                           {assignedTechOfSelected
                             ? `${assignedTechOfSelected.name} (${assignedTechOfSelected.role})`
-                            : 'Pendiente por asignar por Mesa TI'}
+                            : 'Pendiente de asignar'}
                         </div>
                       )}
                     </div>
@@ -2064,7 +2168,8 @@ export function HelpdeskPage() {
       </div>
 
       {/* ===================================================================== */}
-      {/* MODAL: CREAR NUEVO CASO DESDE SUCURSAL                               */}
+      {/* MODAL: NUEVO CASO / SOLICITUD — lo abre el equipo con «Reportar
+          Caso»; la sucursal es opcional (los casos internos van sin ella). */}
       {/* ===================================================================== */}
       {isCreateModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
@@ -2076,10 +2181,10 @@ export function HelpdeskPage() {
                 </div>
                 <div>
                   <h3 className="font-bold text-sm sm:text-base text-primary-900">
-                    Montar Nuevo Caso a Soporte TI
+                    Nuevo caso en Métricas Dev
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    Completa los detalles del incidente de la sucursal
+                    Registra una solicitud o un proyecto del tablero
                   </p>
                 </div>
               </div>
@@ -2096,11 +2201,11 @@ export function HelpdeskPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Sucursal{sucursalBloqueada ? '' : ' *'}
+                    Sucursal
                   </label>
-                  {/* La sucursal es la DEL PERFIL: se muestra como dato y no
-                      hay selector que la cambie —el caso queda colgado en la
-                      tienda de quien reporta. */}
+                  {/* La sucursal es opcional: los casos internos del equipo
+                      Dev van sin tienda; si el perfil tiene una, se muestra
+                      como dato y no se puede cambiar. */}
                   {sucursalBloqueada ? (
                     <div className="w-full bg-primary-50 border border-primary-200 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold text-primary-900 flex items-center gap-2">
                       <Store className="w-4 h-4 shrink-0 text-primary" />
@@ -2115,6 +2220,7 @@ export function HelpdeskPage() {
                       onChange={(e) => setNewBranch(e.target.value)}
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium focus:bg-white focus:outline-none focus:border-primary"
                     >
+                      <option value="">Sin sucursal (caso interno)</option>
                       {sucursalesNombres.map((b) => (
                         <option key={b} value={b}>
                           {b}
@@ -2136,6 +2242,26 @@ export function HelpdeskPage() {
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm focus:bg-white focus:outline-none focus:border-primary"
                   />
                 </div>
+              </div>
+
+              {/* PROYECTO (opcional): la solicitud puede colgar de uno —
+                  el detalle del proyecto lista sus casos. */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Proyecto
+                </label>
+                <select
+                  value={newProyecto}
+                  onChange={(e) => setNewProyecto(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium focus:bg-white focus:outline-none focus:border-primary"
+                >
+                  <option value="">Sin proyecto</option>
+                  {proyectos.map((p) => (
+                    <option key={p.codigo} value={p.codigo}>
+                      {p.codigo} · {p.nombre}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

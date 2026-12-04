@@ -43,9 +43,9 @@ const TabuladorPaquetesPage = lazy(() =>
 // única pantalla que no entra nadie si no entra a la consola.
 const GranCosechaPage = lazy(() => import('./pages/GranCosecha').then((m) => ({ default: m.GranCosechaPage })))
 
-// La Mesa de Ayuda (helpdesk TI): sólo pide sesión — cualquier colaborador
-// reporta un caso—; quién gestiona lo decide el RLS (`es_lider()`), no un
-// guard de ruta, así que la pantalla se abre igual para las dos vistas.
+// MÉTRICAS DEV (helpdesk): sólo Líder y DEVELOPER —el menú, la ruta con
+// `RequireRol` y la RLS (`es_equipo_dev()`) piden lo mismo—. Las sucursales
+// no entran: el tablero lo alimenta el equipo Dev.
 const HelpdeskPage = lazy(() =>
   import('./pages/helpdesk/Helpdesk').then((m) => ({ default: m.HelpdeskPage }))
 )
@@ -375,13 +375,21 @@ function Rutas() {
                           lleva `RequireRol`. Va adentro de la consola para que
                           se vea con su barra y su menú, igual que el resto. */}
                       <Route path="/perfil" element={<PerfilPage />} />
-                      {/* Mesa de Ayuda: con sesión alcanza — la vista de TI
-                          (asignar, estados, prioridad) la habilita el RLS con
-                          `es_lider()`; el resto ve la de sucursal. Vive DENTRO
-                          de la consola para usar SU barra lateral y su barra
-                          superior (ahí cuelga el cambio de vista por
+                      {/* MÉTRICAS DEV (antes Mesa de Ayuda): sólo Líder y
+                          DEVELOPER —el menú, la ruta y la RLS (`es_equipo_dev`)
+                          piden lo mismo—. Las sucursales ya no entran ni
+                          reportan: el tablero lo alimenta el equipo Dev. Vive
+                          DENTRO de la consola para usar SU barra lateral y su
+                          barra superior (ahí cuelga el cambio de vista por
                           PortalCabecera), como cualquier otra pantalla. */}
-                      <Route path="/helpdesk" element={<HelpdeskPage />} />
+                      <Route
+                        path="/helpdesk"
+                        element={
+                          <RequireRol roles={['LIDER', 'DEVELOPER']}>
+                            <HelpdeskPage />
+                          </RequireRol>
+                        }
+                      />
                       {/* Acuerdos Comerciales: los TRES roles del módulo
                           (el Líder sólo ve) y la RLS vuelve a pedir lo mismo
                           con `puede_ver_acuerdos()`. Cada vista es su propia

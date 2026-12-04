@@ -10,19 +10,19 @@ import { ETIQUETAS_ROL } from '../roles'
  *  - `helpdesk_ticket`: el caso. Su `codigo` (HD-1043…) lo genera una
  *    SECUENCIA en la base y es la primary key — así la numeración no se
  *    repite aunque dos sucursales creen a la vez.
- *  - `helpdesk_mensaje`: el chat (mensajes de la sucursal, de TI y del
- *    sistema; las NOTAS INTERNAS sólo las lee el equipo de TI —lo decide
- *    el RLS—).
- *  - `helpdesk_tecnico`: el equipo de GUARDIA, elegido por el Gerente de
- *    TI desde la nómina. Es distinto de la LISTA DE ASIGNACIÓN
+ *  - `helpdesk_mensaje`: el chat (mensajes del equipo Dev y del sistema;
+ *    las NOTAS INTERNAS sólo las lee el equipo Dev —lo decide el RLS—).
+ *  - `helpdesk_tecnico`: el equipo de GUARDIA, elegido por el Líder o el
+ *    DEVELOPER desde la nómina. Es distinto de la LISTA DE ASIGNACIÓN
  *    (`listarCandidatosHelpdesk`): ésa son los USUARIOS con rol
- *    TECNICO_TI.
+ *    DEVELOPER.
  *
- * Quién escribe qué lo decide la base: cualquiera con sesión crea casos y
- * manda mensajes `branch`; el equipo de TI atiende (`es_equipo_ti()`),
- * ASIGNAR es de Líder o Gerente de TI (`es_gerente_ti()`, además en un
- * disparador) y el equipo de guardia lo administra ese mismo par. Ésta capa
- * sólo traduce la forma de la pantalla ↔ la de las tablas.
+ * Quién escribe qué lo decide la base: casos y mensajes los crean SÓLO
+ * Líder y DEVELOPER (`es_equipo_dev()`) — las sucursales ya no reportan
+ * ni leen: es el tablero del equipo—, ASIGNAR es de ese mismo par
+ * (`es_gerente_dev()`, además en un disparador) y el equipo de guardia
+ * lo administra igual. Ésta capa sólo traduce la forma de la pantalla ↔
+ * la de las tablas.
  */
 
 export type EstadoHelpdesk = 'Abierto' | 'En Progreso' | 'Resuelto' | 'Cerrado'
@@ -59,6 +59,8 @@ export interface TicketHelpdesk {
   createdAt: string
   /** Relativo ("hace 5 min") para la lista. */
   updatedAt: string
+  /** El proyecto al que cuelga la solicitud (opcional). */
+  proyectoId: string | null
   /** Sólo con detalle abierto: la lista no las trae. */
   messages: MensajeHelpdesk[]
 }
@@ -73,10 +75,10 @@ export interface TecnicoHelpdesk {
   /**
    * La identidad con la que se GUARDA la asignación: el DNI si viene de la
    * nómina (equipo de guardia) o el `usuarioId` si es un USUARIO con rol
-   * TECNICO_TI —los usuarios no tienen DNI—. Nunca los dos.
+   * DEVELOPER —los usuarios no tienen DNI—. Nunca los dos.
    */
   dni: number | null
-  /** `profiles.id` cuando el atendedor es un usuario con rol TECNICO_TI. */
+  /** `profiles.id` cuando el atendedor es un usuario con rol DEVELOPER. */
   usuarioId?: string | null
 }
 
@@ -104,9 +106,10 @@ type FilaTicket = {
   prioridad: PrioridadHelpdesk
   estado: EstadoHelpdesk
   tecnico_dni: number | null
-  /** El usuario con rol TECNICO_TI que atiende (si el atendedor es un usuario). */
+  /** El usuario con rol DEVELOPER que atiende (si el atendedor es un usuario). */
   tecnico_usuario: string | null
   resolucion_minutos: number | null
+  proyecto_id: string | null
   created_at: string
   updated_at: string
 }
@@ -126,7 +129,8 @@ function aTicket(f: FilaTicket, messages: MensajeHelpdesk[] = []): TicketHelpdes
     id: f.codigo,
     title: f.titulo,
     description: f.descripcion ?? '',
-    branch: f.sucursal_nombre ?? 'Sucursal',
+    branch: f.sucursal_nombre ?? 'Sin sucursal',
+    proyectoId: f.proyecto_id,
     reporterName: f.reportado_nombre ?? '',
     category: f.categoria,
     priority: f.prioridad,
@@ -152,7 +156,7 @@ function aMensaje(f: FilaMensaje): MensajeHelpdesk {
 }
 
 const COLS_TICKET =
-  'codigo, titulo, descripcion, sucursal_nombre, reportado_nombre, categoria, prioridad, estado, tecnico_dni, tecnico_usuario, resolucion_minutos, created_at, updated_at'
+  'codigo, titulo, descripcion, sucursal_nombre, reportado_nombre, categoria, prioridad, estado, tecnico_dni, tecnico_usuario, resolucion_minutos, proyecto_id, created_at, updated_at'
 
 /** Todos los casos, del más reciente al más viejo (como los pinta la lista). */
 export async function listarTicketsHelpdesk(): Promise<TicketHelpdesk[]> {
@@ -188,6 +192,7 @@ export async function crearTicketHelpdesk(datos: {
   reporterName: string
   categoria: string
   prioridad: PrioridadHelpdesk
+  proyectoId?: string | null
 }): Promise<TicketHelpdesk> {
   const usuario = (await supabase.auth.getUser()).data.user
   const { data, error } = await supabase
@@ -200,7 +205,8 @@ export async function crearTicketHelpdesk(datos: {
       reportado_por: usuario?.id ?? null,
       reportado_nombre: datos.reporterName,
       categoria: datos.categoria,
-      prioridad: datos.prioridad
+      prioridad: datos.prioridad,
+      proyecto_id: datos.proyectoId ?? null
     })
     .select(COLS_TICKET)
     .single()
@@ -208,7 +214,9 @@ export async function crearTicketHelpdesk(datos: {
   const ticket = aTicket(data as FilaTicket)
   const primerMensaje: MensajeHelpdesk = {
     id: `local-${Date.now()}`,
-    senderType: 'branch',
+    // Con sucursal el caso viene de la tienda (globo `branch`); sin ella
+    // es una solicitud interna del equipo Dev (globo `it`).
+    senderType: datos.sucursalNombre ? 'branch' : 'it',
     senderName: `${datos.reporterName} (${datos.sucursalNombre})`,
     text: datos.descripcion,
     timestamp: new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' })
@@ -310,7 +318,7 @@ export async function listarTecnicosHelpdesk(): Promise<TecnicoHelpdesk[]> {  co
   return (data ?? []).map((t, i) => ({
     id: String(t.dni),
     name: t.nombre,
-    role: t.especialidad || 'Mesa de Ayuda',
+    role: t.especialidad || 'Métricas Dev',
     avatar: iniciales(t.nombre),
     color: COLORES[i % COLORES.length],
     dni: t.dni
@@ -318,7 +326,7 @@ export async function listarTecnicosHelpdesk(): Promise<TecnicoHelpdesk[]> {  co
 }
 
 /**
- * La LISTA DE ASIGNACIÓN: los USUARIOS con rol TECNICO_TI.
+ * La LISTA DE ASIGNACIÓN: los USUARIOS con rol DEVELOPER.
  *
  * Se leen de `profiles` —cualquier sesión puede leerla (RLS
  * `profiles_select`)— y sólo los ACTIVOS: a un usuario apagado no se le
@@ -330,7 +338,7 @@ export async function listarCandidatosHelpdesk(): Promise<TecnicoHelpdesk[]> {
   const { data, error } = await supabase
     .from('profiles')
     .select('id, nombre, usuario, activo')
-    .eq('rol', 'TECNICO_TI')
+    .eq('rol', 'DEVELOPER')
     .eq('activo', true)
     .order('nombre')
   if (error) throw error
@@ -339,7 +347,7 @@ export async function listarCandidatosHelpdesk(): Promise<TecnicoHelpdesk[]> {
     return {
       id: String(p.id),
       name: nombre,
-      role: ETIQUETAS_ROL.TECNICO_TI,
+      role: ETIQUETAS_ROL.DEVELOPER,
       avatar: iniciales(nombre),
       color: COLORES[i % COLORES.length],
       dni: null,
@@ -363,7 +371,7 @@ export async function agregarTecnicoHelpdesk(t: {
       dni: t.dni,
       nacionalidad: t.nacionalidad ?? 'V',
       nombre: t.nombre,
-      especialidad: t.especialidad?.trim() || 'Mesa de Ayuda',
+      especialidad: t.especialidad?.trim() || 'Métricas Dev',
       activo: true
     },
     { onConflict: 'nacionalidad,dni' }

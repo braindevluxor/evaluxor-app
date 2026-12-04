@@ -3,25 +3,26 @@ import { PGlite } from '@electric-sql/pglite'
 import { bloqueSql } from './supabaseSql'
 
 /**
- * helpdesk.sql (la Mesa de Ayuda), ejecutado en un Postgres de verdad.
+ * helpdesk.sql (Métricas Dev), ejecutado en un Postgres de verdad.
  *
  * POR QUÉ EXISTE ESTE TEST
  * ------------------------
- * Ése es el único archivo donde vive quién puede hacer qué en la mesa de
- * ayuda, y las reglas que sólo fallan cuando alguien consulta con el rol
+ * Ése es el único archivo donde vive quién puede hacer qué en Métricas Dev,
+ * y las reglas que sólo fallan cuando alguien consulta con el rol
  * equivocado:
  *
- *  1. Cualquier sesión CREA casos y los lee (es multisucursal: la que
- *     reporta no pide permiso) pero NO los gestiona: el UPDATE devuelve 0
- *     filas, no error — asignar, estados y prioridad son del Líder.
- *  2. Un mensaje sólo se escribe como `branch`; firmarlo `it` o `system`
- *     es mentir sobre quién contestó, y el RLS lo mata.
- *  3. Las NOTAS INTERNAS no existen para quien no es Líder.
- *  4. El `updated_at` del caso lo mueve el trigger `security definer`: la
- *     sucursal no puede UPDATEar el ticket pero su mensaje igual deja la
- *     marca de que algo pasó (por eso está security definer y no a mano).
+ *  1. SÓLO el equipo Dev (LÍDER y DEVELOPER) CREA y LEE casos: las
+ *     sucursales quedaron fuera — el tablero lo alimenta el equipo. La
+ *     sucursal del caso es un DATO opcional, no una candado.
+ *  2. El equipo gestiona (estados, prioridad, asignación) y el resto no
+ *     toca nada: el UPDATE devuelve 0 filas, no error.
+ *  3. El chat es del equipo: los mensajes `branch` YA NO EXISTEN (nadie
+ *     de sucursal escribe ni lee), y las NOTAS INTERNAS tampoco salen.
+ *  4. El `updated_at` del caso lo mueve el trigger `security definer`
+ *     cuando el equipo manda un mensaje (por eso está security definer y
+ *     no a mano).
  *  5. El `codigo` sale de la SECUENCIA: HD-1043 es el primero y no se
- *     repite aunque dos sucursales creen a la vez.
+ *     repite aunque dos sesiones creen a la vez.
  *
  * Acá se corre el bloque TAL COMO se pega al SQL Editor, dos veces (tiene
  * que ser idempotente), sobre un espejo mínimo de sucursales, profiles y
@@ -47,18 +48,17 @@ const DDL = `
     -- por los dos roles; las POLÍTICAS son las que filtran qué se ve.
     alter default privileges in schema public grant all on tables to anon, authenticated;
     -- …y la secuencia del código HD-#### también: el default del ticket la
-    -- usa al insertar, desde la sesión de la sucursal.
+    -- usa al insertar, desde la sesión del equipo.
     alter default privileges in schema public grant all on sequences to anon, authenticated;
   end $$;
 
-  -- Espejo mínimo de profiles: el bloque no lo toca, pero es_lider() lo lee
-  -- y la política de alta del caso lee sucursal_id (el de la tienda de
-  -- quien reporta: con él, el caso sólo puede abrirse en la SUYA).
+  -- Espejo mínimo de profiles: el bloque no lo toca, pero es_equipo_dev() y
+  -- es_lider() lo leen. El check es el mismo de la base (con DEVELOPER).
   create table public.profiles (
     id uuid primary key references auth.users(id) on delete cascade,
     nombre text not null default '',
     rol text not null default 'SIN_ROL'
-      check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','GERENTE_TI','TECNICO_TI')),
+      check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','DEVELOPER','COOR_ACU','AUD_EX')),
     sucursal_id uuid,
     activo boolean not null default true
   );
@@ -81,8 +81,7 @@ const LIDER = '00000000-0000-0000-0000-000000000d01'
 const SUCURSAL = '00000000-0000-0000-0000-000000000d02'
 const SUCURSAL_ID = '00000000-0000-0000-0000-000000000d03'
 const OTRA_SUCURSAL = '00000000-0000-0000-0000-000000000d04'
-const GERENTE_TI = '00000000-0000-0000-0000-000000000d05'
-const TECNICO_TI = '00000000-0000-0000-0000-000000000d06'
+const DEV = '00000000-0000-0000-0000-000000000d05'
 
 let db: PGlite
 
@@ -91,22 +90,20 @@ beforeAll(async () => {
   await db.exec(DDL)
   await db.exec(
     `insert into auth.users (id) values
-       ('${LIDER}'), ('${SUCURSAL}'), ('${GERENTE_TI}'), ('${TECNICO_TI}')`
+       ('${LIDER}'), ('${SUCURSAL}'), ('${DEV}')`
   )
   await db.exec(
     `insert into public.sucursales (id, nombre) values
        ('${SUCURSAL_ID}', 'Sucursal Las Mercedes'),
        ('${OTRA_SUCURSAL}', 'Sucursal El Bosque')`
   )
-  // La sucursal del perfil es la que la política de alta exige: el caso de
-  // Carlos sólo puede abrirse en SU tienda. Los dos de TI no tienen sucursal
-  // (son roles corporativos) y por eso eligen la del caso.
+  // El equipo Dev (sin sucursal: el caso lo elige él) y un usuario de
+  // sucursal —el que YA NO entra al tablero— para probar los cortes.
   await db.exec(
     `insert into public.profiles (id, nombre, rol, sucursal_id) values
        ('${LIDER}', 'Ana Líder', 'LIDER', null),
        ('${SUCURSAL}', 'Carlos Sucursal', 'EVALUADOR', '${SUCURSAL_ID}'),
-       ('${GERENTE_TI}', 'Gina Gerente TI', 'GERENTE_TI', null),
-       ('${TECNICO_TI}', 'Tomás Técnico TI', 'TECNICO_TI', null)`
+       ('${DEV}', 'Tomás Developer', 'DEVELOPER', null)`
   )
   // Primera corrida… y la segunda: el bloque tiene que ser idempotente.
   await db.exec(bloqueSql('helpdesk.sql'))
@@ -136,7 +133,7 @@ async function conRol(usuario: string, fn: () => Promise<void>): Promise<void> {
   }
 }
 
-/** Baja al rol `anon`: nadie sin sesión toca la mesa de ayuda. */
+/** Baja al rol `anon`: nadie sin sesión toca el tablero. */
 async function conAnon(fn: () => Promise<void>): Promise<void> {
   await como(null)
   await db.exec('set role anon')
@@ -147,7 +144,8 @@ async function conAnon(fn: () => Promise<void>): Promise<void> {
   }
 }
 
-/** Crea un caso devolviendo su código, como lo haría una sucursal. */
+/** Crea un caso devolviendo su código — fuera de `conRol` corre con los
+ *  permisos del dueño de las tablas (es setup, no comportamiento). */
 async function crearCaso(titulo = 'El POS no imprime'): Promise<string> {
   const r = await db.query<{ codigo: string }>(
     `insert into helpdesk_ticket
@@ -163,50 +161,49 @@ async function crearCaso(titulo = 'El POS no imprime'): Promise<string> {
 
 describe('helpdesk.sql · casos', () => {
   it('nace numerado desde HD-1043, con el default de la secuencia', async () => {
-    await conRol(SUCURSAL, async () => {
+    await conRol(DEV, async () => {
       expect(await crearCaso()).toBe('HD-1043')
     })
-    // El default corre en la sesión de la sucursal: si la secuencia no
+    // El default corre en la sesión del equipo: si la secuencia no
     // estuviera concedida, el INSERT moriría antes de llegar al RLS.
-    await conRol(SUCURSAL, async () => {
+    await conRol(DEV, async () => {
       expect(await crearCaso('Segundo caso')).toBe('HD-1044')
     })
   })
 
-  it('el caso nace en la SUCURSAL DEL QUE REPORTA: no se puede abrir en otra', async () => {
-    // La suya: pasa (es lo que hace la pantalla, con la sucursal bloqueada).
-    await conRol(SUCURSAL, async () => {
-      expect(await crearCaso('Caso de mi tienda')).toMatch(/^HD-/)
+  it('CREA sólo el equipo Dev: la sucursal ya no reporta y la sucursal del caso es opcional', async () => {
+    // El equipo crea —con sucursal de la del perfil o sin ninguna—.
+    await conRol(DEV, async () => {
+      expect(await crearCaso('Caso interno del Dev')).toMatch(/^HD-/)
+      const sinSucursal = await db.query<{ codigo: string }>(
+        `insert into helpdesk_ticket (titulo, categoria)
+         values ('Solicitud interna', 'Sistema / ERP') returning codigo`
+      )
+      expect(sinSucursal.rows[0].codigo).toMatch(/^HD-/)
     })
-
-    // La de otra sucursal: el `with check` la rechaza. La pantalla ya muestra
-    // la sucursal como dato y sin selector; la BASE es lo que impide mandarla
-    // a otra desde afuera.
-    await conRol(SUCURSAL, async () => {
-      await expect(
-        db.query(
-          `insert into helpdesk_ticket (titulo, sucursal_id, sucursal_nombre, categoria)
-           values ('Colado en otra tienda', '${OTRA_SUCURSAL}', 'Sucursal El Bosque', 'Redes y Wi-Fi')`
-        )
-      ).rejects.toThrow(/row-level security/i)
-    })
-
-    // El Líder sí puede abrirla en cualquiera: su perfil no tiene sucursal
-    // y, además, `es_lider()` manda.
     await conRol(LIDER, async () => {
-      await expect(
-        db.query(
-          `insert into helpdesk_ticket (titulo, sucursal_id, sucursal_nombre, categoria)
-           values ('Desde oficina', '${SUCURSAL_ID}', 'Sucursal Las Mercedes', 'Redes y Wi-Fi')`
-        )
-      ).resolves.toBeDefined()
+      expect(await crearCaso('Caso del Líder')).toMatch(/^HD-/)
+    })
+
+    // La sucursal: el `with check` la rechaza — ya no reporta casos.
+    await conRol(SUCURSAL, async () => {
+      await expect(crearCaso('De la tienda')).rejects.toThrow(/row-level security/i)
+    })
+    // Y anon, ni hablar.
+    await conAnon(async () => {
+      await expect(crearCaso('Anónimo')).rejects.toThrow(/permission denied|row-level security/i)
     })
   })
 
-  it('cualquier sesión lee todos los casos; anon ni siquiera eso', async () => {
+  it('LEE sólo el equipo Dev; la sucursal no ve ni un caso', async () => {
+    await conRol(DEV, async () => {
+      const r = await db.query(`select codigo from helpdesk_ticket`)
+      expect(r.rows.length).toBeGreaterThanOrEqual(3)
+    })
+    // RLS de SELECT: sin error y SIN filas (no es un 403, es filtrado).
     await conRol(SUCURSAL, async () => {
       const r = await db.query(`select codigo from helpdesk_ticket`)
-      expect(r.rows.length).toBeGreaterThanOrEqual(2)
+      expect(r.rows).toHaveLength(0)
     })
     await conAnon(async () => {
       await expect(db.query(`select codigo from helpdesk_ticket`)).rejects.toThrow(
@@ -223,7 +220,7 @@ describe('helpdesk.sql · casos', () => {
           where codigo = $1 returning codigo`,
         [codigo]
       )
-      // Sin error y SIN filas: la política `using (es_lider())` la deja afuera.
+      // Sin error y SIN filas: la política la deja afuera.
       expect(r.rows).toHaveLength(0)
     })
     const r = await db.query<{ estado: string }>(
@@ -233,9 +230,9 @@ describe('helpdesk.sql · casos', () => {
     expect(r.rows[0].estado).toBe('Abierto')
   })
 
-  it('el Líder sí gestiona: estado, prioridad y técnico', async () => {
-    const codigo = await crearCaso('Caso que TI toma')
-    await conRol(LIDER, async () => {
+  it('el equipo gestiona: estado, prioridad y técnico', async () => {
+    const codigo = await crearCaso('Caso que el Dev toma')
+    await conRol(DEV, async () => {
       const r = await db.query(
         `update helpdesk_ticket
             set estado = 'En Progreso', prioridad = 'Crítica',
@@ -262,31 +259,24 @@ describe('helpdesk.sql · casos', () => {
   })
 })
 
-describe('helpdesk.sql · sólo el gerente reparte', () => {
-  it('el Técnico no asigna: el disparador lo frena, pero el estado sí lo cambia', async () => {
-    const codigo = await crearCaso('Caso que el técnico quiere tomarse')
-    await conRol(TECNICO_TI, async () => {
-      await expect(
-        db.query(
-          `update helpdesk_ticket set tecnico_dni = 44444444, tecnico_nombre = 'Se autoasigna'
-            where codigo = $1`,
-          [codigo]
-        )
-      ).rejects.toThrow(/Sólo el Gerente de TI/)
-
-      // Cambiar el ESTADO es su trabajo: el disparador sólo mira al técnico
-      // de la fila, no al resto de la gestión.
-      const r = await db.query(
-        `update helpdesk_ticket set estado = 'En Progreso' where codigo = $1 returning codigo`,
+describe('helpdesk.sql · el equipo reparte', () => {
+  it('el DEVELOPER asigna —por usuario, sin DNI— porque el equipo es un solo par', async () => {
+    const codigo = await crearCaso('Caso para un usuario del equipo')
+    await conRol(DEV, async () => {
+      const r = await db.query<{ tecnico_usuario: string }>(
+        `update helpdesk_ticket set tecnico_usuario = '${DEV}', tecnico_nombre = 'Tomás Developer'
+          where codigo = $1 returning tecnico_usuario`,
         [codigo]
       )
-      expect(r.rows).toHaveLength(1)
+      // El disparador (`es_gerente_dev()`) los deja: hoy atender y
+      // administrar son el MISMO par (LÍDER y DEVELOPER).
+      expect(r.rows[0].tecnico_usuario).toBe(DEV)
     })
   })
 
-  it('el Gerente de TI sí reparte', async () => {
-    const codigo = await crearCaso('Caso que el gerente reparte')
-    await conRol(GERENTE_TI, async () => {
+  it('el Líder reparte por DNI de la nómina', async () => {
+    const codigo = await crearCaso('Caso que el Líder reparte')
+    await conRol(LIDER, async () => {
       const r = await db.query<{ tecnico_dni: number }>(
         `update helpdesk_ticket set tecnico_dni = 44444444, tecnico_nombre = 'Rosa Redes'
           where codigo = $1 returning tecnico_dni`,
@@ -296,43 +286,30 @@ describe('helpdesk.sql · sólo el gerente reparte', () => {
     })
   })
 
-  it('el atendedor puede ser un USUARIO con rol TECNICO_TI: el disparador también lo mira', async () => {
-    const codigo = await crearCaso('Caso para un usuario técnico')
-
-    // El Técnico no se lo asigna a sí mismo por usuario, tampoco…
-    await conRol(TECNICO_TI, async () => {
-      await expect(
-        db.query(`update helpdesk_ticket set tecnico_usuario = '${TECNICO_TI}' where codigo = $1`, [codigo])
-      ).rejects.toThrow(/Sólo el Gerente de TI/)
-    })
-
-    // …y el Gerente sí: queda guardado el UUID del usuario (que no tiene
-    // DNI) en la columna nueva, con el nombre para mostrar.
-    await conRol(GERENTE_TI, async () => {
-      const r = await db.query<{ tecnico_usuario: string }>(
-        `update helpdesk_ticket set tecnico_usuario = '${TECNICO_TI}', tecnico_nombre = 'Tomás Técnico TI'
-          where codigo = $1 returning tecnico_usuario`,
+  it('la sucursal no reparte: el UPDATE no toca ninguna fila', async () => {
+    const codigo = await crearCaso('Caso que la sucursal quiere asignar')
+    await conRol(SUCURSAL, async () => {
+      const r = await db.query(
+        `update helpdesk_ticket set tecnico_dni = 55555555 where codigo = $1 returning codigo`,
         [codigo]
       )
-      expect(r.rows[0].tecnico_usuario).toBe(TECNICO_TI)
+      expect(r.rows).toHaveLength(0)
     })
   })
 })
 
-describe('helpdesk.sql · el equipo de TI', () => {
-  it('el Técnico atiende el caso, pero no arma el equipo', async () => {
-    const codigo = await crearCaso('Caso para el técnico')
+describe('helpdesk.sql · el equipo Dev', () => {
+  it('la sucursal ni atiende el caso ni arma el equipo', async () => {
+    const codigo = await crearCaso('Caso que la sucursal quiere atender')
 
-    // Atender es su trabajo: toma el caso y cambia el estado.
-    await conRol(TECNICO_TI, async () => {
+    await conRol(SUCURSAL, async () => {
+      // Ni cambia el estado (RLS la deja afuera)…
       const r = await db.query(
-        `update helpdesk_ticket set estado = 'En Progreso', tecnico_nombre = 'Tomás Técnico TI'
-          where codigo = $1 returning codigo`,
+        `update helpdesk_ticket set estado = 'En Progreso' where codigo = $1 returning codigo`,
         [codigo]
       )
-      expect(r.rows).toHaveLength(1)
-
-      // …pero administrar el equipo es de Líder o Gerente de TI.
+      expect(r.rows).toHaveLength(0)
+      // …ni agrega gente al equipo de guardia.
       await expect(
         db.query(`insert into helpdesk_tecnico (dni, nombre) values (555, 'Invitado')`)
       ).rejects.toThrow(/row-level security/i)
@@ -342,40 +319,55 @@ describe('helpdesk.sql · el equipo de TI', () => {
       `select estado from helpdesk_ticket where codigo = $1`,
       [codigo]
     )
-    expect(r.rows[0].estado).toBe('En Progreso')
+    expect(r.rows[0].estado).toBe('Abierto')
   })
 
-  it('el Gerente de TI arma el equipo y escribe notas que el Técnico lee', async () => {
-    await conRol(GERENTE_TI, async () => {
-      await db.query(`insert into helpdesk_tecnico (dni, nombre) values (555, 'Invitado TI')`)
+  it('el DEVELOPER arma el equipo y escribe notas que la sucursal no ve', async () => {
+    await conRol(DEV, async () => {
+      await db.query(`insert into helpdesk_tecnico (dni, nombre) values (555, 'Invitado Dev')`)
       const alta = await db.query(`select dni from helpdesk_tecnico where dni = 555`)
       expect(alta.rows).toHaveLength(1)
       await db.query(`delete from helpdesk_tecnico where dni = 555`)
 
-      // La nota interna la escribe el equipo de TI…
+      // La nota interna la escribe el equipo…
       const codigo = await crearCaso('Caso con nota interna del equipo')
       await db.query(
         `insert into helpdesk_mensaje (codigo_ticket, sender_type, sender_name, texto, es_nota_interna)
-         values ($1, 'it', 'Gina Gerente TI', 'Revisar hoy, es urgente', true)`,
+         values ($1, 'it', 'Tomás Developer', 'Revisar hoy, es urgente', true)`,
         [codigo]
       )
-    })
 
-    // …y el Técnico la lee (la sucursal no: eso cubre su propio test).
-    await conRol(TECNICO_TI, async () => {
+      // …el equipo la lee…
       const n = await db.query<{ n: number }>(
         `select count(*)::int as n from helpdesk_mensaje
-          where es_nota_interna = true and sender_name = 'Gina Gerente TI'`
+          where es_nota_interna = true and sender_name = 'Tomás Developer'`
       )
       expect(Number(n.rows[0].n)).toBe(1)
+    })
+
+    // …y la sucursal no ve NI el chat ni la nota.
+    await conRol(SUCURSAL, async () => {
+      const internas = await db.query(
+        `select count(*)::int as n from helpdesk_mensaje where es_nota_interna = true`
+      )
+      expect((internas.rows[0] as { n: number }).n).toBe(0)
+      const total = await db.query(`select count(*)::int as n from helpdesk_mensaje`)
+      expect((total.rows[0] as { n: number }).n).toBe(0)
     })
   })
 })
 
 describe('helpdesk.sql · chat', () => {
-  it('la sucursal escribe sólo como branch: no puede firmar como TI', async () => {
+  it('la sucursal ya no escribe NADA en el chat: ni como branch ni como TI', async () => {
     const codigo = await crearCaso('Para el chat')
     await conRol(SUCURSAL, async () => {
+      await expect(
+        db.query(
+          `insert into helpdesk_mensaje (codigo_ticket, sender_type, sender_name, texto)
+           values ($1, 'branch', 'Carlos Sucursal', 'Sigue fallando')`,
+          [codigo]
+        )
+      ).rejects.toThrow(/row-level security/i)
       await expect(
         db.query(
           `insert into helpdesk_mensaje (codigo_ticket, sender_type, sender_name, texto)
@@ -393,14 +385,16 @@ describe('helpdesk.sql · chat', () => {
     })
   })
 
-  it('el Líder sí escribe como TI y como sistema', async () => {
-    const codigo = await crearCaso('Para el chat del líder')
+  it('el equipo escribe como TI y como sistema', async () => {
+    const codigo = await crearCaso('Para el chat del equipo')
     await conRol(LIDER, async () => {
       await db.query(
         `insert into helpdesk_mensaje (codigo_ticket, sender_type, sender_name, texto)
          values ($1, 'it', 'Ana Líder (TI)', 'Revisamos el caso')`,
         [codigo]
       )
+    })
+    await conRol(DEV, async () => {
       await db.query(
         `insert into helpdesk_mensaje (codigo_ticket, sender_type, sender_name, texto)
          values ($1, 'system', 'Sistema HelpDesk', 'Caso asignado')`,
@@ -417,56 +411,17 @@ describe('helpdesk.sql · chat', () => {
     ])
   })
 
-  it('las notas internas no existen para la sucursal (son del equipo de TI)', async () => {
-    const codigo = await crearCaso('Caso con nota interna')
-    await conRol(LIDER, async () => {
-      await db.query(
-        `insert into helpdesk_mensaje (codigo_ticket, sender_type, sender_name, texto)
-         values ($1, 'it', 'Ana Líder (TI)', '¿Pueden reiniciar el POS?')`,
-        [codigo]
-      )
-      await db.query(
-        `insert into helpdesk_mensaje
-           (codigo_ticket, sender_type, sender_name, texto, es_nota_interna)
-         values ($1, 'it', 'Ana Líder (TI)', 'El usuario hizo algo raro', true)`,
-        [codigo]
-      )
-    })
-    await conRol(SUCURSAL, async () => {
-      const internas = await db.query(
-        `select count(*)::int as n from helpdesk_mensaje
-          where codigo_ticket = $1 and es_nota_interna = true`,
-        [codigo]
-      )
-      expect((internas.rows[0] as { n: number }).n).toBe(0)
-      // …y el resto del chat sí lo ve: la nota no borra la conversación.
-      const total = await db.query(
-        `select count(*)::int as n from helpdesk_mensaje where codigo_ticket = $1`,
-        [codigo]
-      )
-      expect((total.rows[0] as { n: number }).n).toBe(1)
-    })
-    await conRol(LIDER, async () => {
-      const internas = await db.query(
-        `select count(*)::int as n from helpdesk_mensaje
-          where codigo_ticket = $1 and es_nota_interna = true`,
-        [codigo]
-      )
-      expect((internas.rows[0] as { n: number }).n).toBe(1)
-    })
-  })
-
-  it('el mensaje de la sucursal mueve el updated_at del caso (trigger definer)', async () => {
+  it('el mensaje del equipo mueve el updated_at del caso (trigger definer)', async () => {
     const codigo = await crearCaso('Caso para el sello')
     // Lo pongo viejo a mano: sin el trigger, el mensaje lo dejaría igual.
     await db.query(
       `update helpdesk_ticket set updated_at = now() - interval '1 hour' where codigo = $1`,
       [codigo]
     )
-    await conRol(SUCURSAL, async () => {
+    await conRol(DEV, async () => {
       await db.query(
         `insert into helpdesk_mensaje (codigo_ticket, sender_type, sender_name, texto)
-         values ($1, 'branch', 'Carlos Sucursal (Sucursal Las Mercedes)', 'Sigue fallando')`,
+         values ($1, 'it', 'Tomás Developer', ' Contestado')`,
         [codigo]
       )
     })
@@ -479,8 +434,8 @@ describe('helpdesk.sql · chat', () => {
   })
 })
 
-describe('helpdesk.sql · equipo TI', () => {
-  it('lo carga y quita sólo el Líder; el resto sólo lo lee', async () => {
+describe('helpdesk.sql · equipo Dev', () => {
+  it('lo carga y quita SÓLO el equipo (Líder o DEVELOPER); el resto sólo lo lee', async () => {
     await conRol(SUCURSAL, async () => {
       await expect(
         db.query(
@@ -490,10 +445,20 @@ describe('helpdesk.sql · equipo TI', () => {
       const r = await db.query(`select count(*)::int as n from helpdesk_tecnico`)
       expect((r.rows[0] as { n: number }).n).toBe(0)
     })
-    await conRol(LIDER, async () => {
+    // El DEVELOPER también administra: hoy atender y administrar es el
+    // mismo par (la cerradura `es_gerente_dev()` se mantiene aparte por
+    // si algún día se separan).
+    await conRol(DEV, async () => {
       await db.query(
         `insert into helpdesk_tecnico (dni, nacionalidad, nombre, especialidad)
          values (87654321, 'V', 'Luis Soporte', 'Redes')`
+      )
+      await db.query(`delete from helpdesk_tecnico where dni = 87654321`)
+    })
+    await conRol(LIDER, async () => {
+      await db.query(
+        `insert into helpdesk_tecnico (dni, nacionalidad, nombre, especialidad)
+         values (87654321, 'V', 'Luis Soporte', 'Impresoras')`
       )
       // Re-elegir al mismo lo reactiva con la especialidad nueva (upsert).
       await db.query(

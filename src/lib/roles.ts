@@ -11,8 +11,7 @@ export const ETIQUETAS_ROL: Record<Rol, string> = {
   GERENTE_C: 'Gerente Corporativo',
   GERENTE_TH: 'Gerente de Talento Humano',
   JUEZ: 'Juez de Gran Cosecha',
-  GERENTE_TI: 'Gerente de TI',
-  TECNICO_TI: 'Técnico de TI',
+  DEVELOPER: 'Developer',
   COOR_ACU: 'Coordinador de Acuerdos',
   AUD_EX: 'Auditor de Acuerdos'
 }
@@ -24,8 +23,7 @@ export const ROLES_EDITABLES: Exclude<Rol, 'SIN_ROL'>[] = [
   'GERENTE_C',
   'GERENTE_TH',
   'JUEZ',
-  'GERENTE_TI',
-  'TECNICO_TI',
+  'DEVELOPER',
   'COOR_ACU',
   'AUD_EX'
 ]
@@ -55,23 +53,25 @@ export function cobraAcuerdos(rol: Rol): boolean {
 }
 
 /**
- * El equipo que ATENDE la Mesa de Ayuda: los tres que entran a la vista TI
- * (asignar, estados, chat como TI y notas internas).
+ * El equipo que TRABAJA en Métricas Dev: los que entran a la vista Dev
+ * (asignar, estados, chat y notas internas).
  *
- * Es la MISMA pregunta que la función `es_equipo_ti()` de la base, así que
- * el menú, la ruta y el RLS se responden igual.
+ * Es la MISMA pregunta que la función `es_equipo_dev()` de la base, así que
+ * el menú, la ruta y el RLS se responden igual. (Antes eran GERENTE_TI y
+ * TECNICO_TI: esos dos roles se eliminaron y hoy es DEVELOPER.)
  */
-export function esEquipoTi(rol: Rol): boolean {
-  return rol === 'LIDER' || rol === 'GERENTE_TI' || rol === 'TECNICO_TI'
+export function esEquipoDev(rol: Rol): boolean {
+  return rol === 'LIDER' || rol === 'DEVELOPER'
 }
 
 /**
- * Quién ADMINISTRA la Mesa de Ayuda: alta y baja del equipo de técnicos.
- * El Técnico de TI atiende pero no arma el equipo (mismo corte que en la
- * RLS `es_gerente_ti()`).
+ * Quién ADMINISTRA Métricas Dev: alta y baja del equipo y asignación de
+ * casos. Mismo corte que en la RLS `es_gerente_dev()` — hoy es el mismo
+ * par que `esEquipoDev`, pero la cerradura se mantiene aparte: asignar y
+ * administrar son decisiones que pueden separarse de atender.
  */
-export function gestionaMesaAyuda(rol: Rol): boolean {
-  return rol === 'LIDER' || rol === 'GERENTE_TI'
+export function gestionaMetricasDev(rol: Rol): boolean {
+  return rol === 'LIDER' || rol === 'DEVELOPER'
 }
 
 export function puedeEvaluar(rol: Rol): boolean {
@@ -118,10 +118,9 @@ export function homePorRol(rol: Rol): string {
       // El juez no entra a Resultados (la ruta lo rebotaría acá), así que su
       // casa es directamente el concurso que juzga.
       return '/gran-cosecha/proyectos'
-    case 'GERENTE_TI':
-    case 'TECNICO_TI':
-      // El equipo de TI sólo tiene la Mesa de Ayuda: es donde trabaja y es
-      // adonde vuelve cualquier ruta que les quede fuera.
+    case 'DEVELOPER':
+      // El equipo Dev sólo tiene Métricas Dev: es su tablero de proyectos y
+      // solicitudes, y es adonde vuelve cualquier ruta que le quede fuera.
       return '/helpdesk'
     case 'COOR_ACU':
     case 'AUD_EX':

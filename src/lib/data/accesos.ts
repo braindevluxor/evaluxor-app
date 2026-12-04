@@ -27,7 +27,7 @@ export const VISTAS_MENU: VistaMenu[] = [
   { clave: 'resultados', nombre: 'Resultados', detalle: 'Indicadores, seguimiento por cargo e historial de evaluaciones' },
   { clave: 'cierres', nombre: 'Cierres', detalle: 'Corte mensual de indicadores por departamento para el pago del bono' },
   { clave: 'gran_cosecha', nombre: 'Gran Cosecha', detalle: 'Proyectos del concurso y su página pública' },
-  { clave: 'soporte', nombre: 'Mesa de Ayuda', detalle: 'Reportar casos de soporte y ver los de tu tienda' },
+  { clave: 'soporte', nombre: 'Métricas Dev', detalle: 'Tablero de seguimiento de proyectos y solicitudes del equipo Dev' },
   { clave: 'acuerdos', nombre: 'Acuerdos comerciales', detalle: 'Planos, proveedores, calendario e historial' },
   { clave: 'gestion', nombre: 'Gestión', detalle: 'Unidades, módulos, usuarios y menús de las tiendas' },
   {
