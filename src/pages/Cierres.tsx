@@ -1351,12 +1351,15 @@ export function CierresPage() {
 
   /** Sube capturas de Diseño y publicidad y declara el punto con CUÁNTAS hay. */
   const subirCapturas = async (e: ChangeEvent<HTMLInputElement>) => {
-    const archivos = e.target.files
+    // COPIA los archivos ANTES de limpiar el input: `value = ''` vacía la
+    // MISMA FileList en vivo y, con la referencia ya limpia, el guard de
+    // abajo devolvía sin subir NI avisar — «no cargaba nada».
+    const archivos = Array.from(e.target.files ?? [])
     e.target.value = '' // así se puede volver a subir el mismo archivo
-    if (!archivos?.length || !claveCapturas || !cierre) return
+    if (archivos.length === 0 || !claveCapturas || !cierre) return
     setGuardandoForm(true)
     try {
-      for (const archivo of Array.from(archivos)) {
+      for (const archivo of archivos) {
         await subirImagenCierros(periodo, departamento, claveCapturas, archivo)
       }
       const lista = await listarImagenesCierros(periodo, departamento, claveCapturas)
@@ -1945,6 +1948,26 @@ export function CierresPage() {
                             {imp.tipo === 'saldos' || imp.tipo === 'rotacion'
                               ? 'Por localización'
                               : 'Detalles'}
+                          </button>
+                        ) : null}
+                        {/* DESGLOSE DEL FORMULARIO: los puntos de grupo
+                            (Redes sociales, Acuerdos) colapsaron a UNA fila
+                            y sus datos viven en el panel —la fila lleva su
+                            «Detalles», que abre el MISMO panel que el botón
+                            «Declarar», igual que los demás puntos. */}
+                        {esFormulario && !imp ? (
+                          <button
+                            type="button"
+                            onClick={() => void abrirFormulario(grupoForm ?? '', i.clave)}
+                            aria-expanded={esBajoEstaFila}
+                            aria-label={`Ver detalle de ${nombreFila}`}
+                            title="Ver los datos del formulario"
+                            className="mt-1 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-primary-700 transition-colors hover:bg-primary-100"
+                          >
+                            <ChevronDown
+                              className={cn('h-3.5 w-3.5 transition-transform', esBajoEstaFila && 'rotate-180')}
+                            />
+                            Detalles
                           </button>
                         ) : null}
                         {esAutomatico(i) ? (

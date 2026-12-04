@@ -536,6 +536,11 @@ describe('cierres · dónde vive', () => {
     // El borrador de lo tecleado vive en el equipo: un F5 no lo pierde.
     expect(pagina).toContain('function llaveBorrador')
     expect(pagina).toContain('EL BORRADOR de los formularios')
+    // La fila de grupo tiene SU «Detalles» (abre el panel del formulario)…
+    expect(pagina).toContain('DESGLOSE DEL FORMULARIO')
+    // …y las capturas se copian ANTES de limpiar el input: con la FileList
+    // viva ya vacía, el guard devolvía sin subir nada.
+    expect(pagina).toContain('Array.from(e.target.files ?? [])')
     expect(merc).toContain('export function porcentajeDeCrecimiento')
     expect(merc).toContain('export function marcaPropia')
     expect(merc).toContain('export function porcentajeDeImagenes')
