@@ -644,3 +644,105 @@ describe('helpdesk.sql · sucursales múltiples y subcategorías', () => {
     })
   })
 })
+
+describe('helpdesk.sql · equipo del caso: los DOS Devs y su responsable', () => {
+  it('ambos quedan en la lista y se elige quién responde', async () => {
+    const codigo = await crearCaso('Caso para los dos')
+    // Los DOS en la lista… con Ana (LÍDER) como responsable.
+    await conRol(DEV, async () => {
+      await db.query(
+        `update helpdesk_ticket
+            set devs_asignados = array[$1::uuid, $2::uuid],
+                tecnico_usuario = $1, tecnico_nombre = 'Ana Líder'
+          where codigo = $3`,
+        [LIDER, DEV, codigo]
+      )
+    })
+    // Cambiar SOLO el responsable dentro de la lista también pasa.
+    await conRol(DEV, async () => {
+      await db.query(
+        `update helpdesk_ticket set tecnico_usuario = $1, tecnico_nombre = 'Tomás Developer'
+          where codigo = $2`,
+        [DEV, codigo]
+      )
+    })
+    const r = await db.query<{ devs: string[]; resp: string }>(
+      `select devs_asignados as devs, tecnico_usuario as resp from helpdesk_ticket where codigo = $1`,
+      [codigo]
+    )
+    expect(r.rows[0].devs).toHaveLength(2)
+    expect(r.rows[0].resp).toBe(DEV)
+
+    // El responsable TIENE que estar entre los Devs del caso.
+    await conRol(DEV, async () => {
+      await expect(
+        db.query(
+          `update helpdesk_ticket set tecnico_usuario = $1 where codigo = $2`,
+          [SUCURSAL, codigo]
+        )
+      ).rejects.toThrow(/responsable tiene que estar entre los Devs/i)
+    })
+
+    // Sacar a todos deja el caso SIN responsable (y sin lista).
+    await conRol(DEV, async () => {
+      await db.query(
+        `update helpdesk_ticket set devs_asignados = '{}', tecnico_usuario = null, tecnico_nombre = null
+          where codigo = $1`,
+        [codigo]
+      )
+    })
+    const limpio = await db.query<{ devs: number; resp: string | null }>(
+      `select cardinality(devs_asignados)::int as devs, tecnico_usuario as resp
+         from helpdesk_ticket where codigo = $1`,
+      [codigo]
+    )
+    expect(limpio.rows[0].devs).toBe(0)
+    expect(limpio.rows[0].resp).toBeNull()
+  })
+
+  it('una sucursal no arma equipo: el update ni le llega', async () => {
+    const codigo = await crearCaso('Intocable para sucursal')
+    await conRol(SUCURSAL, async () => {
+      const r = await db.query(
+        `update helpdesk_ticket set devs_asignados = array[$1::uuid] where codigo = $2`,
+        [SUCURSAL, codigo]
+      )
+      expect(r.affectedRows ?? 0).toBe(0)
+    })
+    const r = await db.query<{ n: number }>(
+      `select cardinality(devs_asignados)::int as n from helpdesk_ticket where codigo = $1`,
+      [codigo]
+    )
+    expect(r.rows[0].n).toBe(0)
+  })
+
+  it('la corrida del bloque RESPALDA la lista desde el responsable viejo', async () => {
+    // SIN SESIÓN (como en el SQL Editor): el disparador de asignación
+    // sólo exime cuando `auth.uid()` es null, y la sesión anterior seguía
+    // siendo la del test previo (sucursal).
+    await como(null)
+    // Fila de antes: responsable sin lista.
+    await db.query(
+      `insert into helpdesk_ticket
+         (titulo, categoria, tecnico_usuario, tecnico_nombre)
+       values ('Caso con responsable de antes', 'Credenciales y permisos', $1, 'Ana Líder')`,
+      [LIDER]
+    )
+    // Un caso ya con lista NO se toca (el responsable también está dentro).
+    await db.query(
+      `insert into helpdesk_ticket
+         (titulo, categoria, tecnico_usuario, devs_asignados)
+       values ('Caso ya con lista', 'Credenciales y permisos', $1, array[$1::uuid])`,
+      [DEV]
+    )
+    await db.exec(bloqueSql('helpdesk.sql'))
+    const r = await db.query<{ titulo: string; devs: string[] }>(
+      `select titulo, devs_asignados as devs from helpdesk_ticket
+        where titulo in ('Caso con responsable de antes', 'Caso ya con lista') order by titulo`
+    )
+    expect(r.rows).toEqual([
+      { titulo: 'Caso con responsable de antes', devs: [LIDER] },
+      { titulo: 'Caso ya con lista', devs: [DEV] },
+    ])
+  })
+})

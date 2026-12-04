@@ -151,6 +151,17 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     // TODAS o ninguna — no un selector simple.
     expect(datos).toContain('sucursalesNombres: string[]')
     expect(ayuda).toContain('function coincideSucursales')
+    // COMENTARIOS (antes «chat») y ESTADO aparte: la caja publica
+    // comentarios y el estado se cambia en su propio selector.
+    expect(ayuda).toContain('handlePublicarComentario')
+    expect(ayuda).toContain('Comentarios del caso')
+    expect(ayuda).toContain('handleStatusChange(selectedTicket.id')
+    // EQUIPO DEL CASO: los DOS Devs en la lista y el responsable de ellos
+    // — se elige sólo cuando atienden los dos.
+    expect(datos).toContain('devsAsignados?: string[]')
+    expect(ayuda).toContain('handleEquipoDelCaso')
+    expect(ayuda).toContain('Devs en el caso')
+    expect(ayuda).toContain('Responsable del caso')
     // …y la identidad con la que se guarda es el USUARIO (no hay DNI).
     expect(datos).toContain('usuarioId: p.id')
     const sqlDebe = fuente('../../supabase/schema.sql')

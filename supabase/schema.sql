@@ -9012,11 +9012,26 @@ grant execute on function public.es_gerente_dev() to authenticated;
 alter table public.helpdesk_ticket
   add column if not exists tecnico_usuario uuid references public.profiles(id) on delete set null;
 
+-- ASIGNACIÓN MÚLTIPLE: al caso lo pueden atender LOS DOS Devs —
+-- `devs_asignados` es la LISTA— y de ellos UNO es el RESPONSABLE
+-- (`tecnico_usuario`, el campo viejo: es el que filtra, pinta y hereda el
+-- histórico). Si alguien no está en la lista no puede ser responsable
+-- (invariante del disparador de más abajo). El respaldo sólo toma las
+-- filas que todavía no tienen lista: un repegado posterior no la pisa.
+alter table public.helpdesk_ticket
+  add column if not exists devs_asignados uuid[] not null default '{}';
+
+update public.helpdesk_ticket
+   set devs_asignados = array[tecnico_usuario]
+ where tecnico_usuario is not null
+   and cardinality(devs_asignados) = 0
+   and not (tecnico_usuario = any (devs_asignados));
+
 -- SÓLO EL EQUIPO DEV (o el Líder) ASIGNA CASOS: nadie más ni se
 -- autoasigna ni reparte, ni desde la pantalla ni desde la API. RLS no
 -- puede mirar COLUMNAS, así que esto va en un disparador y se fija sólo
--- cuando el atendedor de la fila CAMBIA — cambiar el estado sigue siendo
--- de todo el equipo Dev.
+-- cuando la LISTA de Devs o el responsable de la fila CAMBIA — cambiar el
+-- estado sigue siendo de todo el equipo Dev.
 create or replace function public.helpdesk_solo_gerente_asigna()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -9028,15 +9043,24 @@ begin
     return new;
   end if;
   if tg_op = 'INSERT' then
-    if (new.tecnico_dni is not null or new.tecnico_usuario is not null)
+    if (new.tecnico_dni is not null or new.tecnico_usuario is not null
+        or cardinality(coalesce(new.devs_asignados, '{}')) > 0)
        and not public.es_gerente_dev() then
       raise exception 'Sólo el equipo Dev (o el Líder) asigna casos.';
     end if;
   elsif (new.tecnico_dni is distinct from old.tecnico_dni)
-     or (new.tecnico_usuario is distinct from old.tecnico_usuario) then
+     or (new.tecnico_usuario is distinct from old.tecnico_usuario)
+     or (coalesce(new.devs_asignados, '{}') is distinct from coalesce(old.devs_asignados, '{}')) then
     if not public.es_gerente_dev() then
       raise exception 'Sólo el equipo Dev (o el Líder) asigna casos.';
     end if;
+  end if;
+  -- EL RESPONSABLE TIENE QUE ESTAR EN LA LISTA del caso: con lista vacía
+  -- todavía no hay nada que cruzar (la lista la llena el que asigna).
+  if new.tecnico_usuario is not null
+     and cardinality(coalesce(new.devs_asignados, '{}')) > 0
+     and not (new.tecnico_usuario = any (new.devs_asignados)) then
+    raise exception 'El responsable tiene que estar entre los Devs asignados al caso.';
   end if;
   return new;
 end; $$;

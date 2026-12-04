@@ -56,8 +56,10 @@ export interface TicketHelpdesk {
   subcategoriaNombre: string
   priority: PrioridadHelpdesk
   status: EstadoHelpdesk
-  /** DNI del técnico asignado como texto (id de la lista de la pantalla). */
+  /** El RESPONSABLE: id del Dev que responde por el caso (o el DNI viejo). */
   assignedTo: string | null
+  /** La LISTA de Devs que atienden el caso — pueden ser los dos. */
+  devsAsignados: string[]
   resolutionMinutes: number | null
   /** Fecha corta "29/09 18:40" para el encabezado del detalle. */
   createdAt: string
@@ -114,8 +116,10 @@ type FilaTicket = {
   prioridad: PrioridadHelpdesk
   estado: EstadoHelpdesk
   tecnico_dni: number | null
-  /** El usuario con rol DEVELOPER que atiende (si el atendedor es un usuario). */
+  /** El RESPONSABLE: el usuario con rol DEVELOPER (si no es de la nómina). */
   tecnico_usuario: string | null
+  /** La LISTA de Devs que atienden el caso (pueden ser los dos). */
+  devs_asignados: string[] | null
   resolucion_minutos: number | null
   proyecto_id: string | null
   created_at: string
@@ -152,8 +156,17 @@ function aTicket(f: FilaTicket, messages: MensajeHelpdesk[] = []): TicketHelpdes
     category: f.categoria,
     priority: f.prioridad,
     status: f.estado,
-    assignedTo:
-    f.tecnico_usuario ?? (f.tecnico_dni != null ? String(f.tecnico_dni) : null),
+    // El RESPONSABLE: el usuario con rol DEVELOPER o, en casos viejos, el
+    // DNI de la nómina.
+    assignedTo: f.tecnico_usuario ?? (f.tecnico_dni != null ? String(f.tecnico_dni) : null),
+    // La LISTA de Devs del caso (pueden ser los dos): si la fila no
+    // tiene lista pero sí responsable, se deriva de él — así los casos
+    // viejos siguen apareciendo en su filtro.
+    devsAsignados: f.devs_asignados?.length
+      ? f.devs_asignados
+      : f.tecnico_usuario
+        ? [f.tecnico_usuario]
+        : [],
     resolutionMinutes: f.resolucion_minutos,
     createdAt: formatearFechaHora(f.created_at),
     updatedAt: desdeAhora(f.updated_at),
@@ -173,7 +186,7 @@ function aMensaje(f: FilaMensaje): MensajeHelpdesk {
 }
 
 const COLS_TICKET =
-  'codigo, titulo, descripcion, sucursal_nombre, sucursales_nombres, reportado_nombre, categoria, subcategoria_nombre, subcategoria_id, prioridad, estado, tecnico_dni, tecnico_usuario, resolucion_minutos, proyecto_id, created_at, updated_at'
+  'codigo, titulo, descripcion, sucursal_nombre, sucursales_nombres, reportado_nombre, categoria, subcategoria_nombre, subcategoria_id, prioridad, estado, tecnico_dni, tecnico_usuario, devs_asignados, resolucion_minutos, proyecto_id, created_at, updated_at'
 
 /** Todos los casos, del más reciente al más viejo (como los pinta la lista). */
 export async function listarTicketsHelpdesk(): Promise<TicketHelpdesk[]> {
@@ -313,6 +326,8 @@ export async function actualizarTicketHelpdesk(
     tecnicoDni?: number | null
     tecnicoUsuario?: string | null
     tecnicoNombre?: string | null
+    /** La LISTA de Devs del caso (siempre junto al responsable). */
+    devsAsignados?: string[]
     resolucionMinutos?: number | null
   },
   mensajeSistema: string
@@ -323,6 +338,7 @@ export async function actualizarTicketHelpdesk(
   if (cambios.tecnicoDni !== undefined) campos.tecnico_dni = cambios.tecnicoDni
   if (cambios.tecnicoUsuario !== undefined) campos.tecnico_usuario = cambios.tecnicoUsuario
   if (cambios.tecnicoNombre !== undefined) campos.tecnico_nombre = cambios.tecnicoNombre
+  if (cambios.devsAsignados !== undefined) campos.devs_asignados = cambios.devsAsignados
   if (cambios.resolucionMinutos !== undefined) campos.resolucion_minutos = cambios.resolucionMinutos
   if (Object.keys(campos).length) {
     const { error } = await supabase.from('helpdesk_ticket').update(campos).eq('codigo', codigo)

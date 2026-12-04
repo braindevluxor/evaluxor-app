@@ -276,13 +276,13 @@ function formatTimeNow(): string {
 // ============================================================================
 
 export function HelpdeskPage() {
-  // El rol SALE DE LA SESIÓN: la vista TI es del EQUIPO —Líder, Gerente de
-  // TI y Técnico de TI—, la misma cerradura que `es_equipo_ti()` en RLS y
-  // la que arma el menú; el resto ve la de sucursal.
+  // El rol SALE DE LA SESIÓN: la vista es del EQUIPO —Líder o
+  // DEVELOPER—, la misma cerradura que `es_equipo_dev()` en RLS y
+  // la que arma el menú; el resto ni llega (RequireRol).
   const { profile } = useAuth();
   const rol = profile?.rol ?? 'SIN_ROL';
   const role = esEquipoDev(rol) ? 'it' : 'branch';
-  /** Sólo Líder o Gerente de TI arman el equipo de técnicos. */
+  /** Sólo Líder o DEVELOPER arman el equipo del caso y reparten. */
   const puedeAdministrarTecnicos = gestionaMetricasDev(rol);
   /**
    * El Gerente de Sucursal sólo mira lo SUYO: sus estadísticas no deben
@@ -344,15 +344,15 @@ export function HelpdeskPage() {
   const [proyectos, setProyectos] = useState<Proyecto[]>([]);
   const [responsables, setResponsables] = useState<{ id: string; nombre: string }[]>([]);
 
-  // Estado del chat en el detalle del caso
-  const [chatInput, setChatInput] = useState('');
+  // Estado del COMENTARIO en el detalle del caso
+  const [comentarioInput, setComentarioInput] = useState('');
   const [isInternalNote, setIsInternalNote] = useState(false);
   const [simulatedAttachment, setSimulatedAttachment] = useState('');
 
   // Notificación toast discreta
   const [toast, setToast] = useState<string | null>(null);
 
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const comentarioEndRef = useRef<HTMLDivElement | null>(null);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -411,13 +411,13 @@ export function HelpdeskPage() {
     })();
 
     // 3) La LISTA DE ASIGNACIÓN: los usuarios con rol DEVELOPER. De acá salen
-    //    los selectores de «Técnico asignado» y los filtros por técnico.
+    //    los selectores de «Responsable» y los filtros por responsable.
     void (async () => {
       try {
         const cand = await listarCandidatosHelpdesk();
         if (vivo) setCandidatos(cand);
       } catch (e) {
-        aviso('No se pudo cargar la lista de técnicos', e);
+        aviso('No se pudo cargar la lista de Devs', e);
       }
     })();
 
@@ -452,7 +452,7 @@ export function HelpdeskPage() {
   /**
    * Quiénes pueden APARECER como dueño de un caso: la LISTA DE ASIGNACIÓN
    * (usuarios con rol DEVELOPER) — sirve para los filtros, la carga por
-   * técnico y para buscar quién está asignado.
+   * responsable y para buscar quién está asignado.
    *
    * El «equipo de guardia» que se declaraba antes YA NO EXISTE: son dos
    * personas que siempre están activas con el rol DEVELOPER, así que no
@@ -485,10 +485,10 @@ export function HelpdeskPage() {
     [tickets, selectedTicketId]
   );
 
-  // Auto-scroll del chat al recibir o enviar mensajes en la vista de detalle
+  // Auto-scroll de los comentarios al recibir o enviar uno en el detalle
   useEffect(() => {
     if (activeView === 'detail') {
-      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      comentarioEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [selectedTicket?.messages?.length, selectedTicketId, activeView]);
 
@@ -534,8 +534,8 @@ export function HelpdeskPage() {
    *
    * Para el Gerente de Sucursal son los de SU tienda (o ninguno, si su
    * perfil no tiene sucursal cargada): el KPI, la categoría, la carga por
-   * técnico y las urgencias no pueden contar lo de las demás. Para el
-   * equipo de TI y los roles corporativos son TODOS.
+   * responsable y las urgencias no pueden contar lo de las demás. Para el
+   * equipo Dev son TODOS.
    */
   const ticketsDelDashboard = useMemo(
     () => (esGerenteSucursal ? tickets.filter((t) => t.branch === sucursalPropia) : tickets),
@@ -601,7 +601,7 @@ export function HelpdeskPage() {
     })).sort((a, b) => b.count - a.count);
   }, [ticketsDelDashboard]);
 
-  // Carga de trabajo por técnico para el Dashboard
+  // Carga de trabajo por responsable para el Dashboard
   const techWorkload = useMemo(() => {
     return atendedores.map((tech) => {
       const assigned = ticketsDelDashboard.filter((t) => t.assignedTo === tech.id);
@@ -700,7 +700,7 @@ export function HelpdeskPage() {
     await recargarProyectos();
   };
 
-  // Abrir la sala de atención: primero el chat (lo que más tarda), después
+  // Abrir el caso: primero los comentarios (lo que más tarda), después
   // la vista — así nunca se ve un detalle sin su conversación.
   const handleOpenTicketDetail = async (ticketId: string) => {
     setPreviousView(activeView === 'detail' ? 'tickets' : activeView);
@@ -724,8 +724,8 @@ export function HelpdeskPage() {
 
 
   // Crear un nuevo ticket desde una sucursal: el caso con su primer
-  // mensaje (la descripción) y, si TI ya eligió técnico, con la asignación
-  // inicial — el mismo flujo de la maqueta, ahora persistido.
+  // mensaje (la descripción) y, si al crear ya se eligió responsable, con
+  // la asignación inicial — el mismo flujo de la maqueta, ahora persistido.
   const handleCreateTicket = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!newTitle.trim() || !newDescription.trim()) return;
@@ -782,6 +782,7 @@ export function HelpdeskPage() {
           creado.id,
           {
             estado: 'En Progreso',
+            devsAsignados: assignedTech.usuarioId ? [assignedTech.usuarioId] : [],
             tecnicoDni: assignedTech.usuarioId ? null : assignedTech.dni,
             tecnicoUsuario: assignedTech.usuarioId ?? null,
             tecnicoNombre: assignedTech.name
@@ -795,6 +796,7 @@ export function HelpdeskPage() {
                   ...t,
                   status: 'En Progreso',
                   assignedTo: assignedTech.id,
+                  devsAsignados: assignedTech.usuarioId ? [assignedTech.usuarioId] : [],
                   messages: [
                     ...t.messages,
                     {
@@ -829,38 +831,65 @@ export function HelpdeskPage() {
 
 
 
-  // Asignar o reasignar técnico a un ticket
-  const handleAssignTechnician = async (ticketId: string, techId: string) => {
-    // Sólo el Gerente de TI (o el Líder) reparte: el Técnico atiende, no
-    // asigna — la misma regla que cumple el disparador de la base.
+  /**
+   * EL EQUIPO DEL CASO: la LISTA de Devs que lo atienden (pueden ser los
+   * DOS) y el RESPONSABLE de ellos. Reglas de la casa:
+   *
+   *  - con la lista vacía el caso queda SIN ASIGNAR;
+   *  - con UNO, ese es el responsable (no hay nada que elegir);
+   *  - con DOS o más, se escoge quién responde — si no se eligió, queda
+   *    el primero;
+   *  - el responsable siempre cierra DENTRO de la lista (lo exige el
+   *    disparador de la base).
+   *
+   * Asignar un responsable a un caso Abierto lo pasa a «En Progreso»,
+   * como siempre.
+   */
+  const handleEquipoDelCaso = async (
+    ticketId: string,
+    devs: string[],
+    responsable: string | null
+  ) => {
     if (!puedeAdministrarTecnicos) return;
-    const normalizedTechId = techId === '' ? null : techId;
-    const techObj = atendedores.find((t) => t.id === normalizedTechId) ?? null;
     const actual = tickets.find((t) => t.id === ticketId);
-    if (!actual || actual.assignedTo === normalizedTechId) return;
+    if (!actual) return;
 
-    const nextStatus = normalizedTechId && actual.status === 'Abierto' ? 'En Progreso' : actual.status;
-    const sysText = techObj
-      ? `Ticket asignado a ${techObj.name} (${techObj.role}).${
-          nextStatus !== actual.status ? ` Estado actualizado a "${nextStatus}".` : ''
-        }`
-      : 'Asignación de técnico removida; el ticket queda sin asignar.';
+    const lista = [...new Set(devs.filter(Boolean))];
+    const resp =
+      lista.length === 0
+        ? null
+        : responsable && lista.includes(responsable)
+          ? responsable
+          : lista[0];
+    if (lista.join(',') === (actual.devsAsignados ?? []).join(',') && resp === actual.assignedTo)
+      return;
+
+    const nombreDe = (id: string) =>
+      atendedores.find((t) => t.id === id)?.name ?? id;
+    const nombreResp = resp ? nombreDe(resp) : null;
+    const nextStatus = resp && actual.status === 'Abierto' ? 'En Progreso' : actual.status;
+    const sysText =
+      lista.length === 0
+        ? 'Asignación removida; el caso queda sin Devs.'
+        : `Devs del caso: ${lista.map(nombreDe).join(', ')}. Responsable: ${nombreResp}.${
+            nextStatus !== actual.status ? ` Estado actualizado a "${nextStatus}".` : ''
+          }`;
+
+    const candidato = resp ? atendedores.find((t) => t.id === resp) ?? null : null;
+    // Un caso viejo puede tener por responsable un DNI de la nómina que
+    // no está en la lista de candidatos: se conserva tal cual.
+    const dniViejo = resp && !candidato && /^\d+$/.test(resp) ? Number(resp) : null;
+    const cambios = {
+      ...(lista.length ? { devsAsignados: lista } : { devsAsignados: [] }),
+      tecnicoDni: dniViejo,
+      tecnicoUsuario: dniViejo ? null : resp,
+      tecnicoNombre: candidato ? candidato.name : dniViejo != null ? undefined : null,
+      ...(nextStatus !== actual.status ? { estado: nextStatus } : {}),
+    };
     try {
-      await actualizarTicketHelpdesk(
-        ticketId,
-        {
-          // La identidad del atendedor: el USUARIO con rol DEVELOPER
-          // (los de hoy no tienen DNI) o, en casos viejos, el DNI de la
-          // nómina —nunca los dos—, más el nombre que se muestra.
-          tecnicoDni: techObj?.usuarioId ? null : techObj?.dni ?? null,
-          tecnicoUsuario: techObj?.usuarioId ?? null,
-          tecnicoNombre: techObj?.name ?? null,
-          ...(nextStatus !== actual.status ? { estado: nextStatus } : {}),
-        },
-        sysText
-      );
+      await actualizarTicketHelpdesk(ticketId, cambios, sysText);
     } catch {
-      showToast('No se pudo guardar la asignación.');
+      showToast('No se pudo guardar el equipo del caso.');
       return;
     }
 
@@ -870,14 +899,15 @@ export function HelpdeskPage() {
           ? t
           : {
               ...t,
-              assignedTo: normalizedTechId,
+              assignedTo: resp,
+              devsAsignados: lista,
               status: nextStatus,
               updatedAt: 'recién',
               messages: [
                 ...t.messages,
                 {
-                  id: `m-sys-${Date.now()}`,
-                  senderType: 'system',
+                  id: `m-eq-${Date.now()}`,
+                  senderType: 'system' as const,
                   senderName: 'Sistema HelpDesk',
                   text: sysText,
                   timestamp: formatTimeNow(),
@@ -886,8 +916,11 @@ export function HelpdeskPage() {
             }
       )
     );
-    if (techObj) showToast(`Asignado a ${techObj.name}`);
-    else showToast('Técnico desasignado');
+    showToast(
+      lista.length === 0
+        ? 'Caso sin asignar'
+        : `Equipo: ${lista.map(nombreDe).join(', ')} — responsable ${nombreResp}`
+    );
   };
 
 
@@ -979,21 +1012,21 @@ export function HelpdeskPage() {
 
 
 
-  // Enviar mensaje en el chat del caso: lo escribe la sucursal ('branch')
+  // Publicar un COMENTARIO en el caso: lo escribe la sucursal ('branch')
   // o TI ('it', que además mueve el caso a "En Progreso" si estaba abierto
   // —el auto-move de la maqueta—).
-  const handleSendMessage = async (e: FormEvent<HTMLFormElement>) => {
+  const handlePublicarComentario = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!selectedTicket) return;
-    if (!chatInput.trim() && !simulatedAttachment) return;
+    if (!comentarioInput.trim() && !simulatedAttachment) return;
 
     const senderName =
       role === 'it'
         ? `${profile?.nombre ?? 'TI'} (TI)`
         : `${selectedTicket.reporterName} (${selectedTicket.branch})`;
     const finalText = simulatedAttachment
-      ? `${chatInput.trim() ? `${chatInput.trim()}\n` : ''}[Adjunto: ${simulatedAttachment}]`
-      : chatInput.trim();
+      ? `${comentarioInput.trim() ? `${comentarioInput.trim()}\n` : ''}[Adjunto: ${simulatedAttachment}]`
+      : comentarioInput.trim();
     const esNotaInterna = role === 'it' && isInternalNote;
     const autoMove = role === 'it' && !isInternalNote && selectedTicket.status === 'Abierto';
 
@@ -1007,7 +1040,7 @@ export function HelpdeskPage() {
         cambiarA: autoMove ? 'En Progreso' : undefined,
       });
     } catch {
-      showToast('No se pudo enviar el mensaje.');
+      showToast('No se pudo publicar el comentario.');
       return;
     }
 
@@ -1025,7 +1058,7 @@ export function HelpdeskPage() {
             id: `m-auto-${Date.now()}`,
             senderType: 'system',
             senderName: 'Sistema HelpDesk',
-            text: 'Estado actualizado automáticamente a "En Progreso" por respuesta de TI.',
+            text: 'Estado actualizado automáticamente a "En Progreso" por respuesta del equipo Dev.',
             timestamp: formatTimeNow(),
           },
         ]
@@ -1044,7 +1077,7 @@ export function HelpdeskPage() {
       )
     );
 
-    setChatInput('');
+    setComentarioInput('');
     setSimulatedAttachment('');
     setIsInternalNote(false);
   };
@@ -1391,7 +1424,7 @@ export function HelpdeskPage() {
                           Casos Prioritarios en Curso
                         </h3>
                         <p className="text-xs text-slate-500">
-                          Haz clic sobre cualquier caso para abrir su sala de atención y chat
+                          Haz clic sobre cualquier caso para abrirlo y ver sus comentarios
                         </p>
                       </div>
                       <button
@@ -1526,7 +1559,7 @@ export function HelpdeskPage() {
                       onChange={(e) => setTechFilter(e.target.value)}
                       className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-primary cursor-pointer"
                     >
-                      <option value="Todos">Técnico: Todos</option>
+                      <option value="Todos">Responsable: Todos</option>
                       <option value="unassigned">Sin asignar</option>
                       {atendedores.map((t) => (
                         <option key={t.id} value={t.id}>
@@ -1560,7 +1593,7 @@ export function HelpdeskPage() {
                     {filteredTickets.length === 1 ? 'caso' : 'casos'}
                   </span>
                   <span className="text-[11px] text-slate-500">
-                    Haz clic en una fila para abrir el chat y atender el caso
+                    Haz clic en una fila para abrir el caso y ver sus comentarios
                   </span>
                 </div>
 
@@ -1590,8 +1623,8 @@ export function HelpdeskPage() {
                           <th className="py-3.5 px-4">Categoría</th>
                           <th className="py-3.5 px-4">Prioridad</th>
                           <th className="py-3.5 px-4">Estado</th>
-                          <th className="py-3.5 px-4">Técnico Asignado</th>
-                          <th className="py-3.5 px-4 text-center">Chat</th>
+                          <th className="py-3.5 px-4">Responsable</th>
+                          <th className="py-3.5 px-4 text-center">Comentarios</th>
                           <th className="py-3.5 px-4 text-right">Atender</th>
                         </tr>
                       </thead>
@@ -1665,9 +1698,19 @@ export function HelpdeskPage() {
                                 {puedeAdministrarTecnicos ? (
                                   <select
                                     value={ticket.assignedTo || ''}
-                                    onChange={(e) =>
-                                      handleAssignTechnician(ticket.id, e.target.value)
-                                    }
+                                    onChange={(e) => {
+                                      // En la lista se elige el RESPONSABLE:
+                                      // si no estaba en la lista del caso,
+                                      // se suma — nadie sale.
+                                      const nuevo = e.target.value;
+                                      handleEquipoDelCaso(
+                                        ticket.id,
+                                        nuevo
+                                          ? [...new Set([...(ticket.devsAsignados ?? []), nuevo])]
+                                          : [],
+                                        nuevo || null
+                                      );
+                                    }}
                                     className={`text-xs font-semibold rounded-lg px-2.5 py-1.5 border cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/20 ${
                                       assignedTech
                                         ? 'bg-primary-50/70 border-primary-200 text-primary-900'
@@ -1786,7 +1829,10 @@ export function HelpdeskPage() {
 
               {/* LAYOUT DE 2 ÁREAS AJUSTADO AL ALTO DISPONIBLE */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1 min-h-0">
-                {/* COLUMNA PRINCIPAL: ENCABEZADO DEL PROBLEMA + HILO DE CHAT CON SCROLL INTERNO */}
+                {/* COLUMNA PRINCIPAL: ENCABEZADO DEL PROBLEMA + COMENTARIOS
+                    DEL CASO (antes era un chat: ahora cada uno deja su
+                    comentario y el estado se cambia en el panel de la
+                    derecha, con su entrada en la bitácora) */}
                 <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden flex flex-col h-[580px] lg:h-full min-h-0">
                   {/* Resumen del caso fijo */}
                   <div className="p-4 sm:p-5 border-b border-slate-200 bg-slate-50/70 shrink-0">
@@ -1798,8 +1844,19 @@ export function HelpdeskPage() {
                     </p>
                   </div>
 
-                  {/* Hilo de mensajes desplazable */}
-                  <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 bg-slate-50/40 min-h-0">
+                  {/* Comentarios del caso, del más viejo al más reciente */}
+                  <div className="px-4 sm:px-6 pt-4 shrink-0">
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                        <MessageSquare className="w-4 h-4 text-primary-700" />
+                        Comentarios del caso
+                      </h4>
+                      <span className="text-[11px] font-bold text-slate-500">
+                        {selectedTicket.messages.filter((m) => m.senderType !== 'system').length}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-4 sm:pb-6 pt-3 space-y-4 bg-slate-50/40 min-h-0">
                     {selectedTicket.messages.map((msg) => {
                       if (msg.senderType === 'system') {
                         return (
@@ -1855,12 +1912,12 @@ export function HelpdeskPage() {
                         </div>
                       );
                     })}
-                    <div ref={chatEndRef} />
+                    <div ref={comentarioEndRef} />
                   </div>
 
-                  {/* Caja de envío de mensajes fija al fondo */}
+                  {/* Caja de COMENTARIOS fija al fondo */}
                   <form
-                    onSubmit={handleSendMessage}
+                    onSubmit={handlePublicarComentario}
                     className="p-3.5 sm:p-4 bg-white border-t border-slate-200 flex flex-col gap-2 shrink-0"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1899,7 +1956,7 @@ export function HelpdeskPage() {
                             <Lock className="w-3.5 h-3.5" />
                             <span>
                               {isInternalNote
-                                ? 'Nota Interna (Solo TI)'
+                                ? 'Nota Interna (Sólo Dev)'
                                 : 'Marcar como Nota Interna'}
                             </span>
                           </button>
@@ -1919,14 +1976,14 @@ export function HelpdeskPage() {
                     <div className="flex items-center gap-2.5">
                       <input
                         type="text"
-                        value={chatInput}
-                        onChange={(e) => setChatInput(e.target.value)}
+                        value={comentarioInput}
+                        onChange={(e) => setComentarioInput(e.target.value)}
                         placeholder={
                           isInternalNote
-                            ? 'Escribe una nota técnica privada para el equipo de TI...'
+                            ? 'Nota privada: sólo la ve el equipo Dev…'
                             : role === 'it'
-                            ? 'Escribe la respuesta o diagnóstico para la sucursal...'
-                            : 'Escribe un mensaje para el técnico asignado...'
+                            ? 'Escribí un comentario con tu diagnóstico o avance…'
+                            : 'Escribí un comentario…'
                         }
                         className={`flex-1 px-4 py-2.5 rounded-xl border text-xs sm:text-sm focus:outline-none focus:ring-2 transition-all ${
                           isInternalNote
@@ -1936,9 +1993,9 @@ export function HelpdeskPage() {
                       />
                       <button
                         type="submit"
-                        disabled={!chatInput.trim() && !simulatedAttachment}
+                        disabled={!comentarioInput.trim() && !simulatedAttachment}
                         className={`inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-white transition-all shadow-sm ${
-                          !chatInput.trim() && !simulatedAttachment
+                          !comentarioInput.trim() && !simulatedAttachment
                             ? 'bg-slate-300 cursor-not-allowed'
                             : isInternalNote
                             ? 'bg-amber-600 hover:bg-amber-700 cursor-pointer'
@@ -1946,7 +2003,9 @@ export function HelpdeskPage() {
                         }`}
                       >
                         <Send className="w-4 h-4" />
-                        <span className="hidden sm:inline">Enviar</span>
+                        <span className="hidden sm:inline">
+                          {isInternalNote ? 'Guardar nota' : 'Publicar'}
+                        </span>
                       </button>
                     </div>
                   </form>
@@ -1963,33 +2022,93 @@ export function HelpdeskPage() {
 
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                        Técnico Asignado
+                        Devs en el caso
                       </label>
-                      {/* Repartir es del Gerente (o el Líder): el Técnico
-                          ve a quién está asignado pero no lo cambia. */}
-                      {puedeAdministrarTecnicos ? (
-                        <select
-                          value={selectedTicket.assignedTo || ''}
-                          onChange={(e) =>
-                            handleAssignTechnician(selectedTicket.id, e.target.value)
-                          }
-                          className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:border-primary cursor-pointer"
-                        >
-                          <option value="">-- Sin asignar --</option>
-                          {candidatos.map((tech) => (
-                            <option key={tech.id} value={tech.id}>
-                              {tech.name} · {tech.role}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm font-semibold text-slate-800">
-                          {assignedTechOfSelected
-                            ? `${assignedTechOfSelected.name} (${assignedTechOfSelected.role})`
-                            : 'Pendiente de asignar'}
-                        </div>
-                      )}
+                      {/* Puede atender UNO o LOS DOS: una casilla por Dev.
+                          Repartir es del Gerente (o el Líder): el resto
+                          mira quién está a cargo. */}
+                      <div className="space-y-1.5">
+                        {candidatos.map((dev) => {
+                          const activo = (selectedTicket.devsAsignados ?? []).includes(dev.id);
+                          return (
+                            <label
+                              key={dev.id}
+                              className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-xs sm:text-sm cursor-pointer transition-colors ${
+                                activo
+                                  ? 'bg-primary-50/70 border-primary-200 text-primary-900'
+                                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-white'
+                              } ${puedeAdministrarTecnicos ? '' : 'cursor-default'}`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={activo}
+                                disabled={!puedeAdministrarTecnicos}
+                                onChange={(e) => {
+                                  const ya = selectedTicket.devsAsignados ?? [];
+                                  const devs = e.target.checked
+                                    ? [...ya, dev.id]
+                                    : ya.filter((x) => x !== dev.id);
+                                  handleEquipoDelCaso(
+                                    selectedTicket.id,
+                                    devs,
+                                    selectedTicket.assignedTo
+                                  );
+                                }}
+                                className="h-4 w-4 rounded accent-primary disabled:cursor-default"
+                              />
+                              <span className="min-w-0 flex-1 truncate font-semibold">
+                                {dev.name}
+                              </span>
+                              {selectedTicket.assignedTo === dev.id ? (
+                                <span className="shrink-0 text-[10px] font-black uppercase tracking-wide text-primary-700 bg-primary-100 px-1.5 py-0.5 rounded">
+                                  Responsable
+                                </span>
+                              ) : null}
+                            </label>
+                          );
+                        })}
+                        {candidatos.length === 0 ? (
+                          <p className="text-xs text-slate-500 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                            Sin Devs cargados todavía.
+                          </p>
+                        ) : null}
+                      </div>
                     </div>
+
+                    {/* EL RESPONSABLE: se elige sólo cuando atienden LOS
+                        DOS — con uno solo no hay nada que elegir. */}
+                    {(selectedTicket.devsAsignados ?? []).length > 1 ? (
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Responsable del caso
+                        </label>
+                        {puedeAdministrarTecnicos ? (
+                          <select
+                            value={selectedTicket.assignedTo || ''}
+                            onChange={(e) =>
+                              handleEquipoDelCaso(
+                                selectedTicket.id,
+                                selectedTicket.devsAsignados ?? [],
+                                e.target.value || null
+                              )
+                            }
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:border-primary cursor-pointer"
+                          >
+                            {(selectedTicket.devsAsignados ?? []).map((id) => (
+                              <option key={id} value={id}>
+                                {atendedores.find((t) => t.id === id)?.name ?? id}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs sm:text-sm font-semibold text-slate-800">
+                            {assignedTechOfSelected
+                              ? `${assignedTechOfSelected.name} (${assignedTechOfSelected.role})`
+                              : 'Pendiente de asignar'}
+                          </div>
+                        )}
+                      </div>
+                    ) : null}
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3.5">
                       <div>
@@ -2269,7 +2388,7 @@ export function HelpdeskPage() {
               {puedeAdministrarTecnicos && (
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Asignar Técnico Inicial (Opcional)
+                    Asignar Responsable (Opcional)
                   </label>
                   <select
                     value={newAssignTo}
@@ -2364,7 +2483,7 @@ export function HelpdeskPage() {
                   type="submit"
                   className="px-5 py-2 rounded-xl bg-primary hover:bg-primary-700 text-white text-xs sm:text-sm font-bold shadow-sm transition-colors cursor-pointer"
                 >
-                  Crear Caso y Abrir Chat
+                  Crear Caso y Ver Comentarios
                 </button>
               </div>
             </form>
