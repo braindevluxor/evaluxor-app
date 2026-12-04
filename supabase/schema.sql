@@ -6554,7 +6554,7 @@ on conflict (departamento, clave) do nothing;
 -- ============================================================================
 -- MERCADEO: DIEZ INDICADORES
 --
--- El quinto departamento de cierre. NUEVE están activos y el décimo —SERVICIO
+-- El sexto departamento de cierre. NUEVE están activos y el décimo —SERVICIO
 -- DE DELIVERY— va INACTIVO hasta que llegue el formato de la meta: sin él no
 -- hay de dónde sacar el %, y un punto sin archivo sólo estorbaría al cerrar.
 -- Ojo con la cuenta: los activos suman 82, así que hasta que Delivery se

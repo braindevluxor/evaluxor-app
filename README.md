@@ -137,6 +137,27 @@ El cuarto departamento con cierre: **cinco indicadores** con `departamento = 'Al
 
 **Sin datos no es 0 %**: si el archivo no trae filas evaluables —un recorte sin Centro de Distribución, o un período sin despachos— el % queda en `null` y la pantalla avisa que no hay de dónde calcular, en vez de declarar un cero inventado.
 
+## Cierres de KPI · Mercadeo
+
+**Diez indicadores** con `departamento = 'Mercadeo'` en `cierre_indicador` (ojo: el nombre es el que define el cierre, y es el que tiene que coincidir con el `departamento` del cargo en **Bonos** para que la nota se escriba en sus pagos). **Ninguno se importa de archivo ni sale de una API**: los nueve activos se declaran con un **FORMULARIO** en la pantalla —fuente nueva **`FORMULARIO`**— y el décimo, **Servicio de Delivery**, va **inactivo** hasta que llegue el formato de la meta: sin archivo no hay de dónde sacar el %, y un punto sin dato sólo estorbaría al cerrar.
+
+| Indicador | Fuente | Regla |
+|---|---|---|
+| **Redes sociales · Cuentas alcanzadas, Interacciones, Likes, Nuevos seguidores y Juega y gana** (CINCO indicadores) | `FORMULARIO` | Crecimiento del mes actual contra el mes anterior con meta de **5 % mensual** (`crecimiento_min`): el % que se declara es `crecimiento ÷ 5 × 100` con tope en 100 —un 2,5 % declara 50; un 7 % declara 100 y aprueba—. Un crecimiento negativo declara 0. |
+| **Acuerdos comerciales · Negociación** | `FORMULARIO` | La misma regla, con meta de **3 %**. |
+| **Acuerdos comerciales · Recaudación** | `FORMULARIO` | **Que no baje** (`crecimiento_min = 0`): aprueba con 100 cualquier crecimiento que no sea negativo. |
+| **Marca propia** | `FORMULARIO` | Cada mes toca incorporar **1 SKU** y el atraso se acumula: el % es `incorporados ÷ (1 + deuda del mes anterior) × 100` (tope 100) y **cada producto que deja de exhibirse suma 3** a la deuda del mes siguiente. |
+| **Diseño y publicidad** | `FORMULARIO` | **Con CERO capturas subidas el punto pasa** (100 %); con al menos una, 0 % — subir una captura es reportar una falla de diseño o publicidad. |
+| **Servicio de Delivery** | `CSV` | **Inactivo** hasta que llegue el formato de la meta; se activará desde el catálogo cuando se cargue. |
+
+**Los grupos**: un formulario declara **de una vez a todos los indicadores de su grupo** —Redes sociales son **cinco indicadores con UN panel**, no cinco paneles—: los cuatro grupos (`redes`, `acuerdos`, `marca_propia`, `diseno`) salen de `GRUPOS_FORMULARIO` en `src/lib/cierresMercadeo.ts`. El panel se abre **bajo la fila donde se hizo clic** y declara a todo el grupo. Los campos se **arrastran del cierre previo**: al abrir, el mes ACTUAL declarado en el período anterior se vuelve el mes ANTERIOR de éste —igual que la deuda de Marca propia—, así que sólo la primera vez se carga a mano.
+
+**El % no se teclea**: sale del formulario y queda de sólo lectura, igual que los puntos de CSV y API. La **evidencia** —los datos con los que se declaró— se guarda como JSON en el bucket `cierres` (`<periodo>/<departamento>/<indicador>/`): es lo que **rellena el panel al recargar** y de donde salen los arrastres. Los números se escriben en formato venezolano (`12.504` o `12504,5`, el separador que va último es el decimal).
+
+**Pesos**: el de la semilla es un **EJEMPLO** que el Líder ajusta desde «Pesos y objetivos» —los nueve activos suman **82**, así que hasta que Delivery se active quedan 18 puntos sin repartir y la pantalla lo avisa—.
+
+**La meta de crecimiento vive en la base**: la columna nueva **`crecimiento_min numeric(5,2)`** de `cierre_indicador` guarda el 5, el 3 o el 0 de cada punto, y el `check` de `fuente` pasó a **`('EVALUACION', 'CSV', 'MANUAL', 'EXCEL', 'API', 'FORMULARIO')`** —Compras conserva `EXCEL` para sus dos puntos de OC—. Los parsers son funciones puras en **`src/lib/cierresMercadeo.ts`** y el panel en **`src/components/FormularioCierre.tsx`**.
+
 ## Acuerdos comerciales
 
 Módulo en el menú lateral (sección **Comercial**, ruta `/acuerdos`) para `COOR_ACU`, `AUD_EX` y `LÍDER` (que **sólo ve**): sus cinco vistas —Dashboard, Planos, Proveedores, Calendario y Historial— cuelgan de un **submenú desplegable «Acuerdos comerciales»**, que nace abierto cuando el menú está parado en alguna de ellas. Además, el detalle de **un proveedor** abre en su propia ruta (`/acuerdos/proveedores/:id`). (La vista **Acuerdos** —la lista— ya no existe: el alta y la gestión pasaron al Historial y su URL vieja, `/acuerdos/acuerdos`, redirige a `/acuerdos/historial`.)
