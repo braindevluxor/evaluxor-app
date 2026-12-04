@@ -84,6 +84,11 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(consola).toContain(
       "if (rol === 'DEVELOPER') return visibles.filter((s) => s.seccion === 'Métricas Dev')"
     )
+    // Las TRES vistas son el submenú «Métricas Dev» (mismo patrón que
+    // Acuerdos Comerciales): una ruta por vista.
+    expect(consola).toContain("submenu: { label: 'Métricas Dev'")
+    expect(consola).toContain("to: '/helpdesk/proyectos'")
+    expect(consola).toContain("to: '/helpdesk/casos'")
     // El JUEZ ya NO la ve: su filtro sólo conserva Gran Cosecha.
     expect(consola).toContain("if (rol === 'JUEZ') return visibles.filter((s) => s.seccion === 'Gran Cosecha')")
 
@@ -92,8 +97,18 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     // misma regla que en RLS y en este archivo. La ruta pide lo mismo.
     expect(ayuda).toContain('esEquipoDev(rol)')
     expect(ayuda).toContain('gestionaMetricasDev(rol)')
+    // Las TRES categorías del tablero (las viejas quedan sólo en la base,
+    // para el histórico de los casos ya creados).
+    expect(ayuda).toContain("'Credenciales y permisos'")
+    expect(ayuda).toContain("'Reportes y descargas'")
+    expect(ayuda).toContain("'Mejoras y funciones'")
+    const sqlDebe = fuente('../../supabase/schema.sql')
+    expect(sqlDebe).toContain(
+      "'Credenciales y permisos', 'Reportes y descargas', 'Mejoras y funciones'"
+    )
     const app = fuente('../App.tsx')
     expect(app).toContain("roles={['LIDER', 'DEVELOPER']}")
+    expect(app).toContain('path="/helpdesk/proyectos"')
   })
 
   it('el Gerente de Sucursal sólo cuenta lo SUYO y no ve el gráfico por sucursal', () => {

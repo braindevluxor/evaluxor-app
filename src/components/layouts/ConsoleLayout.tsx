@@ -73,13 +73,16 @@ const enlaces: SeccionMenu[] = [
     { to: '/gran-cosecha/pagina', label: 'Página', icon: <Globe className="h-5 w-5" />, soloLider: true }
   ], submenu: { label: 'Gran Cosecha', icon: <Trophy className="h-5 w-5" /> } },
   // MÉTRICAS DEV (antes «Mesa de Ayuda»): el tablero de proyectos y
-  // solicitudes del equipo Dev. Van SÓLO el Líder —que lo vigila— y el
-  // DEVELOPER: las sucursales ya no reportan casos ni ven el módulo (la
-  // ruta lleva la misma cerradura con `RequireRol` y la RLS con
-  // `es_equipo_dev()`), y así tampoco le llegan solicitudes a nadie más.
+  // solicitudes del equipo Dev, con sus TRES vistas como SUBMENÚ —el mismo
+  // patrón que Acuerdos Comerciales—. Van SÓLO el Líder —que lo vigila— y
+  // el DEVELOPER: las sucursales ya no reportan casos ni ven el módulo
+  // (`RequireRol` en cada ruta y la RLS `es_equipo_dev()` piden lo mismo),
+  // y así tampoco le llegan solicitudes a nadie más.
   { seccion: 'Métricas Dev', items: [
-    { to: '/helpdesk', label: 'Métricas Dev', icon: <Headset className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] }
-  ]},
+    { to: '/helpdesk', label: 'Dashboard', end: true, icon: <BarChart3 className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] },
+    { to: '/helpdesk/proyectos', label: 'Proyectos', icon: <FolderOpen className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] },
+    { to: '/helpdesk/casos', label: 'Casos', icon: <Headset className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] }
+  ], submenu: { label: 'Métricas Dev', icon: <Headset className="h-5 w-5" /> } },
   // ACUERDOS COMERCIALES: el alquiler de espacios del piso de venta. Van
   // los TRES roles del módulo —el Líder sólo ve— y para los otros dos es
   // TODO lo que ven (el filtro de `seccionesDe` más abajo). Cada vista del
@@ -179,6 +182,14 @@ const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
   '/helpdesk': {
     titulo: 'Métricas Dev',
     subtitulo: 'Tablero de seguimiento: proyectos y solicitudes del equipo Dev'
+  },
+  '/helpdesk/proyectos': {
+    titulo: 'Métricas Dev · Proyectos',
+    subtitulo: 'Avance de cada proyecto con sus hitos y sus casos vinculados'
+  },
+  '/helpdesk/casos': {
+    titulo: 'Métricas Dev · Casos',
+    subtitulo: 'Solicitudes del tablero: crear, asignar y dar seguimiento'
   },
   '/acuerdos': {
     titulo: 'Acuerdos comerciales',

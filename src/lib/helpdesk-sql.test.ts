@@ -253,8 +253,15 @@ describe('helpdesk.sql · casos', () => {
   it('rechaza estados y prioridades fuera del catálogo (check)', async () => {
     await conRol(LIDER, async () => {
       await expect(
-        db.query(`insert into helpdesk_ticket (titulo, categoria, estado) values ('X', 'Sistema / ERP', 'Vuelo')`)
+        db.query(`insert into helpdesk_ticket (titulo, categoria, estado) values ('X', 'Reportes y descargas', 'Vuelo')`)
       ).rejects.toThrow(/violates check constraint/i)
+    })
+    // La categoría vieja sigue VÁLIDA en la base: es el histórico de los
+    // casos ya creados (el formulario sólo ofrece las tres nuevas).
+    await conRol(DEV, async () => {
+      await expect(
+        db.query(`insert into helpdesk_ticket (titulo, categoria) values ('Caso viejo', 'Sistema / ERP')`)
+      ).resolves.toBeDefined()
     })
   })
 })

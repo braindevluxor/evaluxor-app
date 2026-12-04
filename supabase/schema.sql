@@ -8914,6 +8914,10 @@ create table if not exists public.helpdesk_ticket (
   reportado_por uuid,
   reportado_nombre text not null default '',
   categoria text not null check (categoria in (
+    -- Las TRES nuevas del tablero Dev; las viejas quedan SÓLO para el
+    -- histórico de los casos que ya existen (un `add constraint` valida
+    -- las filas actuales: no se pueden sacar del check).
+    'Credenciales y permisos', 'Reportes y descargas', 'Mejoras y funciones',
     'Punto de Venta (POS)', 'Redes y Wi-Fi', 'Impresoras y Etiquetadoras',
     'Sistema / ERP', 'Accesos y Cuentas', 'Hardware / PC'
   )),
@@ -9161,6 +9165,17 @@ create index if not exists idx_dev_hito_proyecto on public.dev_hito(proyecto_cod
 -- El vínculo OPCIONAL: una solicitud puede colgar de un proyecto.
 alter table public.helpdesk_ticket
   add column if not exists proyecto_id text references public.dev_proyecto(codigo) on delete set null;
+
+-- LAS CATEGORÍAS DEL TABLERO: las TRES nuevas + las viejas (histórico de
+-- los casos ya creados). `create table if not exists` no toca un check de
+-- una tabla ya creada, así que se rehace (mismo patrón que el resto).
+alter table public.helpdesk_ticket drop constraint if exists helpdesk_ticket_categoria_check;
+alter table public.helpdesk_ticket add constraint helpdesk_ticket_categoria_check
+  check (categoria in (
+    'Credenciales y permisos', 'Reportes y descargas', 'Mejoras y funciones',
+    'Punto de Venta (POS)', 'Redes y Wi-Fi', 'Impresoras y Etiquetadoras',
+    'Sistema / ERP', 'Accesos y Cuentas', 'Hardware / PC'
+  ));
 
 -- RLS: las MISMAS dos cerraduras del resto del tablero.
 alter table public.dev_proyecto enable row level security;

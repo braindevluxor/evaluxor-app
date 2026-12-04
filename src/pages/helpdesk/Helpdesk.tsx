@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef, type FormEvent } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { PortalCabecera } from '../../components/PortalCabecera';
 import { esEquipoDev, gestionaMetricasDev } from '../../lib/roles';
@@ -83,17 +84,31 @@ import {
 
 
 
+/**
+ * Las TRES categorías del tablero Dev. Las viejas (POS, redes, impresoras…)
+ * no se ofrecen más, pero SIGUEN VÁLIDAS en la base para el histórico —
+ * el check de `categoria` las conserva (ver `helpdesk_ticket_categoria_check`).
+ */
 const CATEGORIES = [
-  'Punto de Venta (POS)',
-  'Redes y Wi-Fi',
-  'Impresoras y Etiquetadoras',
-  'Sistema / ERP',
-  'Accesos y Cuentas',
-  'Hardware / PC',
+  'Credenciales y permisos',
+  'Reportes y descargas',
+  'Mejoras y funciones',
 ];
 
 const PRIORITIES = ['Baja', 'Media', 'Alta', 'Crítica'];
 const STATUSES = ['Abierto', 'En Progreso', 'Resuelto', 'Cerrado'];
+
+/**
+ * La vista que corresponde a la RUTA: las tres vistas de Métricas Dev son
+ * el submenú del lateral (Dashboard, Proyectos y Casos), así que manda la
+ * dirección y no un botón interno. El DETALLE del caso es estado propio de
+ * la vista de Casos (se abre con un clic y vuelve con «Atrás»).
+ */
+function vistaDeRutaAyuda(ruta: string): 'dashboard' | 'proyectos' | 'tickets' {
+  if (ruta.endsWith('/proyectos')) return 'proyectos';
+  if (ruta.endsWith('/casos')) return 'tickets';
+  return 'dashboard';
+}
 
 // ============================================================================
 // DATOS INICIALES REALISTAS DE CASOS (TICKETS)
@@ -151,6 +166,15 @@ function getPriorityStyle(priority: string) {
 
 function getCategoryIcon(category: string) {
   switch (category) {
+    // Las TRES categorías del tablero Dev…
+    case 'Credenciales y permisos':
+      return <KeyRound className="w-3.5 h-3.5" />;
+    case 'Reportes y descargas':
+      return <Printer className="w-3.5 h-3.5" />;
+    case 'Mejoras y funciones':
+      return <Wrench className="w-3.5 h-3.5" />;
+    // …y las VIEJAS, sólo para el histórico de los casos ya creados (ya no
+    // se ofrecen en el formulario, pero siguen válidas en la base).
     case 'Punto de Venta (POS)':
       return <Monitor className="w-3.5 h-3.5" />;
     case 'Redes y Wi-Fi':
@@ -193,8 +217,16 @@ export function HelpdeskPage() {
   const esGerenteSucursal = rol === 'GERENTE_S';
 
   // Vista activa: 'dashboard' | 'tickets' | 'detail'
-  const [activeView, setActiveView] = useState<'dashboard' | 'proyectos' | 'tickets' | 'detail'>('dashboard');
+  const [activeView, setActiveView] = useState<'dashboard' | 'proyectos' | 'tickets' | 'detail'>(() =>
+    vistaDeRutaAyuda(window.location.pathname)
+  );
   const [previousView, setPreviousView] = useState<'dashboard' | 'proyectos' | 'tickets'>('tickets');
+  // LA RUTA manda las tres vistas (el submenú «Métricas Dev»): al cambiar
+  // de sección se sale del detalle si estaba abierto.
+  const ubicacion = useLocation();
+  useEffect(() => {
+    setActiveView(vistaDeRutaAyuda(ubicacion.pathname));
+  }, [ubicacion.pathname]);
 
   // Los casos: se cargan de la base al abrir la pantalla (vacía mientras).
   const [tickets, setTickets] = useState<TicketHelpdesk[]>([]);
@@ -967,11 +999,6 @@ export function HelpdeskPage() {
     ? atendedores.find((t) => t.id === selectedTicket.assignedTo)
     : null;
 
-  /** Los casos abiertos que muestra el contador de la pestaña de Casos. */
-  const casosAbiertos = tickets.filter(
-    (t) => t.status === 'Abierto' || t.status === 'En Progreso'
-  ).length;
-
   return (
     <div className="space-y-6 text-slate-800 font-sans antialiased">
       {/* NOTIFICACIÓN TOAST FLOTANTE */}
@@ -983,52 +1010,11 @@ export function HelpdeskPage() {
       )}
 
       {/* Las acciones de la vista viven en la BARRA de la consola
-          (PortalCabecera): cambiar entre Dashboard y Casos es un filtro de
-          ESTA pantalla, no una navegación aparte —y la consola ya pone el
-          título «Métricas Dev» con su subtítulo. */}
+          (PortalCabecera): la navegación entre las tres vistas es el
+          SUBMENÚ «Métricas Dev» del lateral (Dashboard, Proyectos y
+          Casos) —una ruta para cada vista—, y acá quedan sólo el filtro
+          y el alta. */}
       <PortalCabecera>
-        <div
-          className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1"
-          role="group"
-          aria-label="Vista de Métricas Dev"
-        >
-          <button
-            type="button"
-            onClick={() => setActiveView('dashboard')}
-            aria-pressed={activeView === 'dashboard'}
-            className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
-              activeView === 'dashboard'
-                ? 'bg-primary text-white'
-                : 'text-slate-600 hover:bg-primary-50 hover:text-primary-900'
-            }`}
-          >
-            Dashboard
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveView('proyectos')}
-            aria-pressed={activeView === 'proyectos'}
-            className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
-              activeView === 'proyectos'
-                ? 'bg-primary text-white'
-                : 'text-slate-600 hover:bg-primary-50 hover:text-primary-900'
-            }`}
-          >
-            Proyectos{proyectos.length ? ` (${proyectos.length})` : ''}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveView('tickets')}
-            aria-pressed={activeView === 'tickets' || activeView === 'detail'}
-            className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
-              activeView === 'tickets' || activeView === 'detail'
-                ? 'bg-primary text-white'
-                : 'text-slate-600 hover:bg-primary-50 hover:text-primary-900'
-            }`}
-          >
-            Casos{casosAbiertos ? ` (${casosAbiertos})` : ''}
-          </button>
-        </div>
 
         {/* El filtro por sucursal es del rol que reporta: el TI ve todo. */}
         {role === 'branch' ? (

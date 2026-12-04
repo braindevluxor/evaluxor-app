@@ -390,6 +390,25 @@ function Rutas() {
                           </RequireRol>
                         }
                       />
+                      {/* Las otras DOS vistas de Métricas Dev: cada una es su
+                          ruta (el submenú del lateral enlaza a las tres) y la
+                          misma cerradura. */}
+                      <Route
+                        path="/helpdesk/proyectos"
+                        element={
+                          <RequireRol roles={['LIDER', 'DEVELOPER']}>
+                            <HelpdeskPage />
+                          </RequireRol>
+                        }
+                      />
+                      <Route
+                        path="/helpdesk/casos"
+                        element={
+                          <RequireRol roles={['LIDER', 'DEVELOPER']}>
+                            <HelpdeskPage />
+                          </RequireRol>
+                        }
+                      />
                       {/* Acuerdos Comerciales: los TRES roles del módulo
                           (el Líder sólo ve) y la RLS vuelve a pedir lo mismo
                           con `puede_ver_acuerdos()`. Cada vista es su propia
