@@ -29,13 +29,10 @@ import {
   crearProyecto,
   editarProyecto,
   listarProyectos,
-  responsablesDev,
   type DatosProyecto,
   type Proyecto,
 } from '../../lib/data/devproyectos';
-import { sucursalesPublicas } from '../../lib/data/menuSucursal';
 import {
-  Store,
   Plus,
   Search,
   Send,
@@ -51,7 +48,6 @@ import {
   Printer,
   KeyRound,
   ChevronRight,
-  ChevronDown,
   Paperclip,
   Lock,
   Sparkles,
@@ -65,16 +61,6 @@ import {
   Trash2,
   Loader2,
 } from 'lucide-react';
-import {
-  CartesianGrid,
-  Legend,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 
 // ============================================================================
 // CATÁLOGOS DE LA PANTALLA (categorías y prioridades)
@@ -106,84 +92,6 @@ function vistaDeRutaAyuda(ruta: string): 'dashboard' | 'proyectos' | 'tickets' {
   if (ruta.endsWith('/proyectos')) return 'proyectos';
   if (ruta.endsWith('/casos')) return 'tickets';
   return 'dashboard';
-}
-
-/**
- * El caso coincide con la SELECCIÓN de sucursales (vacío = TODAS): con
- * selección, el caso tiene que tocar alguna de las elegidas —los casos
- * INTERNOS (sin sucursal) sólo si se pidió «Sin sucursal»—.
- */
-function coincideSucursales(ticket: TicketHelpdesk, filtro: string[]): boolean {
-  if (filtro.length === 0) return true;
-  if (ticket.sucursalesNombres.length === 0) return filtro.includes('');
-  return ticket.sucursalesNombres.some((s) => filtro.includes(s));
-}
-
-/**
- * Filtro de sucursales MÚLTIPLE (el de la barra de la consola): una
- * casilla por tienda + «Sin sucursal» (los casos internos), con «Todas»
- * para limpiar. El botón resume: «Todas las sucursales» o «n
- * seleccionadas». Estado vacío = TODAS.
- */
-function FiltroSucursales({
-  sucursales,
-  seleccion,
-  onCambio,
-}: {
-  sucursales: string[];
-  seleccion: string[];
-  onCambio: (s: string[]) => void;
-}) {
-  const todas = seleccion.length === 0;
-  const alternar = (v: string) =>
-    onCambio(seleccion.includes(v) ? seleccion.filter((x) => x !== v) : [...seleccion, v]);
-  return (
-    <details className="relative">
-      <summary
-        className="inline-flex h-9 cursor-pointer list-none items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        aria-label="Filtrar por sucursales"
-      >
-        <Store className="h-4 w-4 shrink-0 text-primary-700" />
-        {todas ? 'Todas las sucursales' : `${seleccion.length} seleccionadas`}
-        <ChevronDown className="h-3.5 w-3.5" />
-      </summary>
-      <div className="absolute right-0 z-30 mt-1 w-64 rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
-        <button
-          type="button"
-          onClick={() => onCambio([])}
-          className="w-full rounded-lg px-2 py-1.5 text-left text-xs font-bold text-primary-700 hover:bg-primary-50"
-        >
-          Todas (limpiar)
-        </button>
-        <label className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-          <input
-            type="checkbox"
-            checked={seleccion.includes('')}
-            onChange={() => alternar('')}
-            className="h-4 w-4 rounded accent-primary"
-          />
-          Sin sucursal (casos internos)
-        </label>
-        <div className="my-1 border-t border-slate-100" />
-        <div className="max-h-56 overflow-y-auto">
-          {sucursales.map((s) => (
-            <label
-              key={s}
-              className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <input
-                type="checkbox"
-                checked={seleccion.includes(s)}
-                onChange={() => alternar(s)}
-                className="h-4 w-4 rounded accent-primary"
-              />
-              <span className="truncate">{s}</span>
-            </label>
-          ))}
-        </div>
-      </div>
-    </details>
-  );
 }
 
 // ============================================================================
@@ -284,13 +192,6 @@ export function HelpdeskPage() {
   const role = esEquipoDev(rol) ? 'it' : 'branch';
   /** Sólo Líder o DEVELOPER arman el equipo del caso y reparten. */
   const puedeAdministrarTecnicos = gestionaMetricasDev(rol);
-  /**
-   * El Gerente de Sucursal sólo mira lo SUYO: sus estadísticas no deben
-   * mezclar las de las demás tiendas, así que su dashboard se acota a su
-   * sucursal — y el gráfico «por sucursal» (que sólo tendría una curva)
-   * no se muestra.
-   */
-  const esGerenteSucursal = rol === 'GERENTE_S';
 
   // Vista activa: 'dashboard' | 'tickets' | 'detail'
   const [activeView, setActiveView] = useState<'dashboard' | 'proyectos' | 'tickets' | 'detail'>(() =>
@@ -311,8 +212,6 @@ export function HelpdeskPage() {
   /** El caso esperando confirmación de borrado (DOS toques: es para siempre). */
   const [confirmarBorrar, setConfirmarBorrar] = useState<string | null>(null);
 
-  // Sucursales reales (la RPC pública de la carta).
-  const [sucursales, setSucursales] = useState<{ id: string; nombre: string }[]>([]);
   /** La LISTA DE ASIGNACIÓN: los usuarios con rol DEVELOPER (ver data layer). */
   const [candidatos, setCandidatos] = useState<TecnicoHelpdesk[]>([]);
 
@@ -320,16 +219,12 @@ export function HelpdeskPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('Todos');
   const [priorityFilter, setPriorityFilter] = useState('Todas');
-  /** Las sucursales del FILTRO (una, varias, «sin sucursal»); vacío = TODAS. */
-  const [sucursalesFiltro, setSucursalesFiltro] = useState<string[]>([]);
   const [techFilter, setTechFilter] = useState('Todos');
 
   // Modal de creación de nuevo caso
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newDescription, setNewDescription] = useState('');
-  /** Las sucursales del caso nuevo: UNA, VARIAS, TODAS o NINGUNA. */
-  const [newSucursales, setNewSucursales] = useState<string[]>([]);
   const [newReporter, setNewReporter] = useState('');
   const [newCategory, setNewCategory] = useState(CATEGORIES[0]);
   /** La subcategoría elegida ('' = sin subcategoría) y el texto para CREAR. */
@@ -340,9 +235,8 @@ export function HelpdeskPage() {
   const [newAssignTo, setNewAssignTo] = useState('');
   /** El proyecto al que cuelga la solicitud (opcional, '' = sin proyecto). */
   const [newProyecto, setNewProyecto] = useState('');
-  /** Los PROYECTOS del tablero y el selector de responsable (pestaña Proyectos). */
+  /** Los PROYECTOS del tablero (pestaña Proyectos). */
   const [proyectos, setProyectos] = useState<Proyecto[]>([]);
-  const [responsables, setResponsables] = useState<{ id: string; nombre: string }[]>([]);
 
   // Estado del COMENTARIO en el detalle del caso
   const [comentarioInput, setComentarioInput] = useState('');
@@ -362,8 +256,8 @@ export function HelpdeskPage() {
   };
 
   // La carga inicial, con cada cosa POR SEPARADO: si una petición falla,
-  // las otras siguen (un caso roto no puede dejar el selector de sucursales
-  // vacío ni la pantalla en blanco), y el aviso dice CUÁL falló.
+  // las otras siguen (un caso roto no deja la pantalla en blanco), y el
+  // aviso dice CUÁL falló.
   useEffect(() => {
     let vivo = true;
     const aviso = (que: string, e: unknown) => {
@@ -379,24 +273,9 @@ export function HelpdeskPage() {
       showToast(`${que} — ${detalle}`);
     };
 
-    // 1) Sucursales: la RPC pública, que es la que usa la carta y no
-    //    depende de ninguna tabla nueva. Va primero porque es lo que llena
-    //    el selector del «Nuevo Caso».
-    void (async () => {
-      try {
-        const suc = await sucursalesPublicas();
-        if (!vivo) return;
-        setSucursales(suc);
-        // El modal nace con la SUCURSAL DEL QUE REPORTA (la del perfil):
-        // así no se cuelga un caso en la sucursal equivocada. Las demás
-        // quedan disponibles para agregar (una, varias o todas).
-        const mia = suc.find((s) => s.id === profile?.sucursal_id);
-        setNewSucursales((actual) => actual.length ? actual : mia ? [mia.nombre] : []);
-        setNewReporter((actual) => actual || profile?.nombre || '');
-      } catch (e) {
-        aviso('No se pudieron cargar las sucursales', e);
-      }
-    })();
+    // 1) Quién reporta: el nombre del perfil, para el alta. (Los casos ya
+    //    NO llevan sucursales — es un dato del perfil, no del caso.)
+    setNewReporter((actual) => actual || profile?.nombre || '');
 
     // 2) Los casos: de acá depende sólo el spinner de la lista.
     void (async () => {
@@ -432,13 +311,12 @@ export function HelpdeskPage() {
       }
     })();
 
-    // 5) Los PROYECTOS y el selector de responsable (submenú Proyectos).
+    // 5) Los PROYECTOS (submenú Proyectos).
     void (async () => {
       try {
-        const [proy, resp] = await Promise.all([listarProyectos(), responsablesDev()]);
+        const proy = await listarProyectos();
         if (!vivo) return;
         setProyectos(proy);
-        setResponsables(resp);
       } catch (e) {
         aviso('No se pudieron cargar los proyectos', e);
       }
@@ -447,7 +325,7 @@ export function HelpdeskPage() {
     return () => {
       vivo = false;
     };
-  }, [profile?.nombre, profile?.sucursal_id]);
+  }, [profile?.nombre]);
 
   /**
    * Quiénes pueden APARECER como dueño de un caso: la LISTA DE ASIGNACIÓN
@@ -459,25 +337,6 @@ export function HelpdeskPage() {
    * hace falta registrar a nadie para poder asignarle un caso.
    */
   const atendedores = useMemo(() => candidatos, [candidatos]);
-
-  // Sucursales como lista de nombres: lo que usan los selects y el
-  // gráfico de distribución (antes era el array fijo de maqueta).
-  const sucursalesNombres = useMemo(() => sucursales.map((s) => s.nombre), [sucursales]);
-
-  /**
-   * LA SUCURSAL DEL USUARIO: la de su perfil.
-   *
-   * Con ella, el alta de un caso queda PEGADA a la tienda de quien reporta
-   * —se muestra como dato, no como selector—, así nadie cuelga un caso en
-   * una sucursal que no es la suya. Sin sucursal en el perfil (el Líder de
-   * oficina, p. ej.) el selector sigue disponible, porque no hay de dónde
-   * tomarla.
-   */
-  const sucursalPropia = useMemo(
-    () => sucursales.find((s) => s.id === profile?.sucursal_id)?.nombre ?? '',
-    [sucursales, profile?.sucursal_id]
-  );
-  const sucursalBloqueada = Boolean(sucursalPropia);
 
   // Ticket seleccionado actualmente
   const selectedTicket = useMemo(
@@ -495,10 +354,6 @@ export function HelpdeskPage() {
   // Lista filtrada de casos para la vista de Casos / Tickets
   const filteredTickets = useMemo(() => {
     return tickets.filter((ticket) => {
-      // SUCURSALES: vacío = TODAS; con selección, el caso tiene que tocar
-      // alguna de las elegidas —los internos sólo si se pidió «Sin
-      // sucursal»—.
-      if (!coincideSucursales(ticket, sucursalesFiltro)) return false;
       if (statusFilter !== 'Todos' && ticket.status !== statusFilter) {
         return false;
       }
@@ -513,51 +368,29 @@ export function HelpdeskPage() {
         const q = searchQuery.toLowerCase();
         const matchId = ticket.id.toLowerCase().includes(q);
         const matchTitle = ticket.title.toLowerCase().includes(q);
-        const matchBranch = ticket.branch.toLowerCase().includes(q);
         const matchDesc = ticket.description.toLowerCase().includes(q);
-        if (!matchId && !matchTitle && !matchBranch && !matchDesc) return false;
+        if (!matchId && !matchTitle && !matchDesc) return false;
       }
       return true;
     });
-  }, [
-    tickets,
-    role,
-    sucursalesFiltro,
-    statusFilter,
-    priorityFilter,
-    techFilter,
-    searchQuery,
-  ]);
+  }, [tickets, role, statusFilter, priorityFilter, techFilter, searchQuery]);
 
-  /**
-   * Los casos con los que se calcula el DASHBOARD.
-   *
-   * Para el Gerente de Sucursal son los de SU tienda (o ninguno, si su
-   * perfil no tiene sucursal cargada): el KPI, la categoría, la carga por
-   * responsable y las urgencias no pueden contar lo de las demás. Para el
-   * equipo Dev son TODOS.
-   */
-  const ticketsDelDashboard = useMemo(
-    () => (esGerenteSucursal ? tickets.filter((t) => t.branch === sucursalPropia) : tickets),
-    [tickets, esGerenteSucursal, sucursalPropia]
-  );
-
-  // Métricas ejecutivas del Dashboard
+  // Métricas ejecutivas del Dashboard: los casos del equipo, todos.
   const stats = useMemo(() => {
-    const total = ticketsDelDashboard.length;
-    const open = ticketsDelDashboard.filter((t) => t.status === 'Abierto').length;
-    const inProgress = ticketsDelDashboard.filter((t) => t.status === 'En Progreso').length;
-    const resolved = ticketsDelDashboard.filter(
+    const total = tickets.length;
+    const open = tickets.filter((t) => t.status === 'Abierto').length;
+    const inProgress = tickets.filter((t) => t.status === 'En Progreso').length;
+    const resolved = tickets.filter(
       (t) => t.status === 'Resuelto' || t.status === 'Cerrado'
     ).length;
-    const critical = ticketsDelDashboard.filter(
+    const critical = tickets.filter(
       (t) =>
         (t.priority === 'Crítica' || t.priority === 'Alta') &&
         t.status !== 'Resuelto' &&
         t.status !== 'Cerrado'
     ).length;
 
-    const resolvedWithTime = ticketsDelDashboard.filter(
+    const resolvedWithTime = tickets.filter(
       (t) => typeof t.resolutionMinutes === 'number' && t.resolutionMinutes > 0
     );
     const avgMinutes =
@@ -574,37 +407,20 @@ export function HelpdeskPage() {
         : `${avgMinutes} min`;
 
     return { total, open, inProgress, resolved, critical, avgResolution };
-  }, [ticketsDelDashboard]);
-
-  // Incidencias por sucursal para las DOS CURVAS del Dashboard: el total
-  // histórico y los que siguen activos. Para el Gerente de Sucursal no se
-  // pinta (su dashboard es de SU tienda y esto sólo tendría una curva).
-  const branchDistribution = useMemo(() => {
-    return sucursalesNombres.map((branch) => {
-      const branchTickets = ticketsDelDashboard.filter((t) => t.branch === branch);
-      const activeCount = branchTickets.filter(
-        (t) => t.status === 'Abierto' || t.status === 'En Progreso'
-      ).length;
-      return {
-        branch,
-        total: branchTickets.length,
-        active: activeCount,
-      };
-    }).sort((a, b) => b.total - a.total);
-  }, [ticketsDelDashboard, sucursalesNombres]);
+  }, [tickets]);
 
   // Distribución por categoría para el Dashboard
   const categoryDistribution = useMemo(() => {
     return CATEGORIES.map((cat) => ({
       name: cat,
-      count: ticketsDelDashboard.filter((t) => t.category === cat).length,
+      count: tickets.filter((t) => t.category === cat).length,
     })).sort((a, b) => b.count - a.count);
-  }, [ticketsDelDashboard]);
+  }, [tickets]);
 
   // Carga de trabajo por responsable para el Dashboard
   const techWorkload = useMemo(() => {
     return atendedores.map((tech) => {
-      const assigned = ticketsDelDashboard.filter((t) => t.assignedTo === tech.id);
+      const assigned = tickets.filter((t) => t.assignedTo === tech.id);
       const activeCount = assigned.filter(
         (t) => t.status === 'Abierto' || t.status === 'En Progreso'
       ).length;
@@ -618,12 +434,12 @@ export function HelpdeskPage() {
         totalAssigned: assigned.length,
       };
     });
-  }, [ticketsDelDashboard, atendedores]);
+  }, [tickets, atendedores]);
 
   // Casos urgentes o recientes para vista rápida en el Dashboard
   const urgentRecentTickets = useMemo(() => {
     const priorityRank = { Crítica: 4, Alta: 3, Media: 2, Baja: 1 };
-    return [...ticketsDelDashboard]
+    return [...tickets]
       .sort((a, b) => {
         const aOpen = a.status !== 'Resuelto' && a.status !== 'Cerrado' ? 1 : 0;
         const bOpen = b.status !== 'Resuelto' && b.status !== 'Cerrado' ? 1 : 0;
@@ -631,7 +447,7 @@ export function HelpdeskPage() {
         return (priorityRank[b.priority] || 0) - (priorityRank[a.priority] || 0);
       })
       .slice(0, 4);
-  }, [ticketsDelDashboard]);
+  }, [tickets]);
 
   // ==========================================================================
   // ACCIONES DE NAVEGACIÓN Y GESTIÓN DE CASOS
@@ -723,23 +539,15 @@ export function HelpdeskPage() {
   };
 
 
-  // Crear un nuevo ticket desde una sucursal: el caso con su primer
-  // mensaje (la descripción) y, si al crear ya se eligió responsable, con
-  // la asignación inicial — el mismo flujo de la maqueta, ahora persistido.
+  // Crear un nuevo caso: el caso con su primer comentario (la
+  // descripción) y, si al crear ya se eligió responsable, con la
+  // asignación inicial — el mismo flujo de la maqueta, ahora persistido.
   const handleCreateTicket = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!newTitle.trim() || !newDescription.trim()) return;
 
-    // Las sucursales del caso: UNA, VARIAS, TODAS o NINGUNA (vacío =
-    // interno). Con perfil de sucursal, la única posible es la propia.
-    const elegidas = sucursalBloqueada ? [sucursalPropia] : newSucursales;
-    const listaSucursales = elegidas
-      .map((nombre) => ({ nombre, id: sucursales.find((s) => s.nombre === nombre)?.id ?? null }))
-      .filter((s) => s.nombre);
-    const nombreSucursal = listaSucursales[0]?.nombre ?? '';
-    const reporter =
-      newReporter.trim() ||
-      `Encargado ${(nombreSucursal || 'Equipo Dev').replace('Sucursal ', '')}`;
+    // Los casos ya NO tienen sucursales: el que reporta es el del perfil.
+    const reporter = newReporter.trim() || 'Encargado Equipo Dev';
     const assignedTech =
       puedeAdministrarTecnicos && newAssignTo
         ? atendedores.find((t) => t.id === newAssignTo) ?? null
@@ -762,10 +570,6 @@ export function HelpdeskPage() {
       const creado = await crearTicketHelpdesk({
         titulo: newTitle.trim(),
         descripcion: newDescription.trim(),
-        sucursalId: listaSucursales[0]?.id ?? null,
-        sucursalNombre: nombreSucursal,
-        sucursalesIds: listaSucursales.map((s) => s.id).filter((id): id is string => Boolean(id)),
-        sucursalesNombres: listaSucursales.map((s) => s.nombre),
         reporterName: reporter,
         categoria: newCategory,
         subcategoriaId: subcategoria?.id ?? null,
@@ -815,7 +619,6 @@ export function HelpdeskPage() {
 
       setNewTitle('');
       setNewDescription('');
-      setNewSucursales([]);
       setNewSubcategoriaId('');
       setNuevaSubcategoria('');
       setNewReporter('');
@@ -1023,7 +826,7 @@ export function HelpdeskPage() {
     const senderName =
       role === 'it'
         ? `${profile?.nombre ?? 'TI'} (TI)`
-        : `${selectedTicket.reporterName} (${selectedTicket.branch})`;
+        : `${selectedTicket.reporterName}`;
     const finalText = simulatedAttachment
       ? `${comentarioInput.trim() ? `${comentarioInput.trim()}\n` : ''}[Adjunto: ${simulatedAttachment}]`
       : comentarioInput.trim();
@@ -1087,7 +890,6 @@ export function HelpdeskPage() {
     setSearchQuery('');
     setStatusFilter('Todos');
     setPriorityFilter('Todas');
-    setSucursalesFiltro([]);
     setTechFilter('Todos');
   };
 
@@ -1135,7 +937,6 @@ export function HelpdeskPage() {
           <Proyectos
             proyectos={proyectos}
             casos={tickets}
-            responsables={responsables}
             onVerCaso={(codigo) => void handleOpenTicketDetail(codigo)}
             onCrear={onCrearProyecto}
             onEditar={onEditarProyecto}
@@ -1149,18 +950,6 @@ export function HelpdeskPage() {
         {activeView === 'dashboard' && (
           <main className="space-y-6">
             <div className="max-w-[1500px] w-full mx-auto space-y-6">
-              {/* El Gerente de Sucursal sólo cuenta lo SUYO: el aviso deja
-                  claro de dónde salen los números de esta fila. */}
-              {esGerenteSucursal ? (
-                <p className="text-xs font-semibold text-slate-500">
-                  Tus estadísticas: sólo los casos de{' '}
-                  <span className="font-bold text-slate-700">
-                    {sucursalPropia || 'tu sucursal'}
-                  </span>
-                  .
-                </p>
-              ) : null}
-
               {/* FILA DE TARJETAS KPI */}
               <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
                 <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm">
@@ -1237,94 +1026,11 @@ export function HelpdeskPage() {
                   lista de asignación—, así que no hace falta registrar a
                   nadie en `helpdesk_tecnico` desde la pantalla. */}
 
-              {/* ANALÍTICA INTERMEDIA: INCIDENCIAS POR SUCURSAL (SÓLO SI NO
-                  ES EL GERENTE DE UNA) Y POR CATEGORÍA */}
+              {/* ANALÍTICA INTERMEDIA: POR CATEGORÍA. El gráfico «por
+                  sucursal» ya NO EXISTE: los casos no tienen sucursales,
+                  así que la categoría ocupa el ancho completo. */}
               <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                {/* El gráfico COMPARA sucursales: para el Gerente de la suya
-                    no dice nada —sólo tendría su curva—, así que no se pinta
-                    y la categoría ocupa el ancho completo. */}
-                {esGerenteSucursal ? null : (
-                <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <h3 className="text-base font-bold text-slate-900">
-                        Incidencias por Sucursal
-                      </h3>
-                      <span className="text-xs font-medium text-slate-500">
-                        Activos vs Total histórico
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500 mb-5">
-                      Distribución operativa de reportes generados por cada sede comercial
-                    </p>
-
-                    {/* DOS CURVAS por sucursal: el total histórico en azul
-                        primario y los activos en ámbar (trazo punteado, para
-                        distinguirla sin depender sólo del color). El orden del
-                        eje es el de más casos a menos, igual que antes. */}
-                    <div className="space-y-2">
-                      <ResponsiveContainer width="100%" height={264}>
-                        <LineChart
-                          data={branchDistribution}
-                          margin={{ top: 8, right: 12, left: -18, bottom: 4 }}
-                        >
-                          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                          <XAxis
-                            dataKey="branch"
-                            angle={-32}
-                            textAnchor="end"
-                            height={74}
-                            interval={0}
-                            tick={{ fontSize: 10, fontWeight: 600, fill: '#475569' }}
-                            axisLine={false}
-                            tickLine={false}
-                          />
-                          <YAxis
-                            allowDecimals={false}
-                            tick={{ fontSize: 10, fill: '#94a3b8' }}
-                            axisLine={false}
-                            tickLine={false}
-                            width={34}
-                          />
-                          <Tooltip
-                            cursor={{ stroke: '#facc15', strokeWidth: 2 }}
-                            contentStyle={{
-                              borderRadius: 12,
-                              border: '1px solid #e2e8f0',
-                              fontSize: 12,
-                            }}
-                          />
-                          <Legend wrapperStyle={{ fontSize: 12, fontWeight: 700 }} />
-                          <Line
-                            type="monotone"
-                            dataKey="total"
-                            name="Total histórico"
-                            stroke="#0b2545"
-                            strokeWidth={3}
-                            dot={{ r: 4, fill: '#facc15', stroke: '#0b2545', strokeWidth: 2 }}
-                            activeDot={{ r: 6 }}
-                          />
-                          <Line
-                            type="monotone"
-                            dataKey="active"
-                            name="Activos"
-                            stroke="#f59e0b"
-                            strokeWidth={3}
-                            strokeDasharray="6 4"
-                            dot={{ r: 4, fill: '#ffffff', stroke: '#f59e0b', strokeWidth: 2 }}
-                            activeDot={{ r: 6 }}
-                          />
-                        </LineChart>
-                      </ResponsiveContainer>
-                      <p className="text-[11px] text-slate-500">
-                        Cada punto es una sucursal, de más casos a menos.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-                )}
-
-                <div className={`${esGerenteSucursal ? 'lg:col-span-12' : 'lg:col-span-5'} bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm flex flex-col justify-between`}>
+                <div className="lg:col-span-12 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm flex flex-col justify-between">
                   <div>
                     <h3 className="text-base font-bold text-slate-900 mb-1">
                       Tickets por Categoría TI
@@ -1458,10 +1164,6 @@ export function HelpdeskPage() {
                                 >
                                   {ticket.priority}
                                 </span>
-                                <span className="text-xs font-semibold text-slate-600 flex items-center gap-1">
-                                  <Store className="w-3 h-3 text-slate-500" />
-                                  {ticket.branch}
-                                </span>
                               </div>
                               <p className="text-xs sm:text-sm font-bold text-slate-900 group-hover:text-primary-700 truncate">
                                 {ticket.title}
@@ -1545,14 +1247,6 @@ export function HelpdeskPage() {
                     ))}
                   </select>
 
-                  {/* SUCURSALES MÚLTIPLES: una, varias, todas o ninguna
-                      («Sin sucursal» = casos internos del equipo Dev). */}
-                  <FiltroSucursales
-                    sucursales={sucursalesNombres}
-                    seleccion={sucursalesFiltro}
-                    onCambio={setSucursalesFiltro}
-                  />
-
                   {role === 'it' && (
                     <select
                       value={techFilter}
@@ -1572,7 +1266,6 @@ export function HelpdeskPage() {
                   {(searchQuery ||
                     statusFilter !== 'Todos' ||
                     priorityFilter !== 'Todas' ||
-                    sucursalesFiltro.length > 0 ||
                     techFilter !== 'Todos') && (
                     <button
                       type="button"
@@ -1619,7 +1312,6 @@ export function HelpdeskPage() {
                         <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                           <th className="py-3.5 px-4">ID</th>
                           <th className="py-3.5 px-4">Asunto del Caso</th>
-                          <th className="py-3.5 px-4">Sucursal</th>
                           <th className="py-3.5 px-4">Categoría</th>
                           <th className="py-3.5 px-4">Prioridad</th>
                           <th className="py-3.5 px-4">Estado</th>
@@ -1650,13 +1342,6 @@ export function HelpdeskPage() {
                                 <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">
                                   {ticket.description}
                                 </p>
-                              </td>
-
-                              <td className="py-3.5 px-4 whitespace-nowrap">
-                                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                                  <Store className="w-3.5 h-3.5 text-slate-500" />
-                                  {ticket.branch}
-                                </span>
                               </td>
 
                               <td className="py-3.5 px-4 whitespace-nowrap">
@@ -1964,12 +1649,8 @@ export function HelpdeskPage() {
                       </div>
 
                       <span className="text-[11px] text-slate-500">
-                        Enviando como{' '}
-                        <strong className="text-slate-600">
-                          {role === 'it'
-                            ? (profile?.nombre ?? 'TI')
-                            : selectedTicket.branch}
-                        </strong>
+                        Comentando como{' '}
+                        <strong className="text-slate-600">{profile?.nombre ?? 'Equipo Dev'}</strong>
                       </span>
                     </div>
 
@@ -2163,24 +1844,14 @@ export function HelpdeskPage() {
                     </div>
                   </div>
 
-                  {/* Tarjeta de Metadata de la Sucursal */}
+                  {/* Tarjeta de datos del caso */}
                   <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-sm space-y-3">
                     <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                       <Building2 className="w-4 h-4 text-emerald-600" />
-                      Información de Origen
+                      Información del Caso
                     </h4>
 
                     <div className="space-y-2.5 text-xs sm:text-sm">
-                      <div className="flex items-start justify-between gap-3 py-1.5 border-b border-slate-100">
-                        <span className="text-slate-500 shrink-0">Sucursales</span>
-                        {/* Una, varias, todas o ninguna («Sin sucursal» =
-                            caso interno del equipo Dev). */}
-                        <span className="font-bold text-slate-900 text-right">
-                          {selectedTicket.sucursalesNombres.length
-                            ? selectedTicket.sucursalesNombres.join(' · ')
-                            : 'Sin sucursal'}
-                        </span>
-                      </div>
                       <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
                         <span className="text-slate-500">Reportado por</span>
                         <span className="font-semibold text-slate-800">
@@ -2254,79 +1925,17 @@ export function HelpdeskPage() {
             </div>
 
             <form onSubmit={handleCreateTicket} className="p-6 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Sucursales
-                  </label>
-                  {/* UNA, VARIAS, TODAS o NINGUNA: con perfil de sucursal
-                      sólo puede ser la propia (se muestra como dato). */}
-                  {sucursalBloqueada ? (
-                    <div className="w-full bg-primary-50 border border-primary-200 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold text-primary-900 flex items-center gap-2">
-                      <Store className="w-4 h-4 shrink-0 text-primary" />
-                      <span className="truncate">{sucursalPropia}</span>
-                      <span className="ml-auto shrink-0 text-[10px] font-black uppercase tracking-wide text-primary-700">
-                        Tu sucursal
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="max-h-40 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-1.5 space-y-0.5">
-                      <label className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-bold text-primary-700 hover:bg-primary-50">
-                        <input
-                          type="checkbox"
-                          checked={newSucursales.length === 0}
-                          onChange={() => setNewSucursales([])}
-                          className="h-4 w-4 rounded accent-primary"
-                        />
-                        Ninguna (caso interno)
-                      </label>
-                      <label className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-white">
-                        <input
-                          type="checkbox"
-                          checked={
-                            newSucursales.length > 0 &&
-                            newSucursales.length === sucursalesNombres.length
-                          }
-                          onChange={() => setNewSucursales([...sucursalesNombres])}
-                          className="h-4 w-4 rounded accent-primary"
-                        />
-                        Todas las sucursales
-                      </label>
-                      <div className="border-t border-slate-200 my-1" />
-                      {sucursalesNombres.map((b) => (
-                        <label
-                          key={b}
-                          className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-white"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={newSucursales.includes(b)}
-                            onChange={() =>
-                              setNewSucursales((prev) =>
-                                prev.includes(b) ? prev.filter((x) => x !== b) : [...prev, b]
-                              )
-                            }
-                            className="h-4 w-4 rounded accent-primary"
-                          />
-                          <span className="truncate">{b}</span>
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Quién reporta
-                  </label>
-                  <input
-                    type="text"
-                    value={newReporter}
-                    onChange={(e) => setNewReporter(e.target.value)}
-                    placeholder="Ej. Carlos Suárez (Cajero)"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm focus:bg-white focus:outline-none focus:border-primary"
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Quién reporta
+                </label>
+                <input
+                  type="text"
+                  value={newReporter}
+                  onChange={(e) => setNewReporter(e.target.value)}
+                  placeholder="Ej. Carlos Suárez (Cajero)"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm focus:bg-white focus:outline-none focus:border-primary"
+                />
               </div>
 
               {/* PROYECTO (opcional): la solicitud puede colgar de uno —

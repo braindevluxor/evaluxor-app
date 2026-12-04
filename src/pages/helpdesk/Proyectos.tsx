@@ -72,7 +72,6 @@ export interface ProyectosProps {
   proyectos: Proyecto[]
   /** Los casos del tablero (para listar los vinculados en el detalle). */
   casos: TicketHelpdesk[]
-  responsables: { id: string; nombre: string }[]
   /** El detalle necesita reaccionar a un clic en un caso vinculado. */
   onVerCaso: (codigo: string) => void
   onCrear: (datos: DatosProyecto) => Promise<string>
@@ -92,8 +91,6 @@ function formVacio(proyecto?: Proyecto): DatosProyecto & { hitos: string[] } {
     descripcion: proyecto?.descripcion ?? '',
     estado: proyecto?.estado ?? 'Planificado',
     prioridad: proyecto?.prioridad ?? 'Media',
-    responsableUsuario: proyecto?.responsableUsuario ?? null,
-    responsableNombre: proyecto?.responsableNombre ?? '',
     fechaInicio: proyecto?.fechaInicio ?? null,
     fechaFin: proyecto?.fechaFin ?? null,
     hitos: []
@@ -103,7 +100,6 @@ function formVacio(proyecto?: Proyecto): DatosProyecto & { hitos: string[] } {
 export function Proyectos({
   proyectos,
   casos,
-  responsables,
   onVerCaso,
   onCrear,
   onEditar,
@@ -144,8 +140,6 @@ export function Proyectos({
         descripcion: form.descripcion.trim(),
         estado: form.estado,
         prioridad: form.prioridad,
-        responsableUsuario: form.responsableUsuario,
-        responsableNombre: form.responsableNombre,
         fechaInicio: form.fechaInicio,
         fechaFin: form.fechaFin
       }
@@ -242,16 +236,12 @@ export function Proyectos({
           {enDetalle.descripcion ? (
             <p className="mt-2 text-sm text-slate-600 whitespace-pre-wrap">{enDetalle.descripcion}</p>
           ) : null}
-          <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
             <div>
               <p className="font-bold text-slate-400 uppercase text-[10px]">Avance</p>
               <div className="mt-1">
                 <BarraAvance avance={enDetalle.avance} />
               </div>
-            </div>
-            <div>
-              <p className="font-bold text-slate-400 uppercase text-[10px]">Responsable</p>
-              <p className="mt-1 font-semibold text-slate-700">{enDetalle.responsableNombre || '—'}</p>
             </div>
             <div>
               <p className="font-bold text-slate-400 uppercase text-[10px]">Inicio</p>
@@ -460,24 +450,6 @@ export function Proyectos({
                 </select>
               </div>
             </div>
-            <div>
-              <label className={ETIQUETA}>Responsable</label>
-              <select
-                value={form.responsableUsuario ?? ''}
-                onChange={(e) => {
-                  const r = responsables.find((x) => x.id === e.target.value)
-                  setForm({ ...form, responsableUsuario: r?.id ?? null, responsableNombre: r?.nombre ?? '' })
-                }}
-                className={CAMPO}
-              >
-                <option value="">Sin responsable</option>
-                {responsables.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.nombre}
-                  </option>
-                ))}
-              </select>
-            </div>
             <div className="grid grid-cols-2 gap-3.5">
               <div>
                 <label className={ETIQUETA}>Fecha de inicio</label>
@@ -556,7 +528,6 @@ export function Proyectos({
                 <th className="px-4 py-3">Estado</th>
                 <th className="px-4 py-3">Prioridad</th>
                 <th className="px-4 py-3">Avance</th>
-                <th className="px-4 py-3">Responsable</th>
                 <th className="px-4 py-3">Fin</th>
                 <th className="px-4 py-3 text-right">—</th>
               </tr>
@@ -589,9 +560,6 @@ export function Proyectos({
                   </td>
                   <td className="px-4 py-3">
                     <BarraAvance avance={p.avance} />
-                  </td>
-                  <td className="px-4 py-3 text-xs font-semibold text-slate-600">
-                    {p.responsableNombre || '—'}
                   </td>
                   <td className="px-4 py-3 text-xs tabular-nums text-slate-500">{fechaCorta(p.fechaFin)}</td>
                   <td className="px-4 py-3">

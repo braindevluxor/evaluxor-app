@@ -46,10 +46,6 @@ export interface TicketHelpdesk {
   id: string
   title: string
   description: string
-  /** Las sucursales que toca el caso (puede ser UNA, VARIAS, TODAS o NINGUNA). */
-  sucursalesNombres: string[]
-  /** Nombre de la sucursal único, para etiquetas viejas; vacío = interno. */
-  branch: string
   reporterName: string
   category: string
   /** La subcategoría elegida al crear (vacío = sin subcategoría). */
@@ -106,9 +102,6 @@ type FilaTicket = {
   codigo: string
   titulo: string
   descripcion: string | null
-  sucursal_nombre: string | null
-  sucursal_ids: string[] | null
-  sucursales_nombres: string[] | null
   reportado_nombre: string | null
   categoria: string
   subcategoria_nombre: string | null
@@ -137,19 +130,10 @@ type FilaMensaje = {
 }
 
 function aTicket(f: FilaTicket, messages: MensajeHelpdesk[] = []): TicketHelpdesk {
-  const sucursalesNombres = f.sucursales_nombres?.length
-    ? f.sucursales_nombres
-    : f.sucursal_nombre
-      ? [f.sucursal_nombre]
-      : []
   return {
     id: f.codigo,
     title: f.titulo,
     description: f.descripcion ?? '',
-    // Las sucursales, juntas para la etiqueta; el arreglo es lo que
-    // filtra y lo que cuenta la gráfica (cada tienda, una vez).
-    branch: sucursalesNombres.join(' · ') || 'Sin sucursal',
-    sucursalesNombres,
     proyectoId: f.proyecto_id,
     subcategoriaNombre: f.subcategoria_nombre ?? '',
     reporterName: f.reportado_nombre ?? '',
@@ -186,7 +170,7 @@ function aMensaje(f: FilaMensaje): MensajeHelpdesk {
 }
 
 const COLS_TICKET =
-  'codigo, titulo, descripcion, sucursal_nombre, sucursales_nombres, reportado_nombre, categoria, subcategoria_nombre, subcategoria_id, prioridad, estado, tecnico_dni, tecnico_usuario, devs_asignados, resolucion_minutos, proyecto_id, created_at, updated_at'
+  'codigo, titulo, descripcion, reportado_nombre, categoria, subcategoria_nombre, subcategoria_id, prioridad, estado, tecnico_dni, tecnico_usuario, devs_asignados, resolucion_minutos, proyecto_id, created_at, updated_at'
 
 /** Todos los casos, del más reciente al más viejo (como los pinta la lista). */
 export async function listarTicketsHelpdesk(): Promise<TicketHelpdesk[]> {
@@ -217,12 +201,6 @@ export async function listarMensajesHelpdesk(codigo: string): Promise<MensajeHel
 export async function crearTicketHelpdesk(datos: {
   titulo: string
   descripcion: string
-  /** La primera sucursal (el campo viejo, para el histórico). */
-  sucursalId: string | null
-  sucursalNombre: string
-  /** TODAS las sucursales que toca el caso (una, varias, todas o ninguna). */
-  sucursalesIds: string[]
-  sucursalesNombres: string[]
   reporterName: string
   categoria: string
   /** La subcategoría elegida (opcional). */
@@ -238,10 +216,6 @@ export async function crearTicketHelpdesk(datos: {
     .insert({
       titulo: datos.titulo,
       descripcion: datos.descripcion,
-      sucursal_id: datos.sucursalId,
-      sucursal_nombre: datos.sucursalNombre,
-      sucursal_ids: datos.sucursalesIds,
-      sucursales_nombres: datos.sucursalesNombres,
       reportado_por: usuario?.id ?? null,
       reportado_nombre: datos.reporterName,
       categoria: datos.categoria,
@@ -256,10 +230,10 @@ export async function crearTicketHelpdesk(datos: {
   const ticket = aTicket(data as FilaTicket)
   const primerMensaje: MensajeHelpdesk = {
     id: `local-${Date.now()}`,
-    // Con sucursal el caso viene de la tienda (globo `branch`); sin ella
-    // es una solicitud interna del equipo Dev (globo `it`).
-    senderType: datos.sucursalesNombres.length ? 'branch' : 'it',
-    senderName: `${datos.reporterName} (${datos.sucursalNombre})`,
+    // Los casos NO tienen sucursales: el que abre escribe desde el
+    // equipo Dev (`it`), con su nombre como firma.
+    senderType: 'it',
+    senderName: datos.reporterName,
     text: datos.descripcion,
     timestamp: new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' })
   }
@@ -267,7 +241,7 @@ export async function crearTicketHelpdesk(datos: {
     .from('helpdesk_mensaje')
     .insert({
       codigo_ticket: ticket.id,
-      sender_type: 'branch',
+      sender_type: 'it',
       sender_name: primerMensaje.senderName,
       texto: primerMensaje.text
     })

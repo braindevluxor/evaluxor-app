@@ -111,20 +111,23 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(app).toContain('path="/helpdesk/proyectos"')
   })
 
-  it('el Gerente de Sucursal sólo cuenta lo SUYO y no ve el gráfico por sucursal', () => {
+  it('los casos NO tienen sucursales: ni alta, ni filtro, ni gráfico', () => {
     const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
+    const datos = fuente('../lib/data/helpdesk.ts')
 
-    // El dashboard se acota a SU tienda: KPIs, categoría, carga y urgencias
-    // salen de los casos de su sucursal, no de la red.
-    expect(ayuda).toContain("const esGerenteSucursal = rol === 'GERENTE_S'")
-    expect(ayuda).toContain('tickets.filter((t) => t.branch === sucursalPropia)')
-
-    // El gráfico que COMPARA sucursales no se pinta para él (sólo tendría
-    // una curva) y la categoría ocupa el ancho completo en su lugar.
-    expect(ayuda).toContain('{esGerenteSucursal ? null : (')
-    expect(ayuda).toContain("esGerenteSucursal ? 'lg:col-span-12' : 'lg:col-span-5'")
-    // Y se le avisa de dónde salen los números.
-    expect(ayuda).toContain('Tus estadísticas: sólo los casos de')
+    // Ni la RPC de sucursales ni la sucursal del perfil se usan…
+    expect(ayuda).not.toContain('sucursalesPublicas')
+    expect(ayuda).not.toContain('sucursalPropia')
+    expect(ayuda).not.toContain('FiltroSucursales')
+    expect(ayuda).not.toContain('newSucursales')
+    expect(datos).not.toContain('sucursalesNombres')
+    // …y la categoría del Dashboard ocupa el ancho completo: el gráfico
+    // «Incidencias por Sucursal» no existe más.
+    expect(ayuda).not.toContain('branchDistribution')
+    expect(ayuda).toContain('lg:col-span-12 bg-white rounded-2xl')
+    // La tabla y el detalle tampoco pintan sucursales.
+    expect(ayuda).not.toContain('ticket.branch')
+    expect(ayuda).not.toContain('selectedTicket.sucursalesNombres')
   })
 
   it('la lista de asignación sale de los usuarios DEVELOPER y repartir es del equipo Dev', () => {
@@ -147,10 +150,6 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(datos).toContain('export async function agregarSubcategoria')
     expect(ayuda).toContain('listarSubcategorias()')
     expect(ayuda).toContain('agregarSubcategoria(newCategory, textoNueva)')
-    // SUCURSALES MÚLTIPLES: el alta y el filtro manejan UNA, VARIAS,
-    // TODAS o ninguna — no un selector simple.
-    expect(datos).toContain('sucursalesNombres: string[]')
-    expect(ayuda).toContain('function coincideSucursales')
     // COMENTARIOS (antes «chat») y ESTADO aparte: la caja publica
     // comentarios y el estado se cambia en su propio selector.
     expect(ayuda).toContain('handlePublicarComentario')
@@ -181,5 +180,19 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(sqlDebe).toContain('public.es_equipo_dev()')
     expect(sqlDebe).toContain('public.es_gerente_dev()')
     expect(sqlDebe).toContain('drop function if exists public.es_equipo_ti();')
+  })
+
+  it('los proyectos NO tienen responsable: ni en la pantalla ni en la capa de datos', () => {
+    const pantalla = fuente('../pages/helpdesk/Proyectos.tsx')
+    const datos = fuente('../lib/data/devproyectos.ts')
+    const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
+
+    expect(pantalla).not.toContain('responsable')
+    expect(pantalla).not.toContain('Responsable')
+    expect(datos).not.toContain('responsable')
+    // …y la pestaña Proyectos ya no pide la lista de candidatos a nadie.
+    expect(ayuda).not.toContain('responsablesDev')
+    expect(ayuda).not.toContain('responsables={')
+    expect(ayuda).not.toContain('setResponsables')
   })
 })

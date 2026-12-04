@@ -35,8 +35,6 @@ export interface Proyecto {
   descripcion: string
   estado: EstadoProyecto
   prioridad: PrioridadProyecto
-  responsableUsuario: string | null
-  responsableNombre: string
   /** 'YYYY-MM-DD' o null. */
   fechaInicio: string | null
   fechaFin: string | null
@@ -67,8 +65,6 @@ type FilaProyecto = {
   descripcion: string | null
   estado: EstadoProyecto
   prioridad: PrioridadProyecto
-  responsable_usuario: string | null
-  responsable_nombre: string | null
   fecha_inicio: string | null
   fecha_fin: string | null
   created_at: string
@@ -83,7 +79,7 @@ type FilaHito = {
 }
 
 const COLS_PROYECTO =
-  'codigo, nombre, descripcion, estado, prioridad, responsable_usuario, responsable_nombre, fecha_inicio, fecha_fin, created_at'
+  'codigo, nombre, descripcion, estado, prioridad, fecha_inicio, fecha_fin, created_at'
 
 function aProyecto(f: FilaProyecto, hitos: HitoProyecto[]): Proyecto {
   const a = avanceDe(hitos)
@@ -93,8 +89,6 @@ function aProyecto(f: FilaProyecto, hitos: HitoProyecto[]): Proyecto {
     descripcion: f.descripcion ?? '',
     estado: f.estado,
     prioridad: f.prioridad,
-    responsableUsuario: f.responsable_usuario,
-    responsableNombre: f.responsable_nombre ?? '',
     fechaInicio: f.fecha_inicio,
     fechaFin: f.fecha_fin,
     hitos,
@@ -129,13 +123,10 @@ export interface DatosProyecto {
   descripcion: string
   estado: EstadoProyecto
   prioridad: PrioridadProyecto
-  responsableUsuario: string | null
-  responsableNombre: string
   /** 'YYYY-MM-DD' o null. */
   fechaInicio: string | null
   fechaFin: string | null
-  /** Los nombres del checklist, en orden (sólo al crear). */
-  hitos: string[]
+  /** Los nombres del checklist, en orden (sólo al crear). */  hitos: string[]
 }
 
 /** Crea el proyecto y su checklist inicial; devuelve el código ('DP-1'). */
@@ -147,8 +138,6 @@ export async function crearProyecto(datos: DatosProyecto): Promise<string> {
       descripcion: datos.descripcion,
       estado: datos.estado,
       prioridad: datos.prioridad,
-      responsable_usuario: datos.responsableUsuario,
-      responsable_nombre: datos.responsableNombre,
       fecha_inicio: datos.fechaInicio,
       fecha_fin: datos.fechaFin
     })
@@ -175,8 +164,6 @@ export async function editarProyecto(codigo: string, datos: Omit<DatosProyecto, 
       descripcion: datos.descripcion,
       estado: datos.estado,
       prioridad: datos.prioridad,
-      responsable_usuario: datos.responsableUsuario,
-      responsable_nombre: datos.responsableNombre,
       fecha_inicio: datos.fechaInicio,
       fecha_fin: datos.fechaFin,
       updated_at: new Date().toISOString()
@@ -212,28 +199,4 @@ export async function alternarHito(id: string, listo: boolean): Promise<void> {
 export async function borrarHito(id: string): Promise<void> {
   const { error } = await supabase.from('dev_hito').delete().eq('id', id)
   if (error) throw error
-}
-
-export interface ResponsableDev {
-  id: string
-  nombre: string
-}
-
-/**
- * El selector de RESPONSABLE: los usuarios del equipo Dev (Líder y
- * DEVELOPER) activos — `profiles_select` deja leerlo a cualquier sesión,
- * igual que la lista de asignación de los casos.
- */
-export async function responsablesDev(): Promise<ResponsableDev[]> {
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('id, nombre, usuario, activo')
-    .in('rol', ['LIDER', 'DEVELOPER'])
-    .eq('activo', true)
-    .order('nombre')
-  if (error) throw error
-  return (data ?? []).map((p) => ({
-    id: p.id,
-    nombre: p.nombre?.trim() || p.usuario
-  }))
 }

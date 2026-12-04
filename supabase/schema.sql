@@ -9167,13 +9167,18 @@ create table if not exists public.dev_proyecto (
   estado text not null default 'Planificado'
     check (estado in ('Planificado', 'En Curso', 'Pausado', 'Terminado')),
   prioridad text not null default 'Media' check (prioridad in ('Baja', 'Media', 'Alta', 'Crítica')),
-  responsable_usuario uuid references public.profiles(id) on delete set null,
-  responsable_nombre text not null default '',
   fecha_inicio date,
   fecha_fin date,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- LOS PROYECTOS NO TIENEN RESPONSABLE (decisión de producto): las
+-- columnas viejas se caen acá — `create table if not exists` no toca una
+-- tabla ya creada, así que hace falta el drop (sólo se aplica una vez,
+-- en la primera corrida sobre la base existente).
+alter table public.dev_proyecto drop column if exists responsable_usuario;
+alter table public.dev_proyecto drop column if exists responsable_nombre;
 
 create table if not exists public.dev_hito (
   id uuid primary key default gen_random_uuid(),
