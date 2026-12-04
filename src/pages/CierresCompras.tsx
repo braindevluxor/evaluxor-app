@@ -1,0 +1,509 @@
+/**
+ * DESGLOSES DEL CIERRE DE KPI DE COMPRAS
+ * ---------------------------------------
+ * Los paneles que se despliegan bajo cada punto importado de Compras:
+ * la tabla de rentabilidad CON el espacio para definir la banda de
+ * utilidad de cada departamento, la de objetivos de ventas con su
+ * ponderación configurable, la de frecuencia de despacho por proveedor y
+ * sucursal, y la de órdenes de compra que incumplen su regla.
+ *
+ * Viven fuera de `Cierres.tsx` (que ya es enorme) y son de sólo
+ * presentación: reciben el resultado ya calculado y avisan por callback
+ * cuando el Líder cambia una banda o la ponderación — quien recalcula y
+ * persiste es la pantalla.
+ */
+
+import type { ReactNode } from 'react'
+import { Badge, cn } from '../components/ui'
+import {
+  DEPARTAMENTOS_FUERA_DE_LA_RENTABILIDAD,
+  MINIMO_DESPACHOS,
+  type FilaObjetivos,
+  type ResultadoFrecuencia,
+  type ResultadoObjetivos,
+  type ResultadoOc,
+  type ResultadoRentabilidad
+} from '../lib/cierresCompras'
+
+/** El título del panel, con la fecha de importación. */
+function Titulo({ children, creado }: { children: ReactNode; creado: string }) {
+  return (
+    <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">{children} · {creado}</p>
+  )
+}
+
+/** `2026-12-01` → `01/12/2026`; vacío → «—». */
+function fechaCorta(iso: string): string {
+  if (!iso) return '—'
+  const [a, m, d] = iso.split('-')
+  return `${d}/${m}/${a}`
+}
+
+/** El % o «—» con la misma tipografía tabular de las otras tablas. */
+function pct(n: number | null): string {
+  return n === null ? '—' : `${n}%`
+}
+
+/**
+ * RENTABILIDAD: una fila por departamento con su utilidad, SU BANDA y el
+ * resultado. Cuando `editable` (sólo el Líder y con el cierre abierto),
+ * las dos celdas de la banda son campos que se guardan con `onBanda` al
+ * salir del campo.
+ */
+export function DetalleRentabilidad({
+  r,
+  creado,
+  editable,
+  onBanda
+}: {
+  r: ResultadoRentabilidad
+  creado: string
+  editable: boolean
+  onBanda: (departamento: string, campo: 'min' | 'max', texto: string) => void
+}) {
+  return (
+    <>
+      <Titulo creado={creado}>Bandas de utilidad por departamento</Titulo>
+      <div className="-mx-1 overflow-x-auto px-1">
+        <table className="w-full min-w-[560px] text-xs">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+              <th className="py-1 pr-4">Departamento</th>
+              <th className="py-1 pr-4 text-right">Utilidad</th>
+              <th className="py-1 pr-4 text-right">Banda mín.</th>
+              <th className="py-1 pr-4 text-right">Banda máx.</th>
+              <th className="py-1 text-right">Resultado</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-b-2 border-slate-300">
+              <td className="py-1.5 pr-4 font-black text-slate-900">Total del período</td>
+              <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                {r.evaluables} de {r.departamentos} con banda
+              </td>
+              <td colSpan={2} className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                {r.cumplen} dentro
+              </td>
+              <td className="py-1.5 text-right">
+                {r.porcentaje === null ? (
+                  <Badge color={0}>Sin bandas</Badge>
+                ) : (
+                  <Badge color={r.porcentaje > 0 ? 2 : 4}>{pct(r.porcentaje)}</Badge>
+                )}
+              </td>
+            </tr>
+            {r.excluidos > 0 ? (
+              <tr className="border-t border-slate-100 bg-slate-50">
+                <td colSpan={5} className="py-1.5 text-[11px] font-semibold text-slate-500">
+                  {r.excluidos} departamento{r.excluidos === 1 ? '' : 's'} fuera del cálculo (
+                  {DEPARTAMENTOS_FUERA_DE_LA_RENTABILIDAD})
+                </td>
+              </tr>
+            ) : null}
+            {r.filas.map((f) => (
+              <tr key={f.departamento} className="border-t border-slate-100">
+                <td className="py-1.5 pr-4 font-semibold text-slate-700">{f.departamento}</td>
+                <td
+                  className={cn(
+                    'py-1.5 pr-4 text-right font-bold tabular-nums',
+                    f.utilidad === null ? 'text-slate-400' : 'text-slate-700'
+                  )}
+                >
+                  {f.utilidad === null ? '—' : `${f.utilidad}%`}
+                </td>
+                <td className="py-1.5 pr-4 text-right">
+                  <CampoBanda
+                    valor={f.banda?.min ?? ''}
+                    campo="min"
+                    departamento={f.departamento}
+                    editable={editable}
+                    onBanda={onBanda}
+                    rotulo={`Banda mínima de ${f.departamento}`}
+                  />
+                </td>
+                <td className="py-1.5 pr-4 text-right">
+                  <CampoBanda
+                    valor={f.banda?.max ?? ''}
+                    campo="max"
+                    departamento={f.departamento}
+                    editable={editable}
+                    onBanda={onBanda}
+                    rotulo={`Banda máxima de ${f.departamento}`}
+                  />
+                </td>
+                <td className="py-1.5 text-right">
+                  {f.banda === null ? (
+                    <Badge color={0}>Sin banda</Badge>
+                  ) : f.utilidad === null ? (
+                    <Badge color={0}>Sin utilidad</Badge>
+                  ) : f.cumple ? (
+                    <Badge color={2}>Aprueba</Badge>
+                  ) : (
+                    <Badge color={4}>No aprueba</Badge>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+        Cada departamento aprueba si su utilidad cae <b>dentro de su banda</b> (mín–máx). El punto es el{' '}
+        <b>% de departamentos dentro de banda</b>. <b>Sin banda cargada no se calcula</b>: el archivo queda
+        importado pero el punto se declara recién cuando estén todas. Las bandas se guardan en el catálogo
+        —se reusan el mes que viene— y las edita sólo el Líder.
+      </p>
+    </>
+  )
+}
+
+/** Un extremo de la banda: sólo-lectura o campo según `editable`. */
+function CampoBanda({
+  valor,
+  campo,
+  departamento,
+  editable,
+  onBanda,
+  rotulo
+}: {
+  valor: number | ''
+  campo: 'min' | 'max'
+  departamento: string
+  editable: boolean
+  onBanda: (departamento: string, campo: 'min' | 'max', texto: string) => void
+  rotulo: string
+}) {
+  if (!editable) {
+    return <span className="font-semibold tabular-nums text-slate-600">{valor === '' ? '—' : valor}</span>
+  }
+  return (
+    <input
+      type="number"
+      min={0}
+      max={100}
+      step={0.5}
+      defaultValue={valor}
+      aria-label={rotulo}
+      onBlur={(e) => onBanda(departamento, campo, e.target.value)}
+      className="w-20 rounded-lg border border-slate-200 px-2 py-1 text-right text-[11px] font-bold tabular-nums focus:border-primary focus:outline-none"
+    />
+  )
+}
+
+/**
+ * OBJETIVOS EN LAS VENTAS: el resumen de las DOS sub-reglas, la
+ * PONDERACIÓN configurable (sólo el Líder) y la fila por fila con lo que
+ * se comparó — mes anterior, mes actual, meta, ¿creció?, ¿alcanzó?.
+ */
+export function DetalleObjetivos({
+  r,
+  editable,
+  onPonderacion
+}: {
+  r: ResultadoObjetivos
+  editable: boolean
+  onPonderacion: (crecimiento: number, metas: number) => void
+}) {
+  return (
+    <>
+      <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+        Crecimiento intermensual y alcance de metas
+      </p>
+      <div className="mb-2 flex flex-wrap items-end gap-3">
+        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+          <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-400">
+            Crecimiento intermensual
+          </span>
+          <span className="text-sm font-extrabold tabular-nums text-slate-800">
+            {r.crecimiento.porcentaje === null ? '—' : `${r.crecimiento.porcentaje}%`}
+          </span>
+          <span className="ml-1 text-[11px] text-slate-500">
+            {r.crecimiento.cumplen} de {r.crecimiento.evaluados} crecieron
+          </span>
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+          <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-400">
+            Alcance de metas
+          </span>
+          <span className="text-sm font-extrabold tabular-nums text-slate-800">
+            {r.metas.porcentaje === null ? '—' : `${r.metas.porcentaje}%`}
+          </span>
+          <span className="ml-1 text-[11px] text-slate-500">
+            {r.metas.cumplen} de {r.metas.evaluados} alcanzaron
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 rounded-lg border border-primary-100 bg-primary-50 px-3 py-2">
+          <span className="text-[10px] font-bold uppercase tracking-wide text-primary-700">Ponderación</span>
+          {editable ? (
+            <>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step={5}
+                defaultValue={r.ponderacion.crecimiento}
+                aria-label="Peso del crecimiento intermensual"
+                onBlur={(e) => {
+                  const n = Number(e.target.value.replace(',', '.'))
+                  if (!Number.isFinite(n) || n < 0 || n > 100) return
+                  const c = Math.round(n)
+                  onPonderacion(c, 100 - c)
+                }}
+                className="w-16 rounded-lg border border-slate-200 px-2 py-1 text-right text-[11px] font-bold tabular-nums focus:border-primary focus:outline-none"
+              />
+              <span className="text-[11px] font-bold text-primary-700">/</span>
+              <span className="text-[11px] font-bold tabular-nums text-primary-700">
+                {100 - r.ponderacion.crecimiento}
+              </span>
+            </>
+          ) : (
+            <span className="text-sm font-extrabold tabular-nums text-primary-700">
+              {r.ponderacion.crecimiento}/{r.ponderacion.metas}
+            </span>
+          )}
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+          <span className="block text-[10px] font-bold uppercase tracking-wide text-slate-400">Punto</span>
+          <span className="text-sm font-extrabold tabular-nums text-slate-900">
+            {r.porcentaje === null ? '—' : `${r.porcentaje}%`}
+          </span>
+        </div>
+      </div>
+      <div className="-mx-1 overflow-x-auto px-1">
+        <table className="w-full min-w-[640px] text-xs">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+              <th className="py-1 pr-4">Departamento</th>
+              <th className="py-1 pr-4 text-right">Mes anterior</th>
+              <th className="py-1 pr-4 text-right">Mes actual</th>
+              <th className="py-1 pr-4 text-right">Meta</th>
+              <th className="py-1 pr-4 text-right">Crecimiento</th>
+              <th className="py-1 text-right">Alcanza meta</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.filas.map((f) => (
+              <FilaObjetivosRow key={f.departamento} f={f} />
+            ))}
+            {r.filas.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="py-3 text-center text-xs font-semibold text-slate-500">
+                  Los archivos no traen departamentos comparables.
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+        <b>Crecimiento</b>: el mes actual tiene que ser <b>mayor</b> que el anterior (aunque sea por 1 unidad);
+        los departamentos sin mes anterior quedan afuera del conteo. <b>Alcanza meta</b>: las ventas actuales
+        llegan a la meta; sin meta cargada, la fila queda afuera. El punto es el <b>promedio ponderado</b> de
+        las dos sub-reglas con el peso de arriba —lo define el Líder—.{' '}
+        {r.excluidos > 0 ? (
+          <>
+            <b>{r.excluidos} departamento{r.excluidos === 1 ? '' : 's'} fuera del cálculo</b> (MERCADEO,
+            SERVICIOS GENERALes, IMPORTADOS), igual que en Rentabilidad.
+          </>
+        ) : null}
+      </p>
+    </>
+  )
+}
+
+function FilaObjetivosRow({ f }: { f: FilaObjetivos }) {
+  const num = (n: number | null) =>
+    n === null ? <span className="text-slate-400">—</span> : <span className="tabular-nums">{n}</span>
+  return (
+    <tr className="border-t border-slate-100">
+      <td className="py-1.5 pr-4 font-semibold text-slate-700">{f.departamento}</td>
+      <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">{num(f.anterior)}</td>
+      <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-800">{num(f.actual)}</td>
+      <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">{num(f.meta)}</td>
+      <td className="py-1.5 pr-4 text-right">
+        {f.crece === null ? (
+          <Badge color={0}>Sin anterior</Badge>
+        ) : f.crece ? (
+          <Badge color={2}>Sí</Badge>
+        ) : (
+          <Badge color={4}>No</Badge>
+        )}
+      </td>
+      <td className="py-1.5 text-right">
+        {f.alcanza === null ? (
+          <Badge color={0}>Sin meta</Badge>
+        ) : f.alcanza ? (
+          <Badge color={2}>Sí</Badge>
+        ) : (
+          <Badge color={4}>No</Badge>
+        )}
+      </td>
+    </tr>
+  )
+}
+
+/**
+ * FRECUENCIA DE DESPACHO: cada par proveedor × sucursal con su conteo.
+ * Los de recepción 0 van aparte con su badge — no son contemplados.
+ */
+export function DetalleFrecuencia({ r, creado }: { r: ResultadoFrecuencia; creado: string }) {
+  return (
+    <>
+      <Titulo creado={creado}>Despachos por proveedor y sucursal</Titulo>
+      <div className="-mx-1 overflow-x-auto px-1">
+        <table className="w-full min-w-[640px] text-xs">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+              <th className="py-1 pr-4">Proveedor</th>
+              <th className="py-1 pr-4">Sucursal</th>
+              <th className="py-1 pr-4 text-right">Despachos</th>
+              <th className="py-1 text-right">Resultado</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-b-2 border-slate-300">
+              <td className="py-1.5 pr-4 font-black text-slate-900" colSpan={2}>
+                Total del período
+              </td>
+              <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                {r.evaluados} pares
+              </td>
+              <td className="py-1.5 text-right">
+                {r.porcentaje === null ? (
+                  <Badge color={0}>Sin datos</Badge>
+                ) : r.porcentaje > 0 ? (
+                  <Badge color={2}>Aprueba</Badge>
+                ) : (
+                  <Badge color={4}>No aprueba</Badge>
+                )}
+              </td>
+            </tr>
+            {r.pares.map((p) => (
+              <tr key={`${p.proveedor}|${p.sucursal}`} className="border-t border-slate-100">
+                <td className="py-1.5 pr-4 font-semibold text-slate-700">{p.proveedor}</td>
+                <td className="py-1.5 pr-4 text-slate-600">{p.sucursal}</td>
+                <td
+                  className={cn(
+                    'py-1.5 pr-4 text-right font-bold tabular-nums',
+                    p.recibio ? (p.cumple ? 'text-emerald-600' : 'text-red-600') : 'text-slate-400'
+                  )}
+                >
+                  {p.despachos}
+                </td>
+                <td className="py-1.5 text-right">
+                  {!p.recibio ? (
+                    <Badge color={0}>Recepción 0</Badge>
+                  ) : p.cumple ? (
+                    <Badge color={2}>Aprueba</Badge>
+                  ) : (
+                    <Badge color={4}>No aprueba</Badge>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+        Cada par <b>proveedor × sucursal</b> necesita al menos <b>{MINIMO_DESPACHOS} despachos</b> en el mes.
+        Las sucursales con <b>recepción 0</b> del proveedor no son contempladas —quedan fuera del cálculo—.
+        El punto es <b>binario</b>: 100 % sólo si todos los pares evaluados llegan al mínimo.
+      </p>
+    </>
+  )
+}
+
+/**
+ * ÓRDENES DE COMPRA: sólo las filas que INCUMPLEN su regla, con el
+ * motivo —el mismo patrón que el desplegable de Talento Humano.
+ */
+export function DetalleOc({
+  r,
+  creado,
+  regla
+}: {
+  r: ResultadoOc
+  creado: string
+  regla: 'abiertas' | 'no_programadas'
+}) {
+  return (
+    <>
+      <Titulo creado={creado}>
+        {regla === 'abiertas' ? 'OC abiertas anteriores a un despacho' : 'OC emitidas el mismo día que una recepción'}
+      </Titulo>
+      <div className="-mx-1 overflow-x-auto px-1">
+        <table className="w-full min-w-[640px] text-xs">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+              <th className="py-1 pr-4">Orden de compra</th>
+              <th className="py-1 pr-4">Proveedor</th>
+              <th className="py-1 pr-4">Localización</th>
+              <th className="py-1 pr-4">Fecha OC</th>
+              <th className="py-1 pr-4">Últ. recepción</th>
+              <th className="py-1 text-right">Resultado</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-b-2 border-slate-300">
+              <td className="py-1.5 pr-4 font-black text-slate-900">Total del período</td>
+              <td colSpan={4} className="py-1.5 pr-4 font-bold tabular-nums text-slate-900">
+                {r.oc} OC · {r.evaluable} evaluables · {r.incumplidas.length} incumplen
+              </td>
+              <td className="py-1.5 text-right">
+                {r.porcentaje === null ? (
+                  <Badge color={0}>Sin datos</Badge>
+                ) : r.porcentaje > 0 ? (
+                  <Badge color={2}>Aprueba</Badge>
+                ) : (
+                  <Badge color={4}>No aprueba</Badge>
+                )}
+              </td>
+            </tr>
+            {r.incumplidas.map((f, idx) => (
+              <tr key={`${f.orden}-${idx}`} className="border-t border-slate-100">
+                <td className="py-1.5 pr-4 font-semibold tabular-nums text-slate-700">{f.orden}</td>
+                <td className="py-1.5 pr-4 text-slate-600">{f.proveedor}</td>
+                <td className="py-1.5 pr-4 text-slate-600">{f.localizacion}</td>
+                <td className="py-1.5 pr-4 tabular-nums text-slate-600">{fechaCorta(f.fecha ?? '')}</td>
+                <td className="py-1.5 pr-4 tabular-nums text-slate-600">
+                  {fechaCorta(f.ultimaRecepcion ?? '')}
+                </td>
+                <td className="py-1.5 text-right">
+                  <span className="text-[11px] font-semibold text-red-600">{f.motivo}</span>
+                </td>
+              </tr>
+            ))}
+            {r.incumplidas.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="py-3 text-center text-xs font-semibold text-emerald-700">
+                  {r.evaluable > 0
+                    ? 'Ninguna OC incumple la regla: nada que corregir.'
+                    : 'No se pudo cruzar ninguna OC con las recepciones del proveedor.'}
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+        {regla === 'abiertas' ? (
+          <>
+            Una OC está <b>abierta</b> con estatus «Aprobada» y <b>sin recepción propia</b> —si el
+            reporte la trae por su N°, ya se entregó y no cuenta como abierta—. <b>No puede</b> tener
+            su fecha de emisión <b>anterior</b> a la última recepción de ese proveedor en esa
+            localización: si ya le recibieron, la OC vieja tiene que cerrarse. El cruce usa el reporte
+            de despachos importado en <b>Frecuencia de despacho</b>.
+          </>
+        ) : (
+          <>
+            <b>No puede</b> emitirse una OC con la <b>misma fecha</b> que la recepción <b>de esa misma
+            orden</b> —el cruce es por N° de OC—: la OC va antes de recibir, no junto con la recepción.
+            Las OC sin recepción propia quedan fuera del conteo. El reporte de despachos importado
+            en <b>Frecuencia de despacho</b> es el que trae los N°.
+          </>
+        )}{' '}
+        El punto es <b>binario</b>: 100 % sólo si ninguna OC evaluada incumple.
+      </p>
+    </>
+  )
+}

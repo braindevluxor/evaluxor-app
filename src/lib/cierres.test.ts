@@ -1,0 +1,553 @@
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { alcanzaElPunto, notaDeCierre, type CierreIndicador } from './data/cierres'
+import { VISTAS_MENU, vistaDeRuta } from './data/accesos'
+
+function fuente(rel: string): string {
+  return readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
+}
+
+const pagina = fuente('../pages/Cierres.tsx')
+const datos = fuente('./data/cierres.ts')
+const consola = fuente('../components/layouts/ConsoleLayout.tsx')
+const app = fuente('../App.tsx')
+const sql = fuente('../../supabase/schema.sql')
+
+/** Tres puntos de mentira: 25 + 15 + 60 = 100. El primero es automático. */
+const indicadores: CierreIndicador[] = [
+  { id: 'i1', departamento: 'Inventario', clave: 'conciliacion', nombre: 'Conciliación', fuente: 'EVALUACION', modulo: 'Movimientos del Inventario en sucursal', item: 'Muestra de conciliación', modulos: null, peso: 25, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, config: null, orden: 1, activo: true },
+  { id: 'i2', departamento: 'Inventario', clave: 'saldos', nombre: 'Saldos negativos', fuente: 'CSV', modulo: null, item: null, modulos: null, peso: 15, objetivo: 100, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, config: null, orden: 2, activo: true },
+  { id: 'i3', departamento: 'Inventario', clave: 'botes', nombre: 'Botes', fuente: 'EVALUACION', modulo: null, item: null, modulos: null, peso: 60, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, config: null, orden: 3, activo: true }
+]
+
+/** Los valores declarados, por CLAVE (que es como los guarda la pantalla). */
+function declarados(valores: Record<string, number>): Record<string, number> {
+  const mapa: Record<string, number> = {}
+  for (const i of indicadores) if (valores[i.clave] !== undefined) mapa[i.id] = valores[i.clave]
+  return mapa
+}
+
+describe('cierres · la regla de la nota', () => {
+  it('suma los PESOS de los puntos que llegan a su objetivo', () => {
+    // Los tres llegan: 25 + 15 + 60 = 100.
+    const r = notaDeCierre(indicadores, declarados({ conciliacion: 100, saldos: 100, botes: 95 }))
+    expect(r).toMatchObject({ nota: 100, aprobados: 3, faltantes: 0, pesosTotal: 100 })
+
+    // Sólo los que llegan: la conciliación (25) y los botes (60).
+    const parcial = notaDeCierre(indicadores, declarados({ conciliacion: 95, saldos: 99, botes: 96 }))
+    expect(parcial).toMatchObject({ nota: 85, aprobados: 2 })
+    // El de saldos quedó en 99 con objetivo 100: no aporta su peso.
+    expect(parcial.nota).not.toBe(100)
+  })
+
+  it('un punto SIN DECLARAR no aprueba ni desaprueba: es faltante', () => {
+    const r = notaDeCierre(indicadores, declarados({ conciliacion: 100, saldos: 100 }))
+    expect(r.faltantes).toBe(1)
+    expect(r.nota).toBe(40)
+    expect(r.aprobados).toBe(2)
+  })
+
+  it('un campo en blanco o inválido no aprueba por accidente', () => {
+    // NaN es lo que llega de un campo vacío o con una letra.
+    expect(notaDeCierre(indicadores, { ...declarados({ conciliacion: 100 }), i2: Number.NaN }).faltantes).toBe(2)
+    expect(notaDeCierre(indicadores, {}).faltantes).toBe(3)
+    // Un cero declarado SÍ está declarado (y no aprueba si el objetivo es mayor).
+    const cero = notaDeCierre(indicadores, declarados({ conciliacion: 0, saldos: 100, botes: 95 }))
+    expect(cero.faltantes).toBe(0)
+    // La conciliación declaró cero (objetivo 95) y no aporta; los otros dos
+    // sí: 15 + 60.
+    expect(cero.nota).toBe(75)
+  })
+
+  it('la suma de los pesos se muestra para poder exigir que dé 100', () => {
+    expect(notaDeCierre(indicadores, {}).pesosTotal).toBe(100)
+    const rotos = indicadores.map((i) => (i.clave === 'botes' ? { ...i, peso: 10 } : i))
+    expect(notaDeCierre(rotos, {}).pesosTotal).toBe(50)
+    // Los inactivos no cuentan ni en la nota ni en la suma.
+    const sinBotes = indicadores.map((i) => (i.clave === 'botes' ? { ...i, activo: false } : i))
+    expect(notaDeCierre(sinBotes, {}).pesosTotal).toBe(40)
+  })
+
+  it('un punto PROPORCIONAL aporta peso × %/100, y sólo si llega al objetivo', () => {
+    // El caso de «Gestión de botes»: peso 9, objetivo 70.
+    const gestor = indicadores.map((i) =>
+      i.clave === 'botes' ? { ...i, nombre: 'Gestión de botes', peso: 9, objetivo: 70, proporcional: true } : i
+    )
+    const declarar = (botes: number) => notaDeCierre(gestor, { [gestor[2].id]: botes })
+
+    // 85% de un peso 9 → 7,65 (no el peso completo).
+    expect(declarar(85)).toMatchObject({ nota: 7.65, aprobados: 1 })
+    // En el objetivo exacto → 70% del peso.
+    expect(declarar(70).nota).toBe(6.3)
+    // Por debajo del objetivo → 0, igual que cualquier otro punto.
+    expect(declarar(69)).toMatchObject({ nota: 0, aprobados: 0 })
+    // Los demás siguen con la regla de siempre: un punto NO proporcional de
+    // peso 60 que llega aporta 60, no 60 × %/100.
+    const mixto = gestor.map((i) => (i.clave === 'conciliacion' ? i : i))
+    expect(notaDeCierre(mixto, { [mixto[0].id]: 100, [mixto[2].id]: 85 }).nota).toBe(25 + 7.65)
+  })
+
+  it('un punto con BANDA aprueba por DENTRO del rango, no por el objetivo', () => {
+    // Rentabilidad de Importados: banda 80–95 (el objetivo 95 queda de
+    // referencia, pero con banda no se usa).
+    const conBanda = indicadores.map((i) =>
+      i.clave === 'conciliacion' ? { ...i, banda_min: 80, banda_max: 95 } : i
+    )
+    const declarar = (v: number) => notaDeCierre(conBanda, { [conBanda[0].id]: v })
+
+    // Dentro de la banda (y en los dos extremos) → aprueba: 25.
+    expect(declarar(85)).toMatchObject({ nota: 25, aprobados: 1 })
+    expect(declarar(80)).toMatchObject({ nota: 25 })
+    expect(declarar(95)).toMatchObject({ nota: 25 })
+    // FUERA de la banda → 0, aunque el objetivo (95) lo habría aprobado.
+    expect(declarar(96)).toMatchObject({ nota: 0, aprobados: 0 })
+    expect(declarar(79)).toMatchObject({ nota: 0, aprobados: 0 })
+  })
+
+  it('un extremo sólo de BANDA no es banda: manda el objetivo', () => {
+    const unExtremo = indicadores.map((i) =>
+      i.clave === 'conciliacion' ? { ...i, banda_min: 80, banda_max: null } : i
+    )
+    // Con la mitad de la banda cargada sigue la regla de siempre (95).
+    expect(notaDeCierre(unExtremo, { [unExtremo[0].id]: 96 })).toMatchObject({ nota: 25 })
+    expect(notaDeCierre(unExtremo, { [unExtremo[0].id]: 90 })).toMatchObject({ nota: 0 })
+  })
+
+  it('alcanzaElPunto: la banda manda sólo con LOS DOS extremos', () => {
+    expect(alcanzaElPunto({ objetivo: 95, banda_min: 80, banda_max: 95 }, 85)).toBe(true)
+    expect(alcanzaElPunto({ objetivo: 95, banda_min: 80, banda_max: 95 }, 96)).toBe(false)
+    // Un extremo sólo no es banda: manda el objetivo (95), así que 90 no
+    // llega — un dato a medias no puede dejar al punto sin forma de aprobar.
+    expect(alcanzaElPunto({ objetivo: 95, banda_min: 80, banda_max: null }, 90)).toBe(false)
+    expect(alcanzaElPunto({ objetivo: 95, banda_min: null, banda_max: 95 }, 90)).toBe(false)
+    // Sin banda: la regla de siempre.
+    expect(alcanzaElPunto({ objetivo: 95, banda_min: null, banda_max: null }, 95)).toBe(true)
+    expect(alcanzaElPunto({ objetivo: 95, banda_min: null, banda_max: null }, 94)).toBe(false)
+  })
+})
+
+describe('cierres · dónde vive', () => {
+  it('tiene entrada en el menú (dentro de Resultados), ruta propia y se puede vetar por persona', () => {
+    expect(consola).toContain("to: '/cierres'")
+    expect(consola).toContain("roles: ['LIDER', 'EVALUADOR']")
+    expect(consola).toContain("'/cierres': {")
+    // El enlace es un HIJO de Resultados con el nombre nuevo; la sección
+    // «Cierres» (que era un solo enlace) ya no existe en el menú.
+    expect(consola).toContain("label: 'Cierre de KPI'")
+    expect(consola).toMatch(/seccion: 'Resultados', items: \[[\s\S]{0,700}to: '\/cierres'/)
+    expect(consola).not.toContain("seccion: 'Cierres'")
+    expect(consola).not.toContain("label: 'Indicadores', icon: <ClipboardCheck")
+    expect(app).toContain('path="/cierres"')
+    // Los MISMOS dos roles que la RLS del bloque.
+    expect(app).toMatch(/path="\/cierres"[\s\S]{0,200}roles=\{\[\s*'LIDER',\s*'EVALUADOR'\s*\]/)
+    // La clave de acceso, para poder vetar la sección desde Usuarios.
+    expect(vistaDeRuta('/cierres')).toBe('cierres')
+    expect(VISTAS_MENU.map((v) => v.clave)).toContain('cierres')
+  })
+
+  it('la pantalla declara punto por punto, muestra la nota y la aplica al cerrar', () => {
+    expect(pagina).toContain('notaDeCierre')
+    expect(pagina).toContain('Cerrar y aplicar al bono')
+    expect(pagina).toContain('cerrarCierre')
+    // Antes de cerrar pregunta cuántos pagos recibirían la nota.
+    expect(pagina).toContain('pagosPendientesDe')
+    expect(pagina).toContain('No hay pagos de bono pendientes')
+    // Y no deja cerrar con puntos sin declarar.
+    expect(pagina).toContain('faltan para poder cerrar')
+    // Los pesos y objetivos los edita sólo el Líder.
+    expect(pagina).toContain('guardarPesoObjetivo')
+    expect(pagina).toContain("puedeEditarPesos = rol === 'LIDER'")
+    // La misma cerradura que la RLS.
+    expect(pagina).toContain('puedeEvaluar(rol)')
+  })
+
+  it('el desglose se llama «Detalles» y un punto a nivel de módulo abre columnas por ÍTEM', () => {
+    // La etiqueta: ya no dice «Por sucursal» (una evaluación de departamento
+    // no es de ninguna sucursal).
+    expect(pagina).toContain('Detalles')
+    expect(pagina).not.toContain('Por sucursal')
+    expect(pagina).toContain('aria-label={`Ver detalle de ${i.nombre}`}')
+    // Un punto MODULO no tiene SKU: sus columnas son los ítems del módulo.
+    expect(pagina).toContain("prom?.tipoItem === 'MODULO'")
+    expect(pagina).toContain('columnasModulo')
+    expect(pagina).toContain('por_item')
+    expect(pagina).toContain('celdaModulo')
+    // Y la fila trae el % de cada ítem, con «—» si esa unidad no lo puntuó.
+    expect(pagina).toContain('s.por_item?.[c]')
+    expect(pagina).toContain('prom?.por_item?.[c]')
+    // El título de la tabla ya no dice «por sucursal».
+    expect(pagina).toContain('Detalle · {etiquetaPeriodo(periodo)}')
+    expect(pagina).not.toContain('Resultado por sucursal')
+  })
+
+  it('el corte (período, departamento y la acción) vive en la BARRA, no en la página', () => {
+    // Los dos selectores y el botón del cierre se cuelgan por portal del
+    // header de la consola: la página queda sólo con los indicadores.
+    expect(pagina).toContain('<PortalCabecera>')
+    expect(pagina).toContain("from '../components/PortalCabecera'")
+    expect(pagina).toContain('aria-label="Período del cierre"')
+    expect(pagina).toContain('aria-label="Departamento del cierre"')
+    // La tarjeta superior de la página ya no existe.
+    expect(pagina).not.toContain('EL CORTE: período y departamento')
+  })
+
+  it('el SQL trae el bloque, los seis de Inventario y la RPC que escribe la nota', () => {
+    expect(sql).toContain('Archivo consolidado: cierres-indicadores.sql')
+    // La regla vive en la base, no sólo en la pantalla.
+    expect(sql).toContain('create or replace function public.cerrar_indicadores(p_periodo text, p_departamento text)')
+    expect(sql).toContain('create or replace function public.cierre_pagos_pendientes(p_periodo text, p_departamento text)')
+    // El trigger que hace que un cerrado no se toque.
+    expect(sql).toContain('create trigger cierre_cerrado_abierta')
+    expect(sql).toContain('create trigger cierre_valor_cerrado')
+    // Los seis puntos, con sus fuentes y pesos que suman 100.
+    for (const clave of [
+      'conciliacion_inventario',
+      'saldos_negativos',
+      'conciliacion_devoluciones',
+      'devoluciones_25_dias',
+      'conciliacion_botes',
+      'transferencias_abiertas'
+    ]) {
+      expect(sql, clave).toContain(`'${clave}'`)
+    }
+    // Y la nota a los pagos del período y departamento.
+    expect(sql).toContain('and departamento = p_departamento')
+    expect(sql).toContain("and estado = 'PENDIENTE'")
+  })
+
+  it('los datos cargan y guardan por la RLS del bloque, no por una tabla abierta', () => {
+    expect(datos).toContain(".from('cierre')")
+    expect(datos).toContain(".from('cierre_valor')")
+    expect(datos).toContain(".from('cierre_indicador')")
+    // El cierre va por RPC: es la única que puede tocar `bonos_pago`.
+    expect(datos).toContain("supabase.rpc('cerrar_indicadores'")
+    expect(datos).toContain("supabase.rpc('cierre_pagos_pendientes'")
+  })
+
+  it('el punto de conciliación sale de las evaluaciones, no de la mano', () => {
+    // El catálogo guarda de QUÉ módulo e ítem se toma el promedio…
+    expect(sql).toContain('add column if not exists modulo text')
+    expect(sql).toContain('add column if not exists item text')
+    expect(sql).toContain("'Movimientos del Inventario en sucursal'")
+    expect(sql).toContain('Muestra de conciliación del inventario')
+    // LA SEGUNDA conciliación —devoluciones— va por el MISMO mecanismo, con
+    // su propio puntero al ítem «Devoluciones» del mismo módulo.
+    expect(sql).toContain("and clave = 'conciliacion_devoluciones'")
+    expect(sql).toContain("item = 'Devoluciones'")
+    // …y la RPC promedia por FECHA de evaluación, con la misma cuenta que
+    // la app (Match / Total SKU sobre los productos escaneados).
+    expect(sql).toContain('create or replace function public.cierre_promedios(p_periodo text, p_departamento text)')
+    expect(sql).toContain("e.fecha < v_desde + interval '1 month'")
+    expect(sql).toContain("jsonb_array_elements(r.valor -> 'productos')")
+    expect(datos).toContain("supabase.rpc('cierre_promedios'")
+    // La pantalla lo pinta como automático y lo declara sola al cargar.
+    expect(pagina).toContain('promediosDe')
+    expect(pagina).toContain('esAutomatico')
+    expect(pagina).toContain('Automático')
+    expect(pagina).toContain('detalleAutomatico')
+  })
+
+  it('el punto automático se DESPLIEGA con el detalle', () => {
+    // El botón en la fila y la fila extendida con la tabla por tienda.
+    // La etiqueta ya no dice «Por sucursal»: una evaluación de departamento
+    // no es de ninguna sucursal.
+    expect(pagina).toContain('Detalles')
+    expect(pagina).not.toContain('Por sucursal')
+    expect(pagina).toContain('aria-expanded={desplegado === i.clave}')
+    expect(pagina).toContain('Detalle · {etiquetaPeriodo(periodo)}')
+    expect(pagina).toContain('sucursalesDelPeriodo')
+    // La RPC trae el desglose JUNTO con el promedio del período: una sola
+    // ida a la base, y las dos lecturas no pueden discordarse.
+    expect(sql).toContain("'sucursales', v_sucursales")
+    expect(sql).toContain('por_sucursal as (')
+    expect(datos).toContain('sucursales: {')
+    // El desglose por tienda trae LOS SKU en sus cinco cubetas (la MISMA
+    // regla que `desgloseSku` de la app) y la pantalla los pinta.
+    expect(sql).toContain("'conciliados', ps.conciliados")
+    expect(sql).toContain("'sku', v_sku")
+    expect(pagina).toContain('SKU escaneados')
+    expect(pagina).toContain('Conciliados')
+    expect(pagina).toContain('Sobrantes')
+    expect(pagina).toContain('Faltantes')
+    expect(pagina).toContain('celdaSku')
+    // Y aclara el criterio: el total es el PROMEDIO SIMPLE de la lista de
+    // tiendas (cada una pesa lo mismo) — así lo calcula la RPC.
+    expect(pagina).toContain('Total del período')
+    expect(pagina).toContain('promedio simple')
+    expect(sql).toContain('round(avg(promedio), 2)')
+    // Además sólo cuentan las evaluaciones CON información del ítem: el caso
+    // de dos evaluaciones de la misma tienda con una sola con datos.
+    expect(sql).toContain('having count(*) filter')
+    expect(sql).toContain("'informativo'")
+    expect(pagina).toContain('sin información')
+  })
+
+  it('el punto de saldos negativos se importa de su CSV', () => {
+    // El botón en la fila del punto (con el cierre abierto) y la regla pura
+    // en su propio archivo, con la cabecera del reporte real.
+    expect(pagina).toContain('Importar CSV')
+    expect(pagina).toContain('saldosNegativosDelCsv')
+    expect(pagina).toContain("'saldos_negativos'")
+    const csv = fuente('./cierresCsv.ts')
+    expect(csv).toContain("'Cantidad en Mano'")
+    expect(csv).toContain("'Ult. Cant. Recibida'")
+    // LA REGLA binaria: 100 sólo sin rezagados; con fecha vacía, nada.
+    expect(csv).toContain('rezagados === 0 ? 100 : 0')
+    expect(csv).toContain('conFecha === 0 ? null')
+    // SIN tag en ESTA fila: lo dicen el botón (con color) y la línea de
+    // resultado, con cuántos no cumplen y la fecha de la importación.
+    expect(pagina).toContain('bg-primary px-2.5 py-1')
+    expect(pagina).toContain('registros no cumplen')
+    expect(pagina).toContain('Descargar')
+    // El % de este punto NO se teclea: queda pegado al resultado de la
+    // importación (mismo tratamiento visual que un punto automático).
+    expect(pagina).toContain('const importable')
+    expect(pagina).toContain('no se edita a mano')
+    // El punto de API tampoco tiene campo: su % sale de la consulta y no
+    // se teclea (la condición de sólo-lectura lo incluye).
+    expect(pagina).toContain('esAutomatico(i) || importable || esApi')
+    // Y la fila DESPLEGABLE por localización —el mismo modelo del detalle
+    // por sucursal de las conciliaciones—: SKU, unidades, no cumplen y
+    // resultado, con el total del período arriba.
+    expect(csv).toContain('localizaciones')
+    expect(pagina).toContain('Por localización')
+    expect(pagina).toContain('Desglose por localización')
+    expect(pagina).toContain('Total del período')
+    expect(pagina).toContain('unidades en negativo')
+    // El archivo queda en el bucket privado `cierres` y baja desde ahí.
+    expect(datos).toContain("from('cierres')")
+    expect(datos).toContain('subirCsvCierros')
+    expect(datos).toContain('leerCsvCierros')
+    expect(datos).toContain('descargarCsvCierros')
+    expect(sql).toContain("values ('cierres', 'cierres', false)")
+    expect(sql).toContain("bucket_id = 'cierres' and (public.es_lider() or public.es_evaluador())")
+  })
+
+  it('Devoluciones con más de 25 días se importa de su CSV, con corte al fin del período', () => {
+    // La MISMA máquina de importación, con SU regla: el parser vive en el
+    // archivo puro y la pantalla sólo lo despacha por clave.
+    expect(pagina).toContain('devoluciones25DelCsv')
+    expect(pagina).toContain('finDePeriodo')
+    expect(pagina).toContain("'devoluciones_25_dias'")
+    expect(pagina).toContain('pasan de 25 días')
+    expect(pagina).toContain('Desglose por sucursal')
+    const csv = fuente('./cierresCsv.ts')
+    // La cabecera REAL del reporte y la unidad: un N° agrupa sus renglones.
+    expect(csv).toContain("'N° Devolución'")
+    expect(csv).toContain('porNumero')
+    // El corte es el ÚLTIMO DÍA del período y la regla es binaria.
+    expect(csv).toContain('dias > 25')
+    expect(csv).toContain('vencidas === 0 ? 100 : 0')
+    // Y el reporte sale en ANSI: se decodifica con respaldo a Windows-1252.
+    expect(csv).toContain('windows-1252')
+  })
+
+  it('Transferencias abiertas se importa de su CSV: vacío de recepción = falta', () => {
+    // La MISMA máquina, con SU regla: una transferencia es un «N°
+    // Transferencia» —los renglones que comparten número son la misma y se
+    // cuentan una sola vez— y el punto es binario.
+    expect(pagina).toContain('transferenciasAbiertasDelCsv')
+    expect(pagina).toContain("'transferencias_abiertas'")
+    expect(pagina).toContain('transferencias abiertas')
+    const csv = fuente('./cierresCsv.ts')
+    expect(csv).toContain("'Fecha Recepción'")
+    // LA AGRUPACIÓN POR NÚMERO: es la regla nueva.
+    expect(csv).toContain("'N° Transferencia'")
+    expect(csv).toContain('const porNumero = new Map')
+    expect(csv).toContain('const transferencias = porNumero.size')
+    expect(csv).toContain('porcentaje: transferencias === 0 ? null : faltas === 0 ? 100 : 0')
+    // Y el DESGLOSE por «Localizacion Origen» — la misma máquina
+    // desplegable de los otros dos puntos.
+    expect(csv).toContain("'Localizacion Origen'")
+    expect(csv).toContain('SucursalTransferencias')
+    // El desglose CSV abre con el MISMO botón que los automáticos.
+    expect(pagina).toContain('Detalles')
+    expect(pagina).toContain('Sin fecha de recepción')
+    // La línea de la fila y la tabla cuentan TRANSFERENCIAS, no renglones.
+    expect(pagina).toContain('{imp.r.transferencias ?? imp.r.filas}')
+    expect(pagina).toContain('{s.transferencias ?? s.filas}')
+  })
+
+  it('Rotación del inventario se importa de su CSV: stock fuera de tope = falta', () => {
+    // Mismo reporte que Saldos, OTRA regla: sólo `Cantidad en Mano` > 0 y su
+    // `Ult. Cant. Recibida` no puede pasar de 90 días hasta el corte.
+    const csv = fuente('./cierresCsv.ts')
+    expect(csv).toContain('export function rotacionDelCsv')
+    expect(csv).toContain("'Cantidad en Mano'")
+    expect(csv).toContain("'Ult. Cant. Recibida'")
+    // El TOPE depende de la localización: 30 en las sucursales, 90 en el CD.
+    expect(csv).toContain('const UMBRAL_DIAS = 30')
+    expect(csv).toContain('const UMBRAL_DIAS_CENTRO = 90')
+    expect(csv).toContain("nombre.includes(LOCALIZACION_DE_CENTRO) ? UMBRAL_DIAS_CENTRO : UMBRAL_DIAS")
+    expect(csv).toContain('vencidos === 0 ? 100 : 0')
+    // Sin stock no se mira; con stock y sin fecha queda fuera del cálculo.
+    expect(csv).toContain('if (!(numeroDe(c[colStock] ?? \'\') > 0)) continue')
+    // Las que NO traen fecha (la migración no cargó la recepción) también
+    // cuentan como fuera de tope: no se puede probar que estén al día.
+    expect(csv).toContain('08/12/2025')
+    expect(pagina).toContain('no traen fecha')
+    // La pantalla lo importa, lo resume y lo despliega por localización.
+    expect(pagina).toContain("'rotacion_importados'")
+    expect(pagina).toContain('rotacionDelCsv(')
+    expect(pagina).toContain("imp.tipo === 'rotacion'")
+    expect(pagina).toContain('Por localización')
+  })
+
+  it('el pie de la Rotación del CENTRO dice 14 días y los departamentos que quedan fuera', () => {
+    /* El pie compartido decía «30 días en las sucursales y 90 en el Centro»,
+       que es la regla del otro punto. El de Almacén y logística mide 14 y
+       sólo CD, con IMPORTADOS, SERVICIOS GENERALES y MERCADEO afuera: si el
+       texto no cambia con la clave, el que importa el archivo se lleva una
+       explicación de una regla que no se aplicó. */
+    expect(pagina).toContain("i.clave === 'rotacion_centro'")
+    // LA RAMA DEL CENTRO: 14 días y los tres departamentos afuera.
+    expect(pagina).toContain('<b>14 días</b>')
+    expect(pagina).toContain('IMPORTADOS, SERVICIOS GENERALES')
+    expect(pagina).toContain('sólo las localizaciones de Centro de')
+    // Y LA DEL PUNTO DE SIEMPRE, que sigue con 30/90: los dos textos viven.
+    expect(pagina).toContain('<b>30 días</b> en las sucursales')
+    expect(pagina).toContain('90 en el Centro')
+    expect(pagina.match(/Sólo se miran los renglones con/g)?.length).toBe(2)
+  })
+
+  it('la BANDA vive en la base y en la MISMA función que cierra', () => {
+    // Las columnas: el alter es idempotente, como el resto del bloque.
+    expect(sql).toContain('add column if not exists banda_min numeric(5,2)')
+    expect(sql).toContain('add column if not exists banda_max numeric(5,2)')
+    // La regla, DENTRO de `cerrar_indicadores`: con los dos extremos, el %
+    // tiene que caer dentro del rango; sin banda, el objetivo de siempre.
+    const desde = sql.indexOf('create or replace function public.cerrar_indicadores')
+    const cerrar = sql.slice(desde, sql.indexOf('$$;', desde))
+    expect(cerrar).toContain('i.banda_min is not null and i.banda_max is not null')
+    expect(cerrar).toContain('v.porcentaje >= i.banda_min and v.porcentaje <= i.banda_max')
+    expect(cerrar).toContain('v.porcentaje >= i.objetivo')
+    // Los puntos que se teclean tienen su propia fuente, y la pantalla usa
+    // la MISMA función en vez de repetir la regla. Talento Humano usa API
+    // (antes EXCEL: los tres Excel pasaron a consultar la API — la
+    // migración de las filas viejas vive en el propio schema).
+    expect(sql).toContain("check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'EXCEL', 'API'))")
+    expect(pagina).toContain('alcanzaElPunto(i, numero)')
+    expect(pagina).toContain("i.fuente === 'MANUAL'")
+    // La columna se llama igual en la base y en el tipo: el listado no mapea.
+    expect(sql).toContain('add column if not exists banda_min numeric(5,2)')
+  })
+
+  it('el desglose de Talento Humano lista sólo las filas que NO cumplen', () => {
+    // El botón NO depende de los importables: el punto de permisos se
+    // declara por API y también tiene que desplegarse (sin esto, se
+    // declaraba y no había forma de ver el vencido).
+    expect(pagina).toContain('const desplegadoImportacion = !!imp && desplegado === i.clave')
+    // Con 127 permisos la tabla entera era ruido: el detalle filtra a los
+    // que fallan y, si no falla ninguno, lo dice en vez de dejar la tabla
+    // con una sola fila de «Cumple».
+    expect(pagina).toContain('.filter((f) => !f.ok)')
+    expect(pagina).toContain('las filas que <b>no cumplen</b>')
+    expect(pagina).toContain('cumplen todas: nada que corregir')
+    // El total de arriba sigue mostrando el porqué (cumplen de total).
+    expect(pagina).toContain('{imp.r.cumplen} de {imp.r.total}')
+    // Rotación y Ausentismo llevan su TOLERANCIA editable en el `config`:
+    // un campo en «Pesos y objetivos» que guarda y redeclara con el
+    // umbral nuevo (sin volver a consultar la API).
+    expect(pagina).toContain('guardarTolerancia')
+    expect(pagina).toContain('aria-label={`Tolerancia de ${i.nombre}`}')
+    expect(pagina).toContain("toleranciaDe('rotacion_personal', indicador?.config)")
+    expect(pagina).toContain("toleranciaDe('ausentismo', indicador?.config)")
+    // La fila muestra la tolerancia vigente (la del config o la semilla).
+    expect(pagina).toContain('const tolerancia = toleranciaDe(i.clave, i.config)')
+  })
+
+  it('Almacén y logistica: cinco indicadores con sus reglas', () => {
+    // El cuarto departamento: tres CSV —rotación y devoluciones ACOTADAS
+    // al Centro de Distribución, y el cronograma semanal de despachos—,
+    // uno declarado a mano y el de evaluación apuntando al módulo entero.
+    expect(sql).toContain(
+      "('Almacén y logistica', 'evaluacion_cendis', 'Evaluación del CENDIS', 'EVALUACION', 30, 95, 1)"
+    )
+    expect(sql).toContain("('Almacén y logistica', 'permisos_vigencia', 'Vigencia de los permisos', 'MANUAL'")
+    expect(sql).toContain("('Almacén y logistica', 'rotacion_centro'")
+    expect(sql).toContain("('Almacén y logistica', 'devoluciones_centro'")
+    expect(sql).toContain("('Almacén y logistica', 'cronograma_despachos'")
+    // El CENDIS no es un ítem: el puntero va en `modulos` (como el de TH).
+    expect(sql).toContain("set modulos = array['Operaciones del CENDIS']")
+    // Los tres CSV nuevos son importables y cada uno despacha a SU parser.
+    expect(pagina).toContain("'rotacion_centro'")
+    expect(pagina).toContain("'devoluciones_centro'")
+    expect(pagina).toContain("'cronograma_despachos'")
+    expect(pagina).toContain('rotacionCentroDelCsv(')
+    expect(pagina).toContain('devolucionesCentroDelCsv(')
+    expect(pagina).toContain('cronogramaDespachosDelCsv(')
+    // La cadena de parsers es UNA SOLA para importar Y restaurar: era la
+    // duplicación que dejó a `presupuesto` sólo en la importación.
+    expect(pagina).toContain('function importadoDeCsv')
+    // Se DECLARA por la FUENTE, no por la clave: Almacén tiene «Vigencia
+    // de los permisos» a mano con la MISMA clave que la API de Talento
+    // Humano, y con la lista de claves le salía el botón de consultar.
+    expect(pagina).toContain('const esApi = i.fuente')
+    // El desglose del cronograma es la matriz sucursal × semanas.
+    expect(pagina).toContain('Desglose por sucursal y semana')
+    expect(pagina).toContain('despachos de perecederos / no perecederos')
+  })
+
+  it('lo importado y lo consultado por API se GUARDAN y se restauran al recargar', () => {
+    // La consulta a la API no trae archivo: su respuesta se sube como
+    // evidencia (`consulta.json`) —es lo que permite volver a ver el
+    // desplegable de «sólo las que no cumplen» después de recargar—.
+    expect(datos).toContain('export async function subirJsonCierros')
+    expect(pagina).toContain('subirJsonCierros')
+    expect(pagina).toContain('JSON.stringify(datos)')
+    // La restauración recorre TODOS los puntos con resultado (importables Y
+    // API) y decide el parser por la EXTENSIÓN del archivo en el bucket.
+    expect(pagina).toContain('[...CLAVES_IMPORTABLES, ...CLAVES_API]')
+    // Un `.json` es la respuesta de la API guardada al declarar: el parser
+    // lo elige la CLAVE (permisos, rotación, ausentismo o cobertura).
+    expect(pagina).toContain('parsearApi(clave, JSON.parse(')
+    expect(pagina).toContain('/api/th-evaluaciones?')
+    expect(pagina).toContain('presupuestoDelCsv(texto)')
+    // Los TRES Excel de Talento Humano dejaron de importarse: ya no queda
+    // `matrizDeExcel` ni `read-xlsx-file` en esta pantalla.
+    expect(pagina).not.toContain('matrizDeExcel')
+    expect(pagina).not.toContain('read-excel-file')
+    // Cada punto se restaura POR SEPARADO: un archivo ilegible borra SÓLO
+    // ese punto —antes un solo error vaciaba todo el mapa y no volvía
+    // nada de lo importado.
+    expect(pagina).toContain('const restaurar = async (clave: string)')
+    expect(pagina).toContain('// Un archivo ilegible no borra lo demás')
+    // El blob sale crudo de la capa de datos: el texto lo decide quien
+    // restaura (CSV en Windows-1252, xlsx como matriz, json como API).
+    expect(datos).toContain('blob: Blob')
+    // La restauración además SINCRONIZA el % GUARDADO con el RECALCULADO:
+    // una regla o config vieja dejaba el número viejo en la base —la fila
+    // decía «No aprueba» mientras el desglose mostraba 100 %—. Sólo con
+    // el cierre ABIERTO y del MISMO corte (un cerrado se congela).
+    expect(pagina).toContain('SINCRONIZA el % GUARDADO con el RECALCULADO')
+    expect(pagina).toContain('guardarValor(cierre.id, ind.id, recalculado)')
+    expect(pagina).toContain('cierre.periodo !== periodo || cierre.departamento !== departamento')
+    // El parser de permisos recibe el INDICADOR: de su objetivo (o de su
+    // banda) sale la tolerancia de vigentes que aprueba.
+    expect(pagina).toContain('permisosDeLaApi(datos, indicador)')
+    // Y la llave de restauración incluye objetivo y bandas: bajar la
+    // tolerancia relee el JSON guardado y redeclara con la regla nueva.
+    expect(pagina).toContain('[x.clave, x.config, x.objetivo, x.banda_min, x.banda_max]')
+    // El pie del desglose distingue el punto con tolerancia del resto.
+    expect(pagina).toContain('conToleranciaPermisos')
+  })
+
+  it('la conciliación puede filtrar por DEPARTAMENTO de SKU', () => {
+    // La muestra No Perecedero trae SKU de varios departamentos (COSMETICOS,
+    // COMESTIBLES, IMPORTADOS…) y cada KPI cuenta los suyos.
+    expect(sql).toContain('add column if not exists sku_departamento text')
+    // El filtro vive en `cierre_promedios`, antes de agrupar por evaluación.
+    const desde = sql.indexOf('create or replace function public.cierre_promedios')
+    const fn = sql.slice(desde, sql.indexOf('$$;', desde))
+    // `modulos` es el array de los puntos que abarcan VARIOS módulos
+    // (Talento Humano); el resto sigue con `modulo` + `item`.
+    expect(fn).toContain('select clave, modulo, item, modulos, sku_departamento')
+    expect(fn).toContain('v_sku_depto is null')
+    expect(fn).toContain("upper(coalesce(p.pro ->> 'departamento', '')) = upper(v_sku_depto)")
+    // La semilla apunta la conciliación de Importados al MISMO ítem que la
+    // de Inventario, filtrando sólo los SKU de IMPORTADOS.
+    expect(sql).toContain("sku_departamento = 'IMPORTADOS'")
+    expect(sql).toContain("item = 'Muestra de conciliación del inventario \"No Perecedero\"'")
+  })
+})

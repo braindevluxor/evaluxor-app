@@ -1,0 +1,29 @@
+# ---------------------------------------------------------------------------
+# CACHÉ DE EVALUXOR (Apache / cPanel)
+#
+# El despliegue por FTP no manda NINGÚN header de caché, así que el navegador
+# aplica su heurística y se guarda el `index.html` viejo: la pantalla queda en
+# una build que ya no existe y lo único que la pisa es el hard reload
+# (Ctrl+Shift+R). Estas dos reglas cierran ese agujero.
+#
+# Si el servidor no tiene `mod_headers`, el `IfModule` lo deja pasar y la
+# página sigue funcionando (con la caché de siempre).
+# ---------------------------------------------------------------------------
+
+<IfModule mod_headers.c>
+  # NUNCA cachear: son los tres archivos que deciden QUÉ build se ve. El
+  # service worker es el más delicado: desde su precache sirve el index.html,
+  # y si el navegador guarda su script viejo, el worker no se entera de que
+  # hay deploy nuevo.
+  <FilesMatch "^(index\.html|sw\.js|version\.json|manifest\.webmanifest)$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+  </FilesMatch>
+
+  # El resto sí se puede guardar: los JS/CSS llevan el hash de la build en el
+  # nombre (si cambia la build, cambia el nombre), así que un archivo viejo
+  # nunca se sirve para el código nuevo. Una semana y pico, para que la
+  # segunda visita no baje nada.
+  <FilesMatch "^(?!sw\.js$).+\.(js|css|woff2|webp|png|svg|ico)$">
+    Header set Cache-Control "public, max-age=604800"
+  </FilesMatch>
+</IfModule>
