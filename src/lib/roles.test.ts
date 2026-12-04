@@ -201,12 +201,17 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
     const datos = fuente('../lib/data/helpdesk.ts')
 
-    // El filtro «desde / hasta»: los dos inputs y el rango que alimenta
-    // TODO el dashboard (KPIs, categorías, carga, urgencias y curvas).
-    expect(ayuda).toContain('type="date"')
+    // El filtro «desde / hasta» vive en la BARRA de navegación
+    // (PortalCabecera) y sólo en la vista del Dashboard: los dos inputs
+    // y el rango que alimenta TODO el tablero (KPIs, categorías, carga,
+    // urgencias y curvas).
     expect(ayuda).toContain('const [filtroDesde, setFiltroDesde]')
     expect(ayuda).toContain('const [filtroHasta, setFiltroHasta]')
     expect(ayuda).toContain('enRango(t.creadoIso, filtroDesde, filtroHasta)')
+    expect(ayuda).toContain('<PortalCabecera>')
+    expect(ayuda).toContain("activeView === 'dashboard' ? (")
+    expect(ayuda).toContain('aria-label="Desde"')
+    expect(ayuda).toContain('aria-label="Hasta"')
     expect(ayuda).toContain('Histórico completo')
     // …y la fecha cruda que agrupa por mes vive en la capa de datos.
     expect(datos).toContain('creadoIso: f.created_at')
@@ -219,5 +224,26 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     // Con estado vacío: sin casos con subcategoría en el rango no hay
     // curvas, y se dice por qué.
     expect(ayuda).toContain('Sin casos con subcategoría en el rango elegido')
+  })
+
+  it('el alta amarra SUBCATEGORÍA a la categoría y deja escribir quién solicita', () => {
+    const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
+    const datos = fuente('../lib/data/helpdesk.ts')
+
+    // La subcategoría sale de la categoría de arriba: el selector sólo
+    // lista las de la elegida, cambiar de categoría cae la que no
+    // pertenezca, y al crear se vuelve a chequear el amarre.
+    expect(ayuda).toContain('Subcategoría <span className="text-slate-400">(de «{newCategory}»)</span>')
+    expect(ayuda).toContain('.filter((s) => s.categoria === newCategory)')
+    expect(ayuda).toContain('if (elegida && elegida.categoria !== nueva)')
+    expect(ayuda).toContain('elegida.categoria === newCategory ? elegida : null')
+
+    // QUIÉN SOLICITA: campo libre en el alta…
+    expect(ayuda).toContain('¿Quién solicita el caso?')
+    // …y corrección desde el detalle, con la aclaración en la bitácora.
+    expect(ayuda).toContain('Solicitado por')
+    expect(ayuda).toContain('guardarSolicitante')
+    expect(datos).toContain('reportadoNombre?: string')
+    expect(datos).toContain("campos.reportado_nombre = cambios.reportadoNombre")
   })
 })

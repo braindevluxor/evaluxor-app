@@ -305,6 +305,8 @@ export async function actualizarTicketHelpdesk(
     tecnicoNombre?: string | null
     /** La LISTA de Devs del caso (siempre junto al responsable). */
     devsAsignados?: string[]
+    /** QUIÉN SOLICITA el caso: se puede corregir después. */
+    reportadoNombre?: string
     resolucionMinutos?: number | null
   },
   mensajeSistema: string
@@ -316,6 +318,7 @@ export async function actualizarTicketHelpdesk(
   if (cambios.tecnicoUsuario !== undefined) campos.tecnico_usuario = cambios.tecnicoUsuario
   if (cambios.tecnicoNombre !== undefined) campos.tecnico_nombre = cambios.tecnicoNombre
   if (cambios.devsAsignados !== undefined) campos.devs_asignados = cambios.devsAsignados
+  if (cambios.reportadoNombre !== undefined) campos.reportado_nombre = cambios.reportadoNombre
   if (cambios.resolucionMinutos !== undefined) campos.resolucion_minutos = cambios.resolucionMinutos
   if (Object.keys(campos).length) {
     const { error } = await supabase.from('helpdesk_ticket').update(campos).eq('codigo', codigo)

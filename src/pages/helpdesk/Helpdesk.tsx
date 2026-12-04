@@ -62,6 +62,8 @@ import {
   Trash2,
   Loader2,
   CalendarRange,
+  Check,
+  Pencil,
 } from 'lucide-react';
 import {
   CartesianGrid,
@@ -226,6 +228,9 @@ export function HelpdeskPage() {
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   /** El caso esperando confirmación de borrado (DOS toques: es para siempre). */
   const [confirmarBorrar, setConfirmarBorrar] = useState<string | null>(null);
+  /** Edición inline de QUIÉN SOLICITA el caso (desde el detalle). */
+  const [editandoSolicitante, setEditandoSolicitante] = useState(false);
+  const [solicitanteInput, setSolicitanteInput] = useState('');
 
   /** La LISTA DE ASIGNACIÓN: los usuarios con rol DEVELOPER (ver data layer). */
   const [candidatos, setCandidatos] = useState<TecnicoHelpdesk[]>([]);
@@ -532,6 +537,51 @@ export function HelpdeskPage() {
   // ==========================================================================
 
   /**
+   * CORRIGE QUIÉN SOLICITA el caso —el dato se pone al crear, pero a
+   * veces se equivocan—: guarda en la fila, deja la aclaración en la
+   * bitácora y cierra el input.
+   */
+  const guardarSolicitante = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!selectedTicket) return;
+    const texto = solicitanteInput.trim();
+    if (!texto || texto === selectedTicket.reporterName) {
+      setEditandoSolicitante(false);
+      return;
+    }
+    const sysText = `Quién solicita el caso: «${selectedTicket.reporterName || 'sin dato'}» → «${texto}».`;
+    try {
+      await actualizarTicketHelpdesk(selectedTicket.id, { reportadoNombre: texto }, sysText);
+    } catch {
+      showToast('No se pudo actualizar quién solicita.');
+      return;
+    }
+    setTickets((prev) =>
+      prev.map((t) =>
+        t.id !== selectedTicket.id
+          ? t
+          : {
+              ...t,
+              reporterName: texto,
+              updatedAt: 'recién',
+              messages: [
+                ...t.messages,
+                {
+                  id: `m-sol-${Date.now()}`,
+                  senderType: 'system' as const,
+                  senderName: 'Sistema HelpDesk',
+                  text: sysText,
+                  timestamp: formatTimeNow(),
+                },
+              ],
+            }
+      )
+    );
+    setEditandoSolicitante(false);
+    showToast('Solicitante actualizado');
+  };
+
+  /**
    * ELIMINA el caso para siempre —sus mensajes caen en cascada—, con DOS
    * toques para no borrar por accidente. Lo permite la RLS `for all` del
    * equipo; si era el caso abierto, se vuelve a la lista.
@@ -600,6 +650,7 @@ export function HelpdeskPage() {
     setPreviousView(activeView === 'detail' ? 'tickets' : activeView);
     setSelectedTicketId(ticketId);
     setConfirmarBorrar(null);
+    setEditandoSolicitante(false);
     setIsInternalNote(false);
     setSimulatedAttachment('');
     setActiveView('detail');
@@ -631,9 +682,12 @@ export function HelpdeskPage() {
         ? atendedores.find((t) => t.id === newAssignTo) ?? null
         : null;
 
-    // La SUBCATEGORÍA: si tipearon una nueva, primero se crea en el
-    // catálogo (mismo criterio de categoría) y se usa recién creada.
-    let subcategoria = subcategorias.find((s) => s.id === newSubcategoriaId) ?? null;
+    // La SUBCATEGORÍA: va AMARRADA a la categoría elegida — si la que
+    // había seleccionada es de otra, no se manda. Si tipearon una nueva,
+    // primero se crea en el catálogo (bajo esta categoría) y se usa recién
+    // creada.
+    const elegida = subcategorias.find((s) => s.id === newSubcategoriaId) ?? null;
+    let subcategoria = elegida && elegida.categoria === newCategory ? elegida : null;
     const textoNueva = nuevaSubcategoria.trim();
     try {
       if (textoNueva) subcategoria = await agregarSubcategoria(newCategory, textoNueva);
@@ -988,12 +1042,62 @@ export function HelpdeskPage() {
       {/* Las acciones de la vista viven en la BARRA de la consola
           (PortalCabecera): la navegación entre las tres vistas es el
           SUBMENÚ «Métricas Dev» del lateral (Dashboard, Proyectos y
-          Casos) —una ruta para cada vista—, y acá quedan sólo el filtro
-          y el alta. */}
+          Casos) —una ruta para cada vista—, y acá quedan el RANGO DE
+          FECHAS del dashboard y el alta. */}
       <PortalCabecera>
-
-      {/* El filtro por sucursal MÚLTIPLE vive en la barra de filtros de
-          la lista de casos (una, varias, todas o «sin sucursal»). */}
+        {/* El rango mide TODO el tablero (KPIs, categorías, carga,
+            urgencias y curvas), así que vive en la barra — pero sólo
+            se muestra en esa vista: las demás no lo usan. */}
+        {activeView === 'dashboard' ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600">
+              <CalendarRange className="w-4 h-4 text-primary-700" />
+              Fechas
+            </span>
+            <label className="flex items-center gap-1.5">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                Desde
+              </span>
+              <input
+                type="date"
+                aria-label="Desde"
+                value={filtroDesde}
+                max={filtroHasta || undefined}
+                onChange={(e) => setFiltroDesde(e.target.value)}
+                className="h-9 bg-slate-50 border border-slate-200 rounded-xl px-2.5 text-xs font-semibold text-slate-700 focus:outline-none focus:border-primary cursor-pointer"
+              />
+            </label>
+            <label className="flex items-center gap-1.5">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                Hasta
+              </span>
+              <input
+                type="date"
+                aria-label="Hasta"
+                value={filtroHasta}
+                min={filtroDesde || undefined}
+                onChange={(e) => setFiltroHasta(e.target.value)}
+                className="h-9 bg-slate-50 border border-slate-200 rounded-xl px-2.5 text-xs font-semibold text-slate-700 focus:outline-none focus:border-primary cursor-pointer"
+              />
+            </label>
+            {filtroDesde || filtroHasta ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setFiltroDesde('');
+                  setFiltroHasta('');
+                }}
+                className="text-xs font-bold text-rose-600 hover:bg-rose-50 px-2.5 py-2 rounded-xl transition-colors cursor-pointer"
+              >
+                Ver todo
+              </button>
+            ) : (
+              <span className="text-[11px] text-slate-400 font-semibold hidden xl:inline">
+                Histórico completo
+              </span>
+            )}
+          </div>
+        ) : null}
 
         <button
           type="button"
@@ -1028,56 +1132,6 @@ export function HelpdeskPage() {
         {activeView === 'dashboard' && (
           <main className="space-y-6">
             <div className="max-w-[1500px] w-full mx-auto space-y-6">
-              {/* RANGO DE FECHAS DEL DASHBOARD: TODO lo de abajo —KPIs,
-                  categorías, carga, urgencias y curvas— se calcula dentro
-                  del «desde / hasta». Vacío = histórico completo. */}
-              <div className="flex flex-wrap items-end justify-end gap-3 bg-white rounded-2xl border border-slate-200/90 px-4 py-3 shadow-sm">
-                <div className="flex items-center gap-2">
-                  <CalendarRange className="w-4 h-4 text-primary-700" />
-                  <span className="text-xs font-bold text-slate-700">Rango de fechas</span>
-                </div>
-                <label className="flex flex-col gap-1">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Desde
-                  </span>
-                  <input
-                    type="date"
-                    value={filtroDesde}
-                    max={filtroHasta || undefined}
-                    onChange={(e) => setFiltroDesde(e.target.value)}
-                    className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-primary cursor-pointer"
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Hasta
-                  </span>
-                  <input
-                    type="date"
-                    value={filtroHasta}
-                    min={filtroDesde || undefined}
-                    onChange={(e) => setFiltroHasta(e.target.value)}
-                    className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-primary cursor-pointer"
-                  />
-                </label>
-                {filtroDesde || filtroHasta ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFiltroDesde('');
-                      setFiltroHasta('');
-                    }}
-                    className="text-xs font-bold text-rose-600 hover:bg-rose-50 px-3 py-2 rounded-xl transition-colors cursor-pointer"
-                  >
-                    Ver todo
-                  </button>
-                ) : (
-                  <span className="text-[11px] text-slate-400 font-semibold py-2">
-                    Histórico completo
-                  </span>
-                )}
-              </div>
-
               {/* FILA DE TARJETAS KPI */}
               <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
                 <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm">
@@ -2063,12 +2117,61 @@ export function HelpdeskPage() {
                     </h4>
 
                     <div className="space-y-2.5 text-xs sm:text-sm">
-                      <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
-                        <span className="text-slate-500">Reportado por</span>
-                        <span className="font-semibold text-slate-800">
-                          {selectedTicket.reporterName}
-                        </span>
-                      </div>
+                      {/* QUIÉN SOLICITA: se corrige acá mismo (dos toques:
+                          lápiz → escribir → ✓), con la aclaración en la
+                          bitácora. */}
+                      <form
+                        onSubmit={guardarSolicitante}
+                        className="flex items-center justify-between gap-3 py-1.5 border-b border-slate-100"
+                      >
+                        <span className="text-slate-500 shrink-0">Solicitado por</span>
+                        {editandoSolicitante ? (
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <input
+                              autoFocus
+                              value={solicitanteInput}
+                              onChange={(e) => setSolicitanteInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') setEditandoSolicitante(false);
+                              }}
+                              className="w-44 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:border-primary"
+                            />
+                            <button
+                              type="submit"
+                              aria-label="Guardar quién solicita"
+                              className="p-1 rounded-lg text-white bg-primary hover:bg-primary-700 cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditandoSolicitante(false)}
+                              aria-label="Cancelar"
+                              className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </span>
+                        ) : (
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-semibold text-slate-800 truncate">
+                              {selectedTicket.reporterName || '—'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSolicitanteInput(selectedTicket.reporterName);
+                                setEditandoSolicitante(true);
+                              }}
+                              aria-label="Editar quién solicita"
+                              title="Editar quién solicita"
+                              className="p-1 rounded-lg text-slate-400 hover:text-primary-700 hover:bg-slate-100 cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          </span>
+                        )}
+                      </form>
                       <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
                         <span className="text-slate-500">Categoría</span>
                         <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
@@ -2138,7 +2241,7 @@ export function HelpdeskPage() {
             <form onSubmit={handleCreateTicket} className="p-6 space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Quién reporta
+                  ¿Quién solicita el caso?
                 </label>
                 <input
                   type="text"
@@ -2147,6 +2250,10 @@ export function HelpdeskPage() {
                   placeholder="Ej. Carlos Suárez (Cajero)"
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm focus:bg-white focus:outline-none focus:border-primary"
                 />
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Viene tu nombre; escribí a quien lo pide — se corrige también desde el detalle
+                  del caso.
+                </p>
               </div>
 
               {/* PROYECTO (opcional): la solicitud puede colgar de uno —
@@ -2174,9 +2281,17 @@ export function HelpdeskPage() {
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Categoría *
                   </label>
+                  {/* Al cambiar de categoría se cae la subcategoría si no
+                      es de la nueva: van AMARRADAS (la lista del selector
+                      de abajo también se filtra por la categoría). */}
                   <select
                     value={newCategory}
-                    onChange={(e) => setNewCategory(e.target.value)}
+                    onChange={(e) => {
+                      const nueva = e.target.value;
+                      setNewCategory(nueva);
+                      const elegida = subcategorias.find((s) => s.id === newSubcategoriaId);
+                      if (elegida && elegida.categoria !== nueva) setNewSubcategoriaId('');
+                    }}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium focus:bg-white focus:outline-none focus:border-primary"
                   >
                     {CATEGORIES.map((c) => (
@@ -2205,33 +2320,13 @@ export function HelpdeskPage() {
                 </div>
               </div>
 
-              {puedeAdministrarTecnicos && (
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Asignar Responsable (Opcional)
-                  </label>
-                  <select
-                    value={newAssignTo}
-                    onChange={(e) => setNewAssignTo(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium focus:bg-white focus:outline-none focus:border-primary"
-                  >
-                    <option value="">Dejar sin asignar (En cola)</option>
-                    {candidatos.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} — {t.role}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {/* SUBCATEGORÍA: las que ya existen bajo la categoría
-                  elegida + el atajo para CREAR una nueva ahí mismo (van al
-                  catálogo de todos; lo puede hacer cualquier Dev). */}
+              {/* SUBCATEGORÍA: SALE DE LA CATEGORÍA DE ARRIBA — el selector
+                  sólo lista las de «{newCategory}» y el atajo crea una
+                  NUEVA dentro de esa misma categoría. */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Subcategoría
+                    Subcategoría <span className="text-slate-400">(de «{newCategory}»)</span>
                   </label>
                   <select
                     value={newSubcategoriaId}
@@ -2262,6 +2357,26 @@ export function HelpdeskPage() {
                   />
                 </div>
               </div>
+
+              {puedeAdministrarTecnicos && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Asignar Responsable (Opcional)
+                  </label>
+                  <select
+                    value={newAssignTo}
+                    onChange={(e) => setNewAssignTo(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium focus:bg-white focus:outline-none focus:border-primary"
+                  >
+                    <option value="">Dejar sin asignar (En cola)</option>
+                    {candidatos.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} — {t.role}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
