@@ -526,12 +526,16 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('const esFormulario = i.fuente')
     expect(pagina).toContain('<FormularioCierre')
     expect(pagina).toContain('void abrirFormulario(')
-    // UNA SOLA DECLARACIÓN POR GRUPO: con el panel abierto, los demás
-    // indicadores del grupo no se repiten en sus filas —se declara todo
-    // desde el panel, con un único botón—, salvo en modo «Pesos y
-    // objetivos», donde se listan todos para repartir el peso.
-    expect(pagina).toContain('UNA SOLA DECLARACIÓN POR GRUPO')
-    expect(pagina).toContain('!editandoPesos &&')
+    // UNA FILA POR GRUPO: «Redes sociales» (y Acuerdos) se listan UNA sola
+    // vez con la SUMA de pesos y el PROMEDIO de sus %; los miembros sólo
+    // se listan uno por uno en modo «Pesos y objetivos».
+    expect(pagina).toContain('UNA FILA POR GRUPO')
+    expect(pagina).toContain('if (gForm && !esPrimeroDeGrupo && !editandoPesos) return null')
+    expect(pagina).toContain('const pesoFila')
+    expect(pagina).toContain('const nombreFila')
+    // El borrador de lo tecleado vive en el equipo: un F5 no lo pierde.
+    expect(pagina).toContain('function llaveBorrador')
+    expect(pagina).toContain('EL BORRADOR de los formularios')
     expect(merc).toContain('export function porcentajeDeCrecimiento')
     expect(merc).toContain('export function marcaPropia')
     expect(merc).toContain('export function porcentajeDeImagenes')

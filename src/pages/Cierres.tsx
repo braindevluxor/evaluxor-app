@@ -119,6 +119,11 @@ function fechaLocalDe(iso: string): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+/** La llave del BORRADOR de los formularios de un corte, en el equipo. */
+function llaveBorrador(periodo: string, departamento: string): string {
+  return `cierres-borrador:${periodo}:${departamento}`
+}
+
 /** `3116.707` → `3.116,71`: las unidades en negativo, sin símbolo. */
 function nUnidades(n: number): string {
   return new Intl.NumberFormat('es-VE', { maximumFractionDigits: 2 }).format(n)
@@ -523,6 +528,32 @@ export function CierresPage() {
   }, [])
 
   /**
+   * EL BORRADOR de los formularios: lo tecleado mientras se declara se
+   * guarda en el equipo y vuelve al recargar — un F5 NO lo pierde —. Se
+   * carga de forma síncrona ANTES que la restauración (que es asíncrona),
+   * y ésta mergea la evidencia DEBAJO de lo que esté tecleado.
+   */
+  useEffect(() => {
+    if (!departamento) return
+    try {
+      const raw = localStorage.getItem(llaveBorrador(periodo, departamento))
+      setFormularios(raw ? (JSON.parse(raw) as Record<string, CamposGrupo>) : {})
+    } catch {
+      setFormularios({})
+    }
+  }, [periodo, departamento])
+
+  /** Cada cambio del formulario se vuelca al borrador del equipo. */
+  useEffect(() => {
+    if (!departamento) return
+    try {
+      localStorage.setItem(llaveBorrador(periodo, departamento), JSON.stringify(formularios))
+    } catch {
+      // Sin storage local el borrador vive sólo en la pantalla.
+    }
+  }, [formularios, periodo, departamento])
+
+  /**
    * Los reportes YA importados de los puntos importables (y la respuesta de
    * la API): se bajan al abrir el corte para mostrar los conteos, el
    * desplegable y la descarga del MISMO archivo. Los conteos se
@@ -712,7 +743,16 @@ export function CierresPage() {
           }
           nuevos[grupo] = campos
         }
-        setFormularios(nuevos)
+        // LA EVIDENCIA va DEBAJO de lo tecleado: el borrador del equipo
+        // manda (es lo que se está escribiendo ahora) y la evidencia sólo
+        // completa lo que todavía no tiene datos.
+        setFormularios((prev) => {
+          const merged: Record<string, CamposGrupo> = { ...nuevos }
+          for (const [g, campos] of Object.entries(prev)) {
+            merged[g] = { ...(merged[g] ?? {}), ...campos }
+          }
+          return merged
+        })
       }
     })()
     return () => {
@@ -1774,13 +1814,53 @@ export function CierresPage() {
               </thead>
               <tbody>
                 {indicadores.map((i) => {
-                  const crudo = valores[i.id] ?? ''
+                  const grupoForm = GRUPO_DE_CLAVE[i.clave]
+                  const gForm = grupoForm ? GRUPOS_FORMULARIO[grupoForm] : undefined
+                  const esPrimeroDeGrupo = !!gForm && gForm.claves[0] === i.clave
+                  // UNA FILA POR GRUPO: «Redes sociales» (y «Acuerdos
+                  // comerciales») se listan UNA sola vez —los datos de cada
+                  // métrica viven en el desglose, que se abre con el botón
+                  // «Declarar» de la fila— y la fila resume al grupo: la
+                  // SUMA de sus pesos y el PROMEDIO de sus %. Los miembros
+                  // se listan uno por uno SÓLO en modo «Pesos y objetivos»,
+                  // para poder repartir el peso de cada uno.
+                  if (gForm && !esPrimeroDeGrupo && !editandoPesos) return null
+                  const enGrupo = !!gForm && esPrimeroDeGrupo && !editandoPesos
+                  const miembros = gForm
+                    ? gForm.claves
+                        .map((c) => indicadores.find((x) => x.clave === c))
+                        .filter((x): x is CierreIndicador => !!x)
+                    : [i]
+                  // El panel se ancla en la ÚNICA fila visible del grupo (la
+                  // primera); con la lista completa (modo edición), en la fila
+                  // donde se hizo clic.
+                  const esBajoEstaFila =
+                    !!grupoForm &&
+                    formularioAbierto?.grupo === grupoForm &&
+                    (editandoPesos ? formularioAbierto.bajo === i.clave : esPrimeroDeGrupo)
+                  // % Y RESULTADO: en la fila de grupo son de TODOS sus
+                  // miembros —promedio, y «aprueba» sólo si aprueban todos—;
+                  // en los demás, del punto tal cual.
+                  const numeros = miembros.map((m) => leerPorcentaje(valores[m.id] ?? ''))
+                  const todosDeclarados = numeros.length > 0 && numeros.every((n) => n !== null)
+                  const crudo = enGrupo
+                    ? todosDeclarados
+                      ? String(Math.round((numeros.reduce((s, n) => s + (n ?? 0), 0) / numeros.length) * 100) / 100)
+                      : ''
+                    : (valores[i.id] ?? '')
                   const numero = leerPorcentaje(crudo)
                   // ¿Tiene BANDA cargada (los dos extremos)? Entonces aprueba
                   // por dentro del rango y no por el objetivo.
                   const conBanda = i.banda_min !== null && i.banda_max !== null
-                  const aprobado = numero !== null && alcanzaElPunto(i, numero)
-                  const sinDeclarar = numero === null
+                  const aprobado = enGrupo
+                    ? todosDeclarados && numeros.every((n, k) => n !== null && alcanzaElPunto(miembros[k], n))
+                    : numero !== null && alcanzaElPunto(i, numero)
+                  const sinDeclarar = enGrupo ? !todosDeclarados : numero === null
+                  // La fila de grupo muestra la SUMA de los pesos y el nombre
+                  // del grupo, sin la métrica («Redes sociales», no «· Cuentas
+                  // alcanzadas»).
+                  const pesoFila = enGrupo ? miembros.reduce((s, m) => s + m.peso, 0) : i.peso
+                  const nombreFila = enGrupo ? i.nombre.split(' · ')[0] : i.nombre
                   // Estos puntos NO se teclean: su % queda pegado al
                   // resultado de la importación del archivo (ver `importarCsv`).
                   const importable = (CLAVES_IMPORTABLES as readonly string[]).includes(i.clave)
@@ -1794,27 +1874,6 @@ export function CierresPage() {
                   // marca propia o la cantidad de capturas. Van por la
                   // FUENTE, igual que los de API.
                   const esFormulario = i.fuente === 'FORMULARIO'
-                  const grupoForm = GRUPO_DE_CLAVE[i.clave]
-                  // El panel se abre BAJO EL PUNTO donde se hizo clic y
-                  // declara a los indicadores de TODO su grupo: Redes
-                  // sociales son CINCO indicadores con UN formulario.
-                  const esBajoEstaFila =
-                    !!grupoForm && formularioAbierto?.grupo === grupoForm && formularioAbierto.bajo === i.clave
-                  // UNA SOLA DECLARACIÓN POR GRUPO: mientras el panel del
-                  // grupo está abierto, los demás indicadores del grupo NO
-                  // se listan —sus nombres se repetirían, una vez dentro del
-                  // panel y otra en su fila— y todo se declara desde el
-                  // panel, con un único botón «Declarar». En modo «Pesos y
-                  // objetivos» sí se listan todos, para poder repartir el
-                  // peso de cada uno.
-                  if (
-                    !editandoPesos &&
-                    !!grupoForm &&
-                    formularioAbierto?.grupo === grupoForm &&
-                    !esBajoEstaFila
-                  ) {
-                    return null
-                  }
                   const imp = importes[i.clave]
                   const prom = promedios[i.clave]
                   const sucursalesDelPeriodo = prom?.sucursales ?? []
@@ -1856,7 +1915,7 @@ export function CierresPage() {
                   return [
                     <tr key={i.id} className="border-t border-slate-100">
                       <td className="px-4 py-3">
-                        <span className="block font-semibold text-slate-800">{i.nombre}</span>
+                        <span className="block font-semibold text-slate-800">{nombreFila}</span>
                         {/* DEPLEGABLE del desglose: el mismo modelo del
                             «Detalles» de las conciliaciones — un botón en la
                             fila y la tabla debajo. Para TODO punto con
@@ -2149,7 +2208,7 @@ export function CierresPage() {
                             className="w-20 rounded-lg border border-slate-200 px-2 py-1 text-right text-xs font-bold tabular-nums focus:border-primary focus:outline-none"
                           />
                         ) : (
-                          <span className="font-bold text-slate-700">{i.peso}</span>
+                          <span className="font-bold text-slate-700">{pesoFila}</span>
                         )}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums">
