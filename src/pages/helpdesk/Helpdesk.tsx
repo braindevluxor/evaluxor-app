@@ -21,6 +21,7 @@ import {
   type PrioridadHelpdesk,
 } from '../../lib/data/helpdesk';
 import { Proyectos } from './Proyectos';
+import { enRango, etiquetaMes, mesesEntre } from '../../lib/helpdeskFechas';
 import {
   agregarHito,
   alternarHito,
@@ -60,7 +61,18 @@ import {
   X,
   Trash2,
   Loader2,
+  CalendarRange,
 } from 'lucide-react';
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 
 // ============================================================================
 // CATÁLOGOS DE LA PANTALLA (categorías y prioridades)
@@ -97,6 +109,9 @@ function vistaDeRutaAyuda(ruta: string): 'dashboard' | 'proyectos' | 'tickets' {
 // ============================================================================
 // DATOS INICIALES REALISTAS DE CASOS (TICKETS)
 // ============================================================================
+
+/** Los colores de las curvas del dashboard (6 = las 6 subcategorías). */
+const PALETA_CURVAS = ['#0B2545', '#F59E0B', '#0EA5E9', '#10B981', '#8B5CF6', '#EF4444'];
 
 
 // ============================================================================
@@ -220,6 +235,9 @@ export function HelpdeskPage() {
   const [statusFilter, setStatusFilter] = useState('Todos');
   const [priorityFilter, setPriorityFilter] = useState('Todas');
   const [techFilter, setTechFilter] = useState('Todos');
+  /** El RANGO del Dashboard ('YYYY-MM-DD'); vacío = histórico completo. */
+  const [filtroDesde, setFiltroDesde] = useState('');
+  const [filtroHasta, setFiltroHasta] = useState('');
 
   // Modal de creación de nuevo caso
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -375,22 +393,32 @@ export function HelpdeskPage() {
     });
   }, [tickets, role, statusFilter, priorityFilter, techFilter, searchQuery]);
 
-  // Métricas ejecutivas del Dashboard: los casos del equipo, todos.
+  /**
+   * Los casos del DASHBOARD: TODO lo de abajo (KPIs, categorías, carga,
+   * urgencias y las curvas de subcategorías) se calcula dentro del rango
+   * «desde / hasta». Vacío de los dos lados = el histórico completo.
+   */
+  const ticketsDashboard = useMemo(
+    () => tickets.filter((t) => enRango(t.creadoIso, filtroDesde, filtroHasta)),
+    [tickets, filtroDesde, filtroHasta]
+  );
+
+  // Métricas ejecutivas del Dashboard: los casos del rango elegido.
   const stats = useMemo(() => {
-    const total = tickets.length;
-    const open = tickets.filter((t) => t.status === 'Abierto').length;
-    const inProgress = tickets.filter((t) => t.status === 'En Progreso').length;
-    const resolved = tickets.filter(
+    const total = ticketsDashboard.length;
+    const open = ticketsDashboard.filter((t) => t.status === 'Abierto').length;
+    const inProgress = ticketsDashboard.filter((t) => t.status === 'En Progreso').length;
+    const resolved = ticketsDashboard.filter(
       (t) => t.status === 'Resuelto' || t.status === 'Cerrado'
     ).length;
-    const critical = tickets.filter(
+    const critical = ticketsDashboard.filter(
       (t) =>
         (t.priority === 'Crítica' || t.priority === 'Alta') &&
         t.status !== 'Resuelto' &&
         t.status !== 'Cerrado'
     ).length;
 
-    const resolvedWithTime = tickets.filter(
+    const resolvedWithTime = ticketsDashboard.filter(
       (t) => typeof t.resolutionMinutes === 'number' && t.resolutionMinutes > 0
     );
     const avgMinutes =
@@ -407,20 +435,20 @@ export function HelpdeskPage() {
         : `${avgMinutes} min`;
 
     return { total, open, inProgress, resolved, critical, avgResolution };
-  }, [tickets]);
+  }, [ticketsDashboard]);
 
   // Distribución por categoría para el Dashboard
   const categoryDistribution = useMemo(() => {
     return CATEGORIES.map((cat) => ({
       name: cat,
-      count: tickets.filter((t) => t.category === cat).length,
+      count: ticketsDashboard.filter((t) => t.category === cat).length,
     })).sort((a, b) => b.count - a.count);
-  }, [tickets]);
+  }, [ticketsDashboard]);
 
   // Carga de trabajo por responsable para el Dashboard
   const techWorkload = useMemo(() => {
     return atendedores.map((tech) => {
-      const assigned = tickets.filter((t) => t.assignedTo === tech.id);
+      const assigned = ticketsDashboard.filter((t) => t.assignedTo === tech.id);
       const activeCount = assigned.filter(
         (t) => t.status === 'Abierto' || t.status === 'En Progreso'
       ).length;
@@ -434,12 +462,12 @@ export function HelpdeskPage() {
         totalAssigned: assigned.length,
       };
     });
-  }, [tickets, atendedores]);
+  }, [ticketsDashboard, atendedores]);
 
   // Casos urgentes o recientes para vista rápida en el Dashboard
   const urgentRecentTickets = useMemo(() => {
     const priorityRank = { Crítica: 4, Alta: 3, Media: 2, Baja: 1 };
-    return [...tickets]
+    return [...ticketsDashboard]
       .sort((a, b) => {
         const aOpen = a.status !== 'Resuelto' && a.status !== 'Cerrado' ? 1 : 0;
         const bOpen = b.status !== 'Resuelto' && b.status !== 'Cerrado' ? 1 : 0;
@@ -447,7 +475,57 @@ export function HelpdeskPage() {
         return (priorityRank[b.priority] || 0) - (priorityRank[a.priority] || 0);
       })
       .slice(0, 4);
-  }, [tickets]);
+  }, [ticketsDashboard]);
+
+  /**
+   * EL GRÁFICO DE CURVAS: una curva por SUBCATEGORÍA con los casos creados
+   * en cada MES dentro del rango elegido.
+   *
+   * - El eje X sale del rango (si está vacío, del primer al último caso).
+   * - Se muestran las 6 subcategorías con más casos del rango: con todas
+   *   el gráfico queda ilegible, y las que quedan fuera se listan debajo.
+   * - Los casos sin subcategoría no suman curva (no pertenecen a ninguna).
+   */
+  const curvasSubcategorias = useMemo(() => {
+    const delRango = ticketsDashboard.filter((t) => t.subcategoriaNombre);
+    if (!delRango.length) return null;
+
+    // Los meses: del rango elegido o del histórico que haya.
+    const fechas = delRango.map((t) => t.creadoIso).sort();
+    const meses = mesesEntre(
+      filtroDesde || fechas[0].slice(0, 10),
+      filtroHasta || fechas[fechas.length - 1].slice(0, 10)
+    );
+    if (!meses.length) return null;
+
+    // Totales por subcategoría, de mayor a menor, para quedarse con las 6.
+    const porTotal = new Map<string, number>();
+    for (const t of delRango) {
+      porTotal.set(t.subcategoriaNombre, (porTotal.get(t.subcategoriaNombre) ?? 0) + 1);
+    }
+    const orden = [...porTotal.entries()].sort((a, b) => b[1] - a[1]);
+    const elegidas = orden.slice(0, 6).map(([nombre]) => nombre);
+    const restantes = orden.slice(6).map(([nombre]) => nombre);
+
+    const conteo = new Map<string, Map<string, number>>();
+    for (const t of delRango) {
+      if (!elegidas.includes(t.subcategoriaNombre)) continue;
+      const porMes = conteo.get(t.subcategoriaNombre) ?? new Map<string, number>();
+      const clave = t.creadoIso.slice(0, 7);
+      porMes.set(clave, (porMes.get(clave) ?? 0) + 1);
+      conteo.set(t.subcategoriaNombre, porMes);
+    }
+
+    const datos = meses.map((mes) => {
+      const fila: Record<string, number | string> = { mes: etiquetaMes(mes) };
+      for (const nombre of elegidas) {
+        fila[nombre] = conteo.get(nombre)?.get(mes) ?? 0;
+      }
+      return fila;
+    });
+
+    return { datos, series: elegidas, restantes };
+  }, [ticketsDashboard, filtroDesde, filtroHasta]);
 
   // ==========================================================================
   // ACCIONES DE NAVEGACIÓN Y GESTIÓN DE CASOS
@@ -950,6 +1028,56 @@ export function HelpdeskPage() {
         {activeView === 'dashboard' && (
           <main className="space-y-6">
             <div className="max-w-[1500px] w-full mx-auto space-y-6">
+              {/* RANGO DE FECHAS DEL DASHBOARD: TODO lo de abajo —KPIs,
+                  categorías, carga, urgencias y curvas— se calcula dentro
+                  del «desde / hasta». Vacío = histórico completo. */}
+              <div className="flex flex-wrap items-end justify-end gap-3 bg-white rounded-2xl border border-slate-200/90 px-4 py-3 shadow-sm">
+                <div className="flex items-center gap-2">
+                  <CalendarRange className="w-4 h-4 text-primary-700" />
+                  <span className="text-xs font-bold text-slate-700">Rango de fechas</span>
+                </div>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Desde
+                  </span>
+                  <input
+                    type="date"
+                    value={filtroDesde}
+                    max={filtroHasta || undefined}
+                    onChange={(e) => setFiltroDesde(e.target.value)}
+                    className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-primary cursor-pointer"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Hasta
+                  </span>
+                  <input
+                    type="date"
+                    value={filtroHasta}
+                    min={filtroDesde || undefined}
+                    onChange={(e) => setFiltroHasta(e.target.value)}
+                    className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-primary cursor-pointer"
+                  />
+                </label>
+                {filtroDesde || filtroHasta ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFiltroDesde('');
+                      setFiltroHasta('');
+                    }}
+                    className="text-xs font-bold text-rose-600 hover:bg-rose-50 px-3 py-2 rounded-xl transition-colors cursor-pointer"
+                  >
+                    Ver todo
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-slate-400 font-semibold py-2">
+                    Histórico completo
+                  </span>
+                )}
+              </div>
+
               {/* FILA DE TARJETAS KPI */}
               <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
                 <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm">
@@ -1026,11 +1154,94 @@ export function HelpdeskPage() {
                   lista de asignación—, así que no hace falta registrar a
                   nadie en `helpdesk_tecnico` desde la pantalla. */}
 
-              {/* ANALÍTICA INTERMEDIA: POR CATEGORÍA. El gráfico «por
-                  sucursal» ya NO EXISTE: los casos no tienen sucursales,
-                  así que la categoría ocupa el ancho completo. */}
+              {/* ANALÍTICA INTERMEDIA: CURVAS POR SUBCATEGORÍA + POR
+                  CATEGORÍA. Ambas respetan el rango de fechas de arriba. */}
               <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                <div className="lg:col-span-12 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm flex flex-col justify-between">
+                <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm">
+                  <div className="flex items-start justify-between gap-3 mb-4">
+                    <div>
+                      <h3 className="text-base font-bold text-slate-900">
+                        Subcategorías en el tiempo
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Casos creados por mes — una curva por subcategoría
+                      </p>
+                    </div>
+                    <TrendingUp className="w-5 h-5 text-primary-700 shrink-0" />
+                  </div>
+
+                  {curvasSubcategorias ? (
+                    <>
+                      <ResponsiveContainer width="100%" height={288}>
+                        <LineChart
+                          data={curvasSubcategorias.datos}
+                          margin={{ top: 8, right: 12, left: -18, bottom: 4 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                          <XAxis
+                            dataKey="mes"
+                            angle={-32}
+                            textAnchor="end"
+                            height={74}
+                            interval="preserveStartEnd"
+                            tick={{ fontSize: 10, fontWeight: 600, fill: '#475569' }}
+                            axisLine={false}
+                            tickLine={false}
+                          />
+                          <YAxis
+                            allowDecimals={false}
+                            tick={{ fontSize: 10, fill: '#94a3b8' }}
+                            axisLine={false}
+                            tickLine={false}
+                            width={34}
+                          />
+                          <Tooltip
+                            cursor={{ stroke: '#facc15', strokeWidth: 2 }}
+                            contentStyle={{
+                              borderRadius: 12,
+                              border: '1px solid #e2e8f0',
+                              fontSize: 12,
+                            }}
+                          />
+                          <Legend wrapperStyle={{ fontSize: 12, fontWeight: 700 }} />
+                          {curvasSubcategorias.series.map((nombre, i) => (
+                            <Line
+                              key={nombre}
+                              type="monotone"
+                              dataKey={nombre}
+                              name={nombre}
+                              stroke={PALETA_CURVAS[i % PALETA_CURVAS.length]}
+                              strokeWidth={3}
+                              dot={{ r: 3, strokeWidth: 2 }}
+                              activeDot={{ r: 6 }}
+                            />
+                          ))}
+                        </LineChart>
+                      </ResponsiveContainer>
+                      <p className="text-[11px] text-slate-500 mt-2">
+                        {curvasSubcategorias.restantes.length
+                          ? `Se grafican las 6 subcategorías con más casos; también hay ${
+                              curvasSubcategorias.restantes.length
+                            } con menos volumen (${curvasSubcategorias.restantes
+                              .slice(0, 3)
+                              .join(', ')}${curvasSubcategorias.restantes.length > 3 ? '…' : ''}).`
+                          : 'Cada punto es un mes dentro del rango elegido.'}
+                      </p>
+                    </>
+                  ) : (
+                    <div className="h-[288px] flex flex-col items-center justify-center gap-2 text-center rounded-xl border border-dashed border-slate-300 bg-slate-50/60">
+                      <Inbox className="w-7 h-7 text-slate-300" />
+                      <p className="text-xs font-semibold text-slate-500">
+                        Sin casos con subcategoría en el rango elegido
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        Ampliá el «desde / hasta» de arriba o creá casos con subcategoría.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm flex flex-col justify-between">
                   <div>
                     <h3 className="text-base font-bold text-slate-900 mb-1">
                       Tickets por Categoría TI

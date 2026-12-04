@@ -59,6 +59,8 @@ export interface TicketHelpdesk {
   resolutionMinutes: number | null
   /** Fecha corta "29/09 18:40" para el encabezado del detalle. */
   createdAt: string
+  /** Fecha ISO completa de creación: es la que agrupa el gráfico de curvas. */
+  creadoIso: string
   /** Relativo ("hace 5 min") para la lista. */
   updatedAt: string
   /** El proyecto al que cuelga la solicitud (opcional). */
@@ -153,6 +155,7 @@ function aTicket(f: FilaTicket, messages: MensajeHelpdesk[] = []): TicketHelpdes
         : [],
     resolutionMinutes: f.resolucion_minutos,
     createdAt: formatearFechaHora(f.created_at),
+    creadoIso: f.created_at,
     updatedAt: desdeAhora(f.updated_at),
     messages
   }

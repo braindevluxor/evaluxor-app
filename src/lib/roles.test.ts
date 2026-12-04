@@ -121,10 +121,11 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(ayuda).not.toContain('FiltroSucursales')
     expect(ayuda).not.toContain('newSucursales')
     expect(datos).not.toContain('sucursalesNombres')
-    // …y la categoría del Dashboard ocupa el ancho completo: el gráfico
-    // «Incidencias por Sucursal» no existe más.
+    // …y el gráfico «Incidencias por Sucursal» no existe más: en su
+    // lugar vive el de CURVAS por subcategoría y la categoría al lado.
     expect(ayuda).not.toContain('branchDistribution')
-    expect(ayuda).toContain('lg:col-span-12 bg-white rounded-2xl')
+    expect(ayuda).not.toContain('Incidencias por Sucursal')
+    expect(ayuda).toContain('lg:col-span-5 bg-white rounded-2xl')
     // La tabla y el detalle tampoco pintan sucursales.
     expect(ayuda).not.toContain('ticket.branch')
     expect(ayuda).not.toContain('selectedTicket.sucursalesNombres')
@@ -194,5 +195,29 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(ayuda).not.toContain('responsablesDev')
     expect(ayuda).not.toContain('responsables={')
     expect(ayuda).not.toContain('setResponsables')
+  })
+
+  it('el Dashboard tiene rango de fechas y gráfico de CURVAS por subcategoría', () => {
+    const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
+    const datos = fuente('../lib/data/helpdesk.ts')
+
+    // El filtro «desde / hasta»: los dos inputs y el rango que alimenta
+    // TODO el dashboard (KPIs, categorías, carga, urgencias y curvas).
+    expect(ayuda).toContain('type="date"')
+    expect(ayuda).toContain('const [filtroDesde, setFiltroDesde]')
+    expect(ayuda).toContain('const [filtroHasta, setFiltroHasta]')
+    expect(ayuda).toContain('enRango(t.creadoIso, filtroDesde, filtroHasta)')
+    expect(ayuda).toContain('Histórico completo')
+    // …y la fecha cruda que agrupa por mes vive en la capa de datos.
+    expect(datos).toContain('creadoIso: f.created_at')
+
+    // El gráfico: una curva por subcategoría, mes a mes, en el rango.
+    expect(ayuda).toContain('const curvasSubcategorias = useMemo')
+    expect(ayuda).toContain('Subcategorías en el tiempo')
+    expect(ayuda).toContain('<LineChart')
+    expect(ayuda).toContain('PALETA_CURVAS')
+    // Con estado vacío: sin casos con subcategoría en el rango no hay
+    // curvas, y se dice por qué.
+    expect(ayuda).toContain('Sin casos con subcategoría en el rango elegido')
   })
 })

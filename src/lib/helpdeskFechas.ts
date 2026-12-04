@@ -1,0 +1,63 @@
+/**
+ * EL RANGO DE FECHAS DEL DASHBOARD de Métricas Dev.
+ *
+ * Tres piezas que el tablero usa juntas: `enRango` decide si un caso cae
+ * dentro del «desde / hasta», `mesesEntre` arma el eje X del gráfico de
+ * curvas (uno por mes, inclusive) y `etiquetaMes` lo pinta ('ene 26').
+ *
+ * Todo el formato es 'YYYY-MM-DD' / 'YYYY-MM', que se compara
+ * lexicográficamente — así que acá NO hay `Date` ni parseos: menos
+ * sorpresas con zonas horarias.
+ */
+
+/**
+ * El caso cae dentro del RANGO. `desde`/`hasta` vienen del input date
+ * ('YYYY-MM-DD') y vacío = sin límite de ese lado; por defecto los dos
+ * están vacíos, así que el histórico completo entra.
+ */
+export function enRango(iso: string, desde: string, hasta: string): boolean {
+  if (!iso) return false;
+  const dia = iso.slice(0, 10);
+  if (desde && dia < desde) return false;
+  if (hasta && dia > hasta) return false;
+  return true;
+}
+
+/**
+ * Las claves 'YYYY-MM' de un mes a otro, inclusive — el eje del gráfico.
+ *
+ * `desde`/`hasta` se cortan al mes (si vienen completos, 'YYYY-MM-DD').
+ * Si falta un extremo se corta en el otro —el componente es quien
+ * rellena el hueco con el primer/último caso—; con los dos vacíos no
+ * hay eje (devuelve []). El techo de 600 meses evita que un «desde»
+ * absurdo pinte medio siglo.
+ */
+export function mesesEntre(desde: string, hasta: string): string[] {
+  const ini = desde.slice(0, 7);
+  const fin = hasta.slice(0, 7);
+  const actual = ini || fin;
+  if (!actual) return [];
+
+  const claves: string[] = [];
+  let mes = actual;
+  for (let i = 0; i < 600; i++) {
+    claves.push(mes);
+    // Sin «hasta» el eje termina acá mismo: no hay hacia dónde seguir.
+    if (!fin || mes >= fin) break;
+    const [anio, numero] = mes.split('-').map(Number);
+    const siguiente = numero === 12 ? `${anio + 1}-01` : `${anio}-${String(numero + 1).padStart(2, '0')}`;
+    if (siguiente === mes) break;
+    mes = siguiente;
+  }
+  return claves;
+}
+
+/** Los meses cortos en español: fijos, para que el eje NO dependa del ICU. */
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+
+/** 'YYYY-MM' → 'ene 26' (corto, con el año para no confundir). */
+export function etiquetaMes(clave: string): string {
+  const [anio, mes] = clave.split('-').map(Number);
+  const corto = MESES_CORTOS[(mes || 1) - 1] ?? '';
+  return `${corto} ${String(anio).slice(2)}`;
+}
