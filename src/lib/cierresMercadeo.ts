@@ -1,13 +1,14 @@
 /**
  * CIERRE DE KPI DE MERCADEO
  * -------------------------
- * Los parsers PUROS de los nueve indicadores activos de Mercadeo. Ninguno
- * se importa de un archivo ni sale de una API: el Líder los declara con un
- * FORMULARIO en la pantalla (mes anterior contra mes actual, los SKU de
- * marca propia, las capturas de Diseño y publicidad) y de ahí sale el %.
+ * Los parsers PUROS de los diez indicadores de Mercadeo. NUEVE se
+ * declaran con un FORMULARIO en la pantalla (mes anterior contra mes
+ * actual, los SKU de marca propia, las capturas de Diseño y publicidad)
+ * y de ahí sale el %; el décimo —SERVICIO DE DELIVERY— se IMPORTA de un
+ * Excel con una fila por sucursal (su meta y lo entregado del mes).
  *
- * LAS CUATRO REGLAS
- * -----------------
+ * LAS REGLAS
+ * ----------
  *  · CRECIMIENTO (Redes sociales ×5 y Acuerdos comerciales ×2): el % que
  *    se declara es `crecimiento ÷ crecimiento_min × 100`, con tope en 100.
  *    Con objetivo de crecimiento 5, un 2,5 % de crecimiento declara 50; un
@@ -18,10 +19,16 @@
  *    `incorporados ÷ (1 + deuda anterior) × 100`, sin pasar de 100.
  *  · DISEÑO Y PUBLICIDAD: con CERO capturas subidas el punto pasa; con al
  *    menos una no. Subir una captura es reportar una falla.
+ *  · DELIVERY: una sucursal está OK cuando su ALCANCE (entregado ÷ meta)
+ *    llega al 100 %; el % es `OK ÷ total × 100` y el peso se paga
+ *    PROPORCIONAL —12 de 15 OK = 80 % → con peso 15, aporta 12—.
  *
- * Todo puro y con el período como parámetro, con mensajes que dicen QUÉ
- * falta — el mismo contrato que `cierresCsv.ts` y `cierresTalento.ts`.
+ * Todo puro, con el período (o la matriz) como parámetro, con mensajes que
+ * dicen QUÉ falta — el mismo contrato que `cierresCsv.ts` y
+ * `cierresTalento.ts`.
  */
+
+import type { ResultadoTH } from './cierresTalento'
 
 /* --- LOS GRUPOS DE FORMULARIO --------------------------------------------- */
 
@@ -40,8 +47,8 @@ export interface GrupoFormulario {
  * y al guardar declara TODOS sus indicadores — Redes sociales son cinco
  * indicadores con cinco métricas, no uno con cinco.
  *
- * Delivery no está: su formato de meta sigue sin llegar, así que el punto
- * va inactivo en el catálogo (ver el bloque MERCADEO de `schema.sql`).
+ * Delivery no está porque NO es un formulario: se importa de un Excel con
+ * una fila por sucursal (ver `deliveryDelMatriz`).
  */
 export const GRUPOS_FORMULARIO: Record<string, GrupoFormulario> = {
   redes: {
@@ -240,6 +247,90 @@ export function resumenDeImagenes(cantidad: number): string {
   return cantidad === 0
     ? 'Sin capturas subidas: el punto pasa (100 %).'
     : `${cantidad} captura(s) subida(s): el punto no pasa (0 %).`
+}
+
+/* --- DELIVERY (se importa de un Excel) ------------------------------------ */
+
+/**
+ * DELIVERY — el reporte mensual del servicio (p. ej.
+ * `Delivery_Noviembre_2026.xlsx`): un título arriba, la cabecera
+ * `SUCURSAL · META · <mes> · ALCANCE`, una fila por sucursal y un `TOTAL`
+ * al pie que NO se cuenta.
+ *
+ * UNA SUCURSAL ESTÁ OK cuando su ALCANCE (entregado ÷ meta) llega al 100 %
+ * —con meta 0 no hay nada que incumplir pero tampoco qué medir, así que la
+ * fila se saltea—. El punto es PROMEDIADO: el % que se declara es
+ * `OK ÷ total × 100` y, siendo el punto proporcional, el peso se paga
+ * como `peso × %` —12 de 15 sucursales OK = 80 %, con peso 15 aporta 12—.
+ *
+ * La columna de la entrega se llama como el MES («NOVIEMBRE»,
+ * «DICIEMBRE»…), así que las columnas se buscan por SU NOMBRE. Un archivo
+ * sin la cabecera «SUCURSAL» lanza error, como el resto de los parsers.
+ */
+export function deliveryDelMatriz(matriz: readonly unknown[][]): ResultadoTH {
+  const celda = (c: unknown): string => String(c ?? '').trim()
+  const enc = matriz.findIndex((f) => celda(f?.[0]).toUpperCase() === 'SUCURSAL')
+  if (enc === -1) {
+    throw new Error('El archivo no trae la cabecera «SUCURSAL»: usá el reporte de Delivery del mes.')
+  }
+  const cabecera = matriz[enc].map(celda)
+  const iMeta = cabecera.findIndex((h) => h.toUpperCase() === 'META')
+  if (iMeta === -1) {
+    throw new Error('El archivo no trae la columna «META»: usá el reporte de Delivery del mes.')
+  }
+  const iAlcance = cabecera.findIndex((h) => h.toUpperCase() === 'ALCANCE')
+  // La de la entrega es la que queda entre META y ALCANCE: su nombre es el
+  // del mes y cambia con cada archivo.
+  const iEntrega = cabecera.findIndex((h, i) => i > 0 && i !== iMeta && i !== iAlcance && h !== '')
+  /** El número de una celda del Excel; vacío o texto → null. */
+  const numero = (c: unknown): number | null => {
+    if (typeof c === 'number') return Number.isFinite(c) ? c : null
+    if (typeof c === 'string' && c.trim() !== '') {
+      const n = Number(c.trim().replace(/\s/g, ''))
+      return Number.isFinite(n) ? n : null
+    }
+    return null
+  }
+
+  const filas: { nombre: string; valor: number | null; ok: boolean }[] = []
+  for (let i = enc + 1; i < matriz.length; i++) {
+    const f = matriz[i] ?? []
+    const nombre = celda(f[0])
+    if (!nombre || nombre.toUpperCase() === 'TOTAL') continue
+    const meta = numero(f[iMeta])
+    const entrega = iEntrega !== -1 ? numero(f[iEntrega]) : null
+    const delArchivo = iAlcance !== -1 ? numero(f[iAlcance]) : null
+    // CALCULADO contra la meta (los números crudos del archivo); si no se
+    // puede, se usa el ALCANCE que ya trae el reporte.
+    const alcance = meta !== null && meta > 0 && entrega !== null ? entrega / meta : delArchivo
+    if (alcance === null) continue // sin meta no hay nada que medir
+    filas.push({ nombre, valor: redondear2(alcance * 100), ok: alcance >= 1 })
+  }
+
+  const total = filas.length
+  const cumplen = filas.filter((f) => f.ok).length
+  if (!total) {
+    return {
+      porcentaje: null,
+      total: 0,
+      cumplen: 0,
+      resumen:
+        'El archivo no trae sucursales para evaluar: tiene que tener la cabecera «SUCURSAL» y una fila por tienda, sin la de TOTAL.',
+      filas: []
+    }
+  }
+  const porcentaje = redondear2((cumplen / total) * 100)
+  const faltan = total - cumplen
+  return {
+    porcentaje,
+    total,
+    cumplen,
+    resumen:
+      `Archivo de Delivery · ${total} sucursales · ${cumplen} con alcance del 100 % o más` +
+      (faltan > 0 ? ` y ${faltan} por debajo de su meta` : '') +
+      ` → ${numeroEs(porcentaje)} %.`,
+    filas
+  }
 }
 
 /* --- EL PERÍODO ANTERIOR -------------------------------------------------- */

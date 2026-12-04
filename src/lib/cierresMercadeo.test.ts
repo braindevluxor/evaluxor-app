@@ -3,6 +3,7 @@ import {
   GRUPO_DE_CLAVE,
   GRUPOS_FORMULARIO,
   crecimiento,
+  deliveryDelMatriz,
   esClaveDeFormulario,
   marcaPropia,
   numeroDeCampo,
@@ -34,9 +35,76 @@ describe('los grupos de formulario', () => {
       'redes_juega_gana'
     ])
     expect(GRUPOS_FORMULARIO.acuerdos.claves).toEqual(['acuerdos_negociacion', 'acuerdos_recaudacion'])
-    // Delivery NO está: su formato de meta sigue sin llegar.
+    // Delivery NO está: no es un formulario, se importa de un Excel.
     expect(esClaveDeFormulario('delivery')).toBe(false)
     expect(esClaveDeFormulario('presupuesto')).toBe(false)
+  })
+})
+
+describe('deliveryDelMatriz · el Excel del mes', () => {
+  /** El archivo real: título, en blanco, cabecera y después las filas. */
+  const archivo = (filas: unknown[][]) => [
+    ['DELIVERY DEL 01 AL 30 DE NOVIEMBRE DE 2026', null, null, null],
+    [null, null, null, null],
+    ['SUCURSAL', 'META', 'NOVIEMBRE', 'ALCANCE'],
+    ...filas
+  ]
+
+  it('cuenta las sucursales con alcance del 100 % y deja fuera el TOTAL', () => {
+    const r = deliveryDelMatriz(
+      archivo([
+        ['ACACIAS', 330, 378, 378 / 330], // 114,55 % → OK
+        ['SAN JUAN', 721, 671, 671 / 721], // 93,07 % → no
+        ['NAGUANAGUA', 441, 486, 486 / 441], // 110,20 % → OK
+        ['TOTAL', 1492, 1535, 1535 / 1492] // el pie no se cuenta
+      ])
+    )
+    expect(r).toMatchObject({ porcentaje: 66.67, total: 3, cumplen: 2 })
+    expect(r.filas.map((f) => f.nombre)).toEqual(['ACACIAS', 'SAN JUAN', 'NAGUANAGUA'])
+    expect(r.filas.map((f) => f.ok)).toEqual([true, false, true])
+    expect(r.resumen).toContain('3 sucursales')
+    expect(r.resumen).toContain('2 con alcance del 100 %')
+  })
+
+  it('el ejemplo de 12 de 15: 80 % (y con peso 15, la nota saca 12)', () => {
+    const filas = Array.from({ length: 15 }, (_, i) => [
+      `S${i + 1}`,
+      100,
+      i < 12 ? 100 : 90,
+      i < 12 ? 1 : 0.9
+    ])
+    const r = deliveryDelMatriz(archivo(filas))
+    expect(r).toMatchObject({ porcentaje: 80, total: 15, cumplen: 12 })
+    // La regla del punto: proporcional → peso × % = 15 × 80 % = 12.
+    expect(Math.round(15 * (r.porcentaje ?? 0)) / 100).toBe(12)
+  })
+
+  it('la columna de la entrega se llama como el MES, no sólo NOVIEMBRE', () => {
+    const r = deliveryDelMatriz([
+      ['SUCURSAL', 'META', 'DICIEMBRE', 'ALCANCE'],
+      ['A', 10, 10, 1],
+      ['B', 10, 5, 0.5]
+    ])
+    expect(r).toMatchObject({ porcentaje: 50, total: 2, cumplen: 1 })
+  })
+
+  it('sin la cabecera «SUCURSAL» lanza un error claro', () => {
+    expect(() => deliveryDelMatriz([['OTRA COSA'], ['A', 1, 1]])).toThrow('SUCURSAL')
+  })
+
+  it('una sucursal sin meta no se mide: sin datos no hay %', () => {
+    const r = deliveryDelMatriz(archivo([['A', 0, 0, null]]))
+    expect(r.porcentaje).toBeNull()
+    expect(r.total).toBe(0)
+  })
+
+  it('si la columna de entrega no está, se usa el ALCANCE del archivo', () => {
+    const r = deliveryDelMatriz([
+      ['SUCURSAL', 'META', 'ALCANCE'],
+      ['A', 100, 1.05],
+      ['B', 100, 0.95]
+    ])
+    expect(r).toMatchObject({ porcentaje: 50, total: 2, cumplen: 1 })
   })
 })
 

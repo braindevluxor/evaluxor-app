@@ -6554,11 +6554,11 @@ on conflict (departamento, clave) do nothing;
 -- ============================================================================
 -- MERCADEO: DIEZ INDICADORES
 --
--- El sexto departamento de cierre. NUEVE están activos y el décimo —SERVICIO
--- DE DELIVERY— va INACTIVO hasta que llegue el formato de la meta: sin él no
--- hay de dónde sacar el %, y un punto sin archivo sólo estorbaría al cerrar.
--- Ojo con la cuenta: los activos suman 82, así que hasta que Delivery se
--- active el Líder puede repartir el peso que falta desde «Pesos y objetivos».
+-- El sexto departamento de cierre, con los DIEZ indicadores activos: NUEVE
+-- se declaran con un FORMULARIO (abajo) y el décimo —SERVICIO DE
+-- DELIVERY— se IMPORTA de un Excel con una fila por sucursal (su meta y lo
+-- entregado del mes). Los pesos de la semilla cierran los 100: 82 de los
+-- nueve formulados + 18 de Delivery.
 --
 -- · REDES SOCIALES (CINCO): Cuentas alcanzadas, Interacciones, Likes, Nuevos
 --   seguidores y Juega y gana. Cada uno es su INDICADOR —cada métrica aprueba
@@ -6571,6 +6571,10 @@ on conflict (departamento, clave) do nothing;
 -- · MARCA PROPIA: un campo con los SKU incorporados del mes. La deuda es
 --   `1 + la del mes anterior`, y cada producto que deje de exhibirse suma 3.
 -- · DISEÑO Y PUBLICIDAD: se suben capturas y el punto pasa con CERO.
+-- · DELIVERY: una sucursal está OK cuando su alcance (entregado ÷ meta)
+--   llega al 100 %; el % es `OK ÷ total` y el peso se paga PROPORCIONAL
+--   —`proporcional = true` con `objetivo = 1`, o sea sin mínimo: 12 de 15
+--   OK = 80 % → con peso 15 aporta 12—. La fila TOTAL no se cuenta.
 --
 -- `objetivo` queda en 100 en los seis puntos de crecimiento: el % que se
 -- declara ya viene escalado contra `crecimiento_min`, así que llegar al
@@ -6579,19 +6583,28 @@ on conflict (departamento, clave) do nothing;
 -- Los pesos son un EJEMPLO que el Líder ajusta desde «Pesos y objetivos».
 -- `on conflict do nothing` deja lo que ya esté cargado.
 -- ============================================================================
-insert into public.cierre_indicador (departamento, clave, nombre, fuente, peso, objetivo, crecimiento_min, orden, activo)
+insert into public.cierre_indicador (departamento, clave, nombre, fuente, peso, objetivo, proporcional, crecimiento_min, orden, activo)
 values
-  ('Mercadeo', 'redes_cuentas', 'Redes sociales · Cuentas alcanzadas', 'FORMULARIO', 8, 100, 5, 1, true),
-  ('Mercadeo', 'redes_interacciones', 'Redes sociales · Interacciones', 'FORMULARIO', 8, 100, 5, 2, true),
-  ('Mercadeo', 'redes_likes', 'Redes sociales · Likes', 'FORMULARIO', 8, 100, 5, 3, true),
-  ('Mercadeo', 'redes_seguidores', 'Redes sociales · Nuevos seguidores', 'FORMULARIO', 8, 100, 5, 4, true),
-  ('Mercadeo', 'redes_juega_gana', 'Redes sociales · Juega y gana', 'FORMULARIO', 8, 100, 5, 5, true),
-  ('Mercadeo', 'acuerdos_negociacion', 'Acuerdos comerciales · Negociación', 'FORMULARIO', 10, 100, 3, 6, true),
-  ('Mercadeo', 'acuerdos_recaudacion', 'Acuerdos comerciales · Recaudación', 'FORMULARIO', 10, 100, 0, 7, true),
-  ('Mercadeo', 'marca_propia', 'Marca propia', 'FORMULARIO', 12, 100, null, 8, true),
-  ('Mercadeo', 'diseno_publicidad', 'Diseño y publicidad', 'FORMULARIO', 10, 100, null, 9, true),
-  ('Mercadeo', 'delivery', 'Servicio de Delivery', 'CSV', 18, 100, null, 10, false)
+  ('Mercadeo', 'redes_cuentas', 'Redes sociales · Cuentas alcanzadas', 'FORMULARIO', 8, 100, false, 5, 1, true),
+  ('Mercadeo', 'redes_interacciones', 'Redes sociales · Interacciones', 'FORMULARIO', 8, 100, false, 5, 2, true),
+  ('Mercadeo', 'redes_likes', 'Redes sociales · Likes', 'FORMULARIO', 8, 100, false, 5, 3, true),
+  ('Mercadeo', 'redes_seguidores', 'Redes sociales · Nuevos seguidores', 'FORMULARIO', 8, 100, false, 5, 4, true),
+  ('Mercadeo', 'redes_juega_gana', 'Redes sociales · Juega y gana', 'FORMULARIO', 8, 100, false, 5, 5, true),
+  ('Mercadeo', 'acuerdos_negociacion', 'Acuerdos comerciales · Negociación', 'FORMULARIO', 10, 100, false, 3, 6, true),
+  ('Mercadeo', 'acuerdos_recaudacion', 'Acuerdos comerciales · Recaudación', 'FORMULARIO', 10, 100, false, 0, 7, true),
+  ('Mercadeo', 'marca_propia', 'Marca propia', 'FORMULARIO', 12, 100, false, null, 8, true),
+  ('Mercadeo', 'diseno_publicidad', 'Diseño y publicidad', 'FORMULARIO', 10, 100, false, null, 9, true),
+  ('Mercadeo', 'delivery', 'Servicio de Delivery', 'EXCEL', 18, 1, true, null, 10, true)
 on conflict (departamento, clave) do nothing;
+
+-- DELIVERY PASA A ESTAR ACTIVO CON SU IMPORTACIÓN. El `on conflict` de
+-- arriba no toca una fila que ya existiera (la semilla vieja lo dejaba
+-- inactivo, en CSV y sin proporcional), así que acá se normaliza —el
+-- `where` va sólo contra esa semilla vieja (`fuente = 'CSV'`) para que un
+-- repegado NO pisa un objetivo que el Líder haya ajustado después.
+update public.cierre_indicador
+   set fuente = 'EXCEL', objetivo = 1, proporcional = true, activo = true, updated_at = now()
+ where departamento = 'Mercadeo' and clave = 'delivery' and fuente = 'CSV';
 
 -- LOS PROMEDIOS DEL PERÍODO: para cada indicador que tenga módulo e ítem
 -- cargados, por qué sucursal y en total.

@@ -139,7 +139,7 @@ El cuarto departamento con cierre: **cinco indicadores** con `departamento = 'Al
 
 ## Cierres de KPI · Mercadeo
 
-**Diez indicadores** con `departamento = 'Mercadeo'` en `cierre_indicador` (ojo: el nombre es el que define el cierre, y es el que tiene que coincidir con el `departamento` del cargo en **Bonos** para que la nota se escriba en sus pagos). **Ninguno se importa de archivo ni sale de una API**: los nueve activos se declaran con un **FORMULARIO** en la pantalla —fuente nueva **`FORMULARIO`**— y el décimo, **Servicio de Delivery**, va **inactivo** hasta que llegue el formato de la meta: sin archivo no hay de dónde sacar el %, y un punto sin dato sólo estorbaría al cerrar.
+**Diez indicadores** con `departamento = 'Mercadeo'` en `cierre_indicador` (ojo: el nombre es el que define el cierre, y es el que tiene que coincidir con el `departamento` del cargo en **Bonos** para que la nota se escriba en sus pagos). **Nueve se declaran con un FORMULARIO** en la pantalla —fuente nueva **`FORMULARIO`**— y el décimo, **Servicio de Delivery**, se **importa de un Excel** con una fila por sucursal (fuente `EXCEL`).
 
 | Indicador | Fuente | Regla |
 |---|---|---|
@@ -148,13 +148,13 @@ El cuarto departamento con cierre: **cinco indicadores** con `departamento = 'Al
 | **Acuerdos comerciales · Recaudación** | `FORMULARIO` | **Que no baje** (`crecimiento_min = 0`): aprueba con 100 cualquier crecimiento que no sea negativo. |
 | **Marca propia** | `FORMULARIO` | Cada mes toca incorporar **1 SKU** y el atraso se acumula: el % es `incorporados ÷ (1 + deuda del mes anterior) × 100` (tope 100) y **cada producto que deja de exhibirse suma 3** a la deuda del mes siguiente. |
 | **Diseño y publicidad** | `FORMULARIO` | **Con CERO capturas subidas el punto pasa** (100 %); con al menos una, 0 % — subir una captura es reportar una falla de diseño o publicidad. |
-| **Servicio de Delivery** | `CSV` | **Inactivo** hasta que llegue el formato de la meta; se activará desde el catálogo cuando se cargue. |
+| **Servicio de Delivery** | `EXCEL` | Se importa el reporte del mes (una fila por sucursal: META, entregado y ALCANCE). Una sucursal está **OK** con **alcance ≥ 100 %** (entregado ÷ meta); el % del punto es **OK ÷ total** y el peso se paga **proporcional** —12 de 15 OK = 80 % → con peso 15 aporta 12—. La fila `TOTAL` no se cuenta y una sucursal sin meta no se mide. |
 
 **Los grupos**: un formulario declara **de una vez a todos los indicadores de su grupo** —Redes sociales son **cinco indicadores con UN panel**, no cinco paneles—: los cuatro grupos (`redes`, `acuerdos`, `marca_propia`, `diseno`) salen de `GRUPOS_FORMULARIO` en `src/lib/cierresMercadeo.ts`. El panel se abre **bajo la fila donde se hizo clic** y declara a todo el grupo. Los campos se **arrastran del cierre previo**: al abrir, el mes ACTUAL declarado en el período anterior se vuelve el mes ANTERIOR de éste —igual que la deuda de Marca propia—, así que sólo la primera vez se carga a mano.
 
 **El % no se teclea**: sale del formulario y queda de sólo lectura, igual que los puntos de CSV y API. La **evidencia** —los datos con los que se declaró— se guarda como JSON en el bucket `cierres` (`<periodo>/<departamento>/<indicador>/`): es lo que **rellena el panel al recargar** y de donde salen los arrastres. Los números se escriben en formato venezolano (`12.504` o `12504,5`, el separador que va último es el decimal).
 
-**Pesos**: el de la semilla es un **EJEMPLO** que el Líder ajusta desde «Pesos y objetivos» —los nueve activos suman **82**, así que hasta que Delivery se active quedan 18 puntos sin repartir y la pantalla lo avisa—.
+**Pesos**: el de la semilla es un **EJEMPLO** que el Líder ajusta desde «Pesos y objetivos» y **suman 100**: 82 de los nueve formulados + 18 de Delivery. **Delivery va con `proporcional = true` y `objetivo` 1** —el menor que acepta la base (`objetivo > 0`), o sea sin mínimo real: su cuenta es puramente proporcional—; si algún día se quiere un piso para aprobar, se sube el objetivo desde «Pesos y objetivos».
 
 **La meta de crecimiento vive en la base**: la columna nueva **`crecimiento_min numeric(5,2)`** de `cierre_indicador` guarda el 5, el 3 o el 0 de cada punto, y el `check` de `fuente` pasó a **`('EVALUACION', 'CSV', 'MANUAL', 'EXCEL', 'API', 'FORMULARIO')`** —Compras conserva `EXCEL` para sus dos puntos de OC—. Los parsers son funciones puras en **`src/lib/cierresMercadeo.ts`** y el panel en **`src/components/FormularioCierre.tsx`**.
 

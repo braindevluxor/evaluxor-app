@@ -57,6 +57,7 @@ import {
 import {
   GRUPOS_FORMULARIO,
   GRUPO_DE_CLAVE,
+  deliveryDelMatriz,
   esClaveDeFormulario,
   marcaPropia,
   numeroDeCampo,
@@ -125,9 +126,9 @@ function nUnidades(n: number): string {
 
 /**
  * Los puntos que se declaran IMPORTANDO UN ARCHIVO (y no tecleando):
- * casi todos CSV; los dos de Órdenes de compra de Compras traen un
- * `.xlsx` con las OC (se leen con `leerMatrizXlsx`). Los tres que eran
- * Excel de Talento Humano pasaron a la API (ver `CLAVES_API`).
+ * casi todos CSV; Delivery y los dos de Órdenes de compra traen un
+ * `.xlsx` (se leen con `leerMatrizXlsx`). Los tres que eran Excel de
+ * Talento Humano pasaron a la API (ver `CLAVES_API`).
  */
 const CLAVES_IMPORTABLES = [
   'saldos_negativos',
@@ -150,7 +151,11 @@ const CLAVES_IMPORTABLES = [
   'devoluciones_centro_depto',
   'frecuencia_despacho',
   'oc_abiertas',
-  'oc_no_programadas'
+  'oc_no_programadas',
+  // MERCADEO: Delivery, con un Excel de una fila por sucursal (META y lo
+  // entregado del mes). Los otros nueve puntos se declaran con un
+  // formulario, no importando (ver `GRUPOS_FORMULARIO`).
+  'delivery'
 ] as const
 
 /**
@@ -167,8 +172,8 @@ const CLAVES_IMPORTABLES = [
  */
 const CLAVES_API = ['permisos_vigencia', 'rotacion_personal', 'ausentismo', 'cobertura_plantilla'] as const
 
-/** Los puntos cuyo archivo es un `.xlsx` (los dos de Órdenes de compra). */
-const CLAVES_EXCEL = ['oc_abiertas', 'oc_no_programadas'] as const
+/** Los puntos cuyo archivo es un `.xlsx` (Delivery y las dos de OC). */
+const CLAVES_EXCEL = ['delivery', 'oc_abiertas', 'oc_no_programadas'] as const
 
 /** ¿Este punto se importa de un Excel y no de un CSV? */
 function esExcelClave(clave: string): boolean {
@@ -238,6 +243,8 @@ function tituloDeImportacion(clave: string): string {
       return 'Importar el Reporte de disponibilidad de inventario (Centro de Distribución)'
     case 'cronograma_despachos':
       return 'Importar el CSV de Pedidos y despachos desde almacén'
+    case 'delivery':
+      return 'Importar el Excel de Delivery del mes (una fila por sucursal: META y entregado)'
     case 'rentabilidad_deptos':
       return 'Importar el CSV de rentabilidad por departamento'
     case 'objetivos_ventas':
@@ -598,6 +605,22 @@ export function CierresPage() {
             await restaurarObjetivos()
             return
           }
+          if (clave === 'delivery') {
+            const archivo = await leerCsvCierros(periodo, departamento, clave)
+            if (!archivo || !/\.xlsx$/i.test(archivo.nombre)) return
+            const r = deliveryDelMatriz(await leerMatrizXlsx(archivo.blob))
+            if (r.porcentaje === null) return
+            // tipo 'th': MISMA forma de resultado (total/cumplen/filas) y
+            // MISMO panel de desglose que los puntos de Talento Humano.
+            mapa[clave] = {
+              tipo: 'th',
+              r,
+              nombre: archivo.nombre,
+              ruta: archivo.ruta,
+              creado: fechaLocalDe(archivo.creado)
+            }
+            return
+          }
           if (clave === 'oc_abiertas' || clave === 'oc_no_programadas') {
             const archivo = await leerCsvCierros(periodo, departamento, clave)
             if (!archivo || !/\.xlsx$/i.test(archivo.nombre)) return
@@ -889,24 +912,38 @@ export function CierresPage() {
       let imp: Importado
       if (esExcelClave(indicador.clave)) {
         const matriz = await leerMatrizXlsx(archivo)
-        const desp = await leerCsvCierros(periodo, departamento, 'frecuencia_despacho')
-        if (!desp) {
-          avisar(
-            'Este punto cruza las OC con el reporte de despachos: primero importá «Frecuencia de despacho».',
-            'aviso'
-          )
-          return
+        if (indicador.clave === 'delivery') {
+          // DELIVERY: una fila por sucursal, sin ningún otro cruce.
+          const r = deliveryDelMatriz(matriz)
+          if (r.porcentaje === null) {
+            avisar(r.resumen, 'aviso')
+            return
+          }
+          // tipo 'th': MISMA forma de resultado (total/cumplen/filas) y
+          // MISMO panel de desglose que los puntos de Talento Humano.
+          imp = { tipo: 'th', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
+        } else {
+          // ÓRDENES DE COMPRA: EL CRUCE con el reporte de despachos que
+          // ya está guardado en `frecuencia_despacho`.
+          const desp = await leerCsvCierros(periodo, departamento, 'frecuencia_despacho')
+          if (!desp) {
+            avisar(
+              'Este punto cruza las OC con el reporte de despachos: primero importá «Frecuencia de despacho».',
+              'aviso'
+            )
+            return
+          }
+          const texto = textoDeCsv(new Uint8Array(await desp.blob.arrayBuffer()))
+          const r =
+            indicador.clave === 'oc_abiertas'
+              ? ocAbiertasDelMatriz(matriz, leerDespachosDelCsv(texto, periodo))
+              : ocNoProgramadasDelMatriz(matriz, leerDespachosDelCsv(texto, periodo))
+          if (r.porcentaje === null) {
+            avisar(r.resumen, 'aviso')
+            return
+          }
+          imp = { tipo: 'oc', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
         }
-        const texto = textoDeCsv(new Uint8Array(await desp.blob.arrayBuffer()))
-        const r =
-          indicador.clave === 'oc_abiertas'
-            ? ocAbiertasDelMatriz(matriz, leerDespachosDelCsv(texto, periodo))
-            : ocNoProgramadasDelMatriz(matriz, leerDespachosDelCsv(texto, periodo))
-        if (r.porcentaje === null) {
-          avisar(r.resumen, 'aviso')
-          return
-        }
-        imp = { tipo: 'oc', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
       } else {
         const texto = textoDeCsv(new Uint8Array(await archivo.arrayBuffer()))
         const leido = importadoDeCsv(
@@ -2904,17 +2941,30 @@ export function CierresPage() {
                                   </table>
                                 </div>
                                 <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
-                                  {imp.r.resumen} El punto es <b>binario</b>:{' '}
-                                  {conToleranciaPermisos ? (
+                                  {imp.r.resumen}{' '}
+                                  {i.clave === 'delivery' ? (
                                     <>
-                                      aprueba con los permisos <b>vigentes</b> que fije el mínimo del
-                                      objetivo o la banda —está en el resumen—, aunque alguna fila siga
-                                      vencida.
+                                      El punto es <b>promediado</b>: una sucursal está OK cuando su{' '}
+                                      <b>alcance</b> (entregado ÷ meta) llega al <b>100 %</b>, el % es{' '}
+                                      <b>OK ÷ total</b> y el peso se paga <b>proporcional</b> —con 12
+                                      de 15 sucursales OK (80 %) y un peso de 15, aporta 12 puntos—.
+                                      La fila <b>TOTAL</b> del archivo no se cuenta.
                                     </>
                                   ) : (
                                     <>
-                                      100 % sólo si la condición se cumple <b>entera</b>; una sola fila
-                                      fuera de la regla lo deja en 0 %.
+                                      El punto es <b>binario</b>:{' '}
+                                      {conToleranciaPermisos ? (
+                                        <>
+                                          aprueba con los permisos <b>vigentes</b> que fije el mínimo
+                                          del objetivo o la banda —está en el resumen—, aunque alguna
+                                          fila siga vencida.
+                                        </>
+                                      ) : (
+                                        <>
+                                          100 % sólo si la condición se cumple <b>entera</b>; una
+                                          sola fila fuera de la regla lo deja en 0 %.
+                                        </>
+                                      )}
                                     </>
                                   )}{' '}
                                   En la lista sólo se muestran las filas que <b>no cumplen</b>.

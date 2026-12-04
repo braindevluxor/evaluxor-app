@@ -493,23 +493,30 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('despachos de perecederos / no perecederos')
   })
 
-  it('Mercadeo: diez indicadores que se declaran con un formulario', () => {
-    // El QUINTO departamento de cierre. NUEVE activos y Delivery INACTIVO
-    // hasta que llegue el formato de la meta — sin él no hay de dónde sacar
-    // el %, y un punto sin archivo sólo estorbaría al cerrar.
+  it('Mercadeo: diez indicadores — nueve con formulario y Delivery importado', () => {
+    // El SEXTO departamento de cierre: NUEVE declarados con un formulario
+    // y DELIVERY activo, importado de un Excel con una fila por sucursal.
     expect(sql).toContain(
-      "('Mercadeo', 'redes_cuentas', 'Redes sociales · Cuentas alcanzadas', 'FORMULARIO', 8, 100, 5, 1, true)"
+      "('Mercadeo', 'redes_cuentas', 'Redes sociales · Cuentas alcanzadas', 'FORMULARIO', 8, 100, false, 5, 1, true)"
     )
     expect(sql).toContain(
-      "('Mercadeo', 'acuerdos_negociacion', 'Acuerdos comerciales · Negociación', 'FORMULARIO', 10, 100, 3, 6, true)"
+      "('Mercadeo', 'acuerdos_negociacion', 'Acuerdos comerciales · Negociación', 'FORMULARIO', 10, 100, false, 3, 6, true)"
     )
     // Recaudación va con crecimiento_min = 0: «que no baje».
     expect(sql).toContain(
-      "('Mercadeo', 'acuerdos_recaudacion', 'Acuerdos comerciales · Recaudación', 'FORMULARIO', 10, 100, 0, 7, true)"
+      "('Mercadeo', 'acuerdos_recaudacion', 'Acuerdos comerciales · Recaudación', 'FORMULARIO', 10, 100, false, 0, 7, true)"
     )
-    expect(sql).toContain("('Mercadeo', 'marca_propia', 'Marca propia', 'FORMULARIO', 12, 100, null, 8, true)")
-    expect(sql).toContain("('Mercadeo', 'diseno_publicidad', 'Diseño y publicidad', 'FORMULARIO', 10, 100, null, 9, true)")
-    expect(sql).toContain("('Mercadeo', 'delivery', 'Servicio de Delivery', 'CSV', 18, 100, null, 10, false)")
+    expect(sql).toContain("('Mercadeo', 'marca_propia', 'Marca propia', 'FORMULARIO', 12, 100, false, null, 8, true)")
+    expect(sql).toContain("('Mercadeo', 'diseno_publicidad', 'Diseño y publicidad', 'FORMULARIO', 10, 100, false, null, 9, true)")
+    // DELIVERY: activo, en EXCEL, PROPORCIONAL y sin mínimo real (objetivo 1,
+    // el menor que deja pasar el check `objetivo > 0`).
+    expect(sql).toContain("('Mercadeo', 'delivery', 'Servicio de Delivery', 'EXCEL', 18, 1, true, null, 10, true)")
+    // …y el update idempotente que normaliza la semilla VIEJA (que lo
+    // dejaba inactivo y en CSV) sin pisar un objetivo ya ajustado.
+    expect(sql).toContain(
+      "set fuente = 'EXCEL', objetivo = 1, proporcional = true, activo = true"
+    )
+    expect(sql).toContain("and clave = 'delivery' and fuente = 'CSV'")
     // REDES SOCIALES son CINCO indicadores con UN solo formulario, no uno
     // con cinco ni cinco paneles: el grupo lo decide el catálogo de grupos.
     expect(merc).toContain("claves: ['redes_cuentas', 'redes_interacciones', 'redes_likes'")
@@ -522,6 +529,15 @@ describe('cierres · dónde vive', () => {
     expect(merc).toContain('export function porcentajeDeCrecimiento')
     expect(merc).toContain('export function marcaPropia')
     expect(merc).toContain('export function porcentajeDeImagenes')
+    // DELIVERY se IMPORTA (Excel): parser propio, el punto entra a las
+    // claves importables/de Excel y su desglose explica la regla
+    // PROMEDIADA en vez de la binaria.
+    expect(merc).toContain('export function deliveryDelMatriz')
+    expect(pagina).toContain("CLAVES_EXCEL = ['delivery'")
+    expect(pagina).toContain("'delivery'\n] as const")
+    expect(pagina).toContain('deliveryDelMatriz(matriz)')
+    expect(pagina).toContain('deliveryDelMatriz(await leerMatrizXlsx(archivo.blob))')
+    expect(pagina).toContain('El punto es <b>promediado</b>')
     // El mes anterior y la deuda se ARRASTRAN del período que viene, y
     // para eso hay que poder leer el anterior.
     expect(merc).toContain('export function periodoAnterior')
