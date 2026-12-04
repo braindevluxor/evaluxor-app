@@ -288,3 +288,155 @@ export async function buscarTrabajadoresLegales(texto: string): Promise<Trabajad
     sucursal: f.sucursal
   }))
 }
+
+/* --- EL EXPEDIENTE: NOTAS Y ARCHIVOS ADJUNTOS ------------------------------ */
+
+/** Lo máximo que se adjunta a un caso: un escaneo largo entra sobrado. */
+export const MAX_ADJUNTO_LEGAL = 20 * 1024 * 1024
+
+/** Lo que se acepta adjuntar: PDF, imágenes y documentos de oficina. */
+export const EXTENSIONES_LEGAL = [
+  '.pdf',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+  '.doc',
+  '.docx',
+  '.xls',
+  '.xlsx',
+  '.txt',
+  '.csv'
+]
+
+/** La extensión en minúsculas (`.pdf`); vacío si el nombre no tiene punto. */
+export function extensionDeArchivo(nombre: string): string {
+  const i = nombre.lastIndexOf('.')
+  return i > 0 ? nombre.slice(i).toLowerCase() : ''
+}
+
+/**
+ * ¿Se puede adjuntar? `null` = sí. Valida lo MISMO que la base no podría:
+ * el tipo y el tamaño los decide la pantalla, porque en Storage no hay
+ * política que restrinja la extensión.
+ */
+export function errorDeArchivo(archivo: { name: string; size: number }): string | null {
+  const ext = extensionDeArchivo(archivo.name)
+  if (!EXTENSIONES_LEGAL.includes(ext)) {
+    return `Sólo se aceptan PDF, imágenes y documentos de oficina${ext ? ` («${ext}» no está permitido)` : ''}.`
+  }
+  if (archivo.size > MAX_ADJUNTO_LEGAL) return 'El archivo supera los 20 MB.'
+  return null
+}
+
+/** 512 B · 3,4 kB · 12,0 MB — para la lista del expediente. */
+export function formatoTamano(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} kB`
+  return `${bytes} B`
+}
+
+/** Una entrada de la bitácora del caso. */
+export interface NotaLegales {
+  id: string
+  texto: string
+  /** Denormalizado: el autor puede cambiar de nombre y la bitácora no. */
+  autorNombre: string
+  /** ISO de creación. */
+  creadoEn: string
+}
+
+/** Un documento del expediente. */
+export interface ArchivoLegales {
+  /** La ruta dentro del bucket (`LEG-12/…`): con la que se firma y se borra. */
+  ruta: string
+  nombre: string
+  tamano: number
+  /** ISO de subida, tal como la guarda Storage. */
+  subidoEl: string | null
+}
+
+/** La bitácora de UN caso, en orden de escritura. */
+export async function listarNotasLegales(codigo: string): Promise<NotaLegales[]> {
+  const { data, error } = await supabase
+    .from('legales_nota')
+    .select('id, texto, autor_nombre, created_at')
+    .eq('codigo_caso', codigo)
+    .order('created_at', { ascending: true })
+  if (error) throw error
+  return (data ?? []).map((f) => ({
+    id: f.id as string,
+    texto: f.texto as string,
+    autorNombre: f.autor_nombre as string,
+    creadoEn: f.created_at as string
+  }))
+}
+
+/**
+ * Escribe en la bitácora. La nota no se puede editar ni borrar — es el
+ * registro de lo que pasó, con su autor y su hora.
+ */
+export async function agregarNotaLegales(
+  codigo: string,
+  nota: { texto: string; autorId: string | null; autorNombre: string }
+): Promise<void> {
+  const texto = nota.texto.trim()
+  if (!texto) throw new Error('La nota no puede quedar vacía.')
+  const { error } = await supabase.from('legales_nota').insert({
+    codigo_caso: codigo,
+    autor_id: nota.autorId,
+    autor_nombre: nota.autorNombre,
+    texto
+  })
+  if (error) throw error
+}
+
+/** Los documentos de la carpeta del caso, del más reciente al primero. */
+export async function listarArchivosLegales(codigo: string): Promise<ArchivoLegales[]> {
+  const { data, error } = await supabase.storage
+    .from('legales')
+    .list(codigo, { sortBy: { column: 'created_at', order: 'desc' } })
+  if (error) throw error
+  return (data ?? [])
+    .filter((f) => f.id) // con `id` = archivo; sin él = subcarpeta (no hay)
+    .map((f) => ({
+      ruta: `${codigo}/${f.name}`,
+      nombre: f.name,
+      tamano: Number(f.metadata?.size ?? 0),
+      subidoEl: f.created_at ?? null
+    }))
+}
+
+/**
+ * Adjunta un documento a la carpeta del caso. El nombre propio se conserva
+ * (hay que poder reconocerlo en la lista) con un sello de tiempo delante
+ * para que dos archivos iguales no se pisen.
+ */
+export async function subirArchivoLegales(codigo: string, archivo: File): Promise<void> {
+  const invalido = errorDeArchivo(archivo)
+  if (invalido) throw new Error(invalido)
+  const nombre = archivo.name.replace(/[^\w.\- ()áéíóúÁÉÍÓÚñÑ]+/g, '_')
+  const ruta = `${codigo}/${Date.now()}-${nombre}`
+  const { error } = await supabase.storage.from('legales').upload(ruta, archivo, {
+    upsert: true,
+    contentType: archivo.type || undefined
+  })
+  if (error) throw error
+}
+
+/** Quita un documento del expediente (la RLS decide si se puede). */
+export async function borrarArchivoLegales(ruta: string): Promise<void> {
+  const { error } = await supabase.storage.from('legales').remove([ruta])
+  if (error) throw error
+}
+
+/**
+ * La URL firmada de un documento (una hora): el bucket es PRIVADO, así que
+ * no existe enlace permanente — quien lo abre está con sesión.
+ */
+export async function urlDeArchivoLegales(ruta: string): Promise<string> {
+  const { data, error } = await supabase.storage.from('legales').createSignedUrl(ruta, 3600)
+  if (error) throw error
+  return data.signedUrl
+}

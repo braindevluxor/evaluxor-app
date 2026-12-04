@@ -28,6 +28,21 @@ const DDL = `
     alter default privileges in schema public grant all on sequences to anon, authenticated;
   end $$;
 
+  -- Supabase: storage, que es donde viven las políticas de los adjuntos.
+  create schema if not exists storage;
+  create table if not exists storage.buckets (id text primary key, name text, public boolean default false);
+  create table if not exists storage.objects (
+    id uuid primary key default gen_random_uuid(),
+    bucket_id text,
+    name text
+  );
+  alter table storage.objects enable row level security;
+  do $$ begin
+    grant usage on schema storage to anon, authenticated;
+  end $$;
+  grant select, insert, update, delete on storage.objects to anon, authenticated;
+  grant select on storage.buckets to anon, authenticated;
+
   create table if not exists public.profiles (
     id uuid primary key,
     rol text not null,
@@ -299,5 +314,82 @@ describe('legales.sql · el resto de las piezas', () => {
                 then 1 else 0 end as n`
       )
     ).toBe(0)
+  })
+})
+
+describe('legales.sql · el expediente: notas y adjuntos', () => {
+  it('la bitácora se escribe con la misma cerradura y no acepta notas vacías', async () => {
+    // El check de la base: ni blanco ni espacios.
+    await expect(
+      db.query(`insert into public.legales_nota (codigo_caso, texto) values ('LEG-1', '   ')`)
+    ).rejects.toThrow(/legales_nota_texto_check/)
+
+    await conRol(GERENTE_TH, async () => {
+      await db.query(
+        `insert into public.legales_nota (codigo_caso, autor_nombre, texto)
+         values ('LEG-1', 'Gerente TH', 'Se citó al trabajador para el 20/12.')`
+      )
+      expect(
+        await contar(`select count(*) as n from public.legales_nota where codigo_caso = 'LEG-1'`)
+      ).toBe(1)
+    })
+
+    // El Evaluador no lee la bitácora ni le escribe: misma llave que la tabla.
+    await conRol(EVALUADOR, async () => {
+      expect(await contar('select count(*) as n from public.legales_nota')).toBe(0)
+      await expect(
+        db.query(`insert into public.legales_nota (codigo_caso, texto) values ('LEG-1', 'x')`)
+      ).rejects.toThrow(/row-level security/i)
+    })
+    await db.query(`delete from public.legales_nota where codigo_caso = 'LEG-1'`)
+  })
+
+  it('si el caso se borra, su bitácora se va con él (cascade)', async () => {
+    await db.query(
+      `insert into public.legales_caso (codigo, trabajador_dni, trabajador_nombre)
+       values ('LEG-999', 424242, 'Caso Borrable')`
+    )
+    await db.query(`insert into public.legales_nota (codigo_caso, texto) values ('LEG-999', 'nota vieja')`)
+    await db.query(`delete from public.legales_caso where codigo = 'LEG-999'`)
+    expect(
+      await contar(`select count(*) as n from public.legales_nota where codigo_caso = 'LEG-999'`)
+    ).toBe(0)
+  })
+
+  it('el bucket de los adjuntos es PRIVADO y se cierra con la MISMA llave', async () => {
+    // `public = false`: los documentos se leen con URL firmada, nada más.
+    expect(
+      await contar(
+        `select case when b."public" then 1 else 0 end as n from storage.buckets b where b.id = 'legales'`
+      )
+    ).toBe(0)
+
+    // Las dos caras de la política, con `puede_legales()`.
+    const politicas = await db.query<{ qual: string; with_check: string }>(
+      `select qual, with_check from pg_policies
+        where policyname = 'legales_storage' and tablename = 'objects'`
+    )
+    expect(politicas.rows).toHaveLength(1)
+    expect(politicas.rows[0].qual).toContain('puede_legales()')
+    expect(politicas.rows[0].with_check).toContain('puede_legales()')
+
+    // El Evaluador ni siquiera lista la carpeta…
+    await conRol(EVALUADOR, async () => {
+      expect(
+        await contar(`select count(*) as n from storage.objects where bucket_id = 'legales'`)
+      ).toBe(0)
+      await expect(
+        db.query(`insert into storage.objects (bucket_id, name) values ('legales', 'LEG-1/hack.pdf')`)
+      ).rejects.toThrow(/row-level security/i)
+    })
+
+    // …y el Gerente de Talento Humano sí arma el expediente.
+    await conRol(GERENTE_TH, async () => {
+      await db.query(`insert into storage.objects (bucket_id, name) values ('legales', 'LEG-1/contrato.pdf')`)
+      expect(
+        await contar(`select count(*) as n from storage.objects where bucket_id = 'legales'`)
+      ).toBe(1)
+    })
+    await db.query(`delete from storage.objects where bucket_id = 'legales'`)
   })
 })

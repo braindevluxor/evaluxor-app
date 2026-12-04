@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import {
+  MAX_ADJUNTO_LEGAL,
   diasEntre,
+  errorDeArchivo,
   errorDeCaso,
   filtrarCasos,
+  formatoTamano,
   hoyIso,
   resumenDeCasos,
   type CasoLegal,
@@ -170,5 +173,54 @@ describe('legales · dónde vive', () => {
     expect(datos).toContain(".from('legales_caso')")
     // Y la capa usa la misma validación que la base (una sola regla).
     expect(datos).toContain('export function errorDeCaso')
+  })
+})
+
+describe('legales · el expediente (notas y adjuntos)', () => {
+  it('acepta PDF, imágenes y documentos de oficina, hasta 20 MB', () => {
+    expect(errorDeArchivo({ name: 'contrato.pdf', size: 1000 })).toBeNull()
+    // La extensión se mira en minúsculas: un .JPG en mayúsculas es una foto.
+    expect(errorDeArchivo({ name: 'foto.JPG', size: 1000 })).toBeNull()
+    expect(errorDeArchivo({ name: 'planilla.xlsx', size: 1000 })).toBeNull()
+    expect(errorDeArchivo({ name: 'programa.exe', size: 1000 })).toMatch(/PDF, imágenes/)
+    expect(errorDeArchivo({ name: 'sin-extension', size: 1000 })).toMatch(/PDF, imágenes/)
+    expect(errorDeArchivo({ name: 'grande.pdf', size: 21 * 1024 * 1024 })).toMatch(/20 MB/)
+    expect(errorDeArchivo({ name: 'grande.pdf', size: MAX_ADJUNTO_LEGAL })).toBeNull()
+  })
+
+  it('las cantidades se leen en la lista de documentos', () => {
+    expect(formatoTamano(512)).toBe('512 B')
+    expect(formatoTamano(3400)).toBe('3 kB')
+    expect(formatoTamano(12 * 1024 * 1024)).toBe('12.0 MB')
+  })
+
+  it('el expediente se arma con la MISMA cerradura del módulo', () => {
+    // BITÁCORA: la tabla existe, con RLS de `puede_legales()` y sin acceso
+    // para anon.
+    expect(sql).toContain('create table if not exists public.legales_nota')
+    expect(sql).toContain('create policy legales_nota_select on public.legales_nota')
+    expect(sql).toContain('create policy legales_nota_gestion on public.legales_nota')
+    expect(sql).toContain("execute 'revoke all on public.legales_nota from anon'")
+    // ADJUNTOS: bucket PRIVADO y las dos caras de la política con la
+    // misma función.
+    expect(sql).toContain("values ('legales', 'legales', false)")
+    expect(sql).toContain("using (bucket_id = 'legales' and public.puede_legales())")
+    expect(sql).toContain("with check (bucket_id = 'legales' and public.puede_legales())")
+    // La pantalla lo abre desde la fila del caso.
+    expect(pagina).toContain('PanelExpediente')
+    expect(pagina).toContain('setExpediente(')
+    expect(pagina).toContain('agregarNotaLegales')
+    expect(pagina).toContain('subirArchivoLegales')
+    expect(pagina).toContain('listarArchivosLegales')
+    expect(pagina).toContain('urlDeArchivoLegales')
+  })
+
+  it('la bitácora es de SÓLO ESCRITURA: no hay ni update ni delete', () => {
+    // Es el registro de lo que pasó: lo que se escribió, quedó. Si algún día
+    // apareciera un `.update(` o `.delete(` sobre `legales_nota` en la capa
+    // de datos, este test avisa.
+    expect(datos).toContain(".from('legales_nota')")
+    const bitacora = [...datos.matchAll(/\.from\('legales_nota'\)[\s\S]{0,400}?\.(update|delete)\(/g)]
+    expect(bitacora).toEqual([])
   })
 })

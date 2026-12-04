@@ -4415,11 +4415,12 @@ create policy departamentos_centralizados_select on public.departamentos_central
 drop policy if exists "departamentos_centralizados_lider" on public.departamentos_centralizados;
 create policy departamentos_centralizados_lider on public.departamentos_centralizados for all using (public.es_lider()) with check (public.es_lider());
 
--- storage.objects (37 políticas: 12 distintas de fotos, cada una re-declarada
+-- storage.objects (38 políticas: 12 distintas de fotos, cada una re-declarada
 -- por el bloque que la trae y por `reactivar-politicas.sql` —8 de evidencias
--- e incidencias + 4 de la pre-entrega—, y 13 que sólo se declaran en su
+-- e incidencias + 4 de la pre-entrega—, y 14 que sólo se declaran en su
 -- propio bloque: 3 de la Gran Cosecha (la página y las fotos de proyecto),
--- 2 del menú, 2 de fotos de módulos, 4 de Acuerdos Comerciales y 2 de Cierres)
+-- 2 del menú, 2 de fotos de módulos, 4 de Acuerdos Comerciales, 2 de Cierres
+-- y 1 de Legales)
 -- (storage.objects ya tiene RLS; solo se reponen sus polÃ­ticas)
 drop policy if exists "evidencias_select" on storage.objects;
 create policy "evidencias_select" on storage.objects for select to authenticated using (bucket_id = 'evidencias');
@@ -4961,7 +4962,7 @@ order by c.relrowsecurity, n.nspname || '.' || c.relname;
 -- ----------------------------------------------------------------------------
 -- 2) Las politicas del repo, una por fila
 -- ----------------------------------------------------------------------------
--- Si esta consulta NO devuelve filas, estan las 74. Cada fila que aparezca es
+-- Si esta consulta NO devuelve filas, estan las 75. Cada fila que aparezca es
 -- una politica que falta: se creo la tabla pero no su regla, y queda abierta o
 -- inaccesible segun el caso.
 with esperadas (politica, tabla) as (
@@ -5039,7 +5040,8 @@ with esperadas (politica, tabla) as (
     ('menu_productos_select', 'public.menu_productos'),
     ('menu_productos_gestion', 'public.menu_productos'),
     ('menu_fotos_select', 'storage.objects'),
-    ('menu_fotos_encargado', 'storage.objects')
+    ('menu_fotos_encargado', 'storage.objects'),
+    ('legales_storage', 'storage.objects')
 )
 select
   e.tabla,
@@ -9817,3 +9819,63 @@ alter table public.usuario_vista
 drop policy if exists trabajadores_nomina_select on public.trabajadores_nomina;
 create policy trabajadores_nomina_select on public.trabajadores_nomina
   for select to authenticated using (public.puede_bonos() or public.puede_legales());
+
+-- ---------------------------------------------------------------------------
+-- EL EXPEDIENTE: LAS NOTAS Y LOS ARCHIVOS ADJUNTOS DE CADA CASO
+-- ---------------------------------------------------------------------------
+-- Dos piezas para dar seguimiento sin tocar la ficha del caso:
+--
+--  - `legales_nota`: la bitácora — quién escribió qué y cuándo. No se
+--    edita ni se borra (es una bitácora: lo que se escribió, quedó).
+--  - El bucket `legales` PRIVADO, con una CARPETA por caso
+--    (`LEG-12/contrato.pdf`): documentos legales que se leen con URL
+--    firmada y que sólo quien pasa `puede_legales()` ni siquiera lista.
+--
+-- La cerradura es la MISMA de la tabla, en las dos piezas: RLS de la nota
+-- con `puede_legales()` y las dos caras de la política de Storage con la
+-- misma función.
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.legales_nota (
+  id uuid primary key default gen_random_uuid(),
+  -- `on delete cascade`: si un caso se borra, su bitácora se va con él
+  -- (mismo criterio que los mensajes de la Mesa de Ayuda).
+  codigo_caso text not null references public.legales_caso (codigo) on delete cascade,
+  autor_id uuid,
+  autor_nombre text not null default '',
+  texto text not null check (length(trim(texto)) > 0),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_legales_nota_caso
+  on public.legales_nota (codigo_caso, created_at);
+
+alter table public.legales_nota enable row level security;
+
+drop policy if exists legales_nota_select on public.legales_nota;
+create policy legales_nota_select on public.legales_nota
+  for select to authenticated using (public.puede_legales());
+drop policy if exists legales_nota_gestion on public.legales_nota;
+create policy legales_nota_gestion on public.legales_nota
+  for all to authenticated using (public.puede_legales()) with check (public.puede_legales());
+
+do $$
+begin
+  execute 'revoke all on public.legales_nota from anon';
+end $$;
+
+-- El bucket de los adjuntos: PRIVADO (`public = false`), como `acuerdos`:
+-- los documentos se leen con URL firmada y no sirve nada sin sesión.
+insert into storage.buckets (id, name, public)
+values ('legales', 'legales', false)
+on conflict (id) do update set public = excluded.public;
+
+-- Las DOS caras (leer y escribir) con la MISMA cerradura de la tabla: quien
+-- gestiona Legales arma su expediente; nadie más ni siquiera lista la
+-- carpeta. `for all` cubre select, insert, update y delete — el patrón de
+-- `modulos_fotos_lider`.
+drop policy if exists legales_storage on storage.objects;
+create policy legales_storage on storage.objects
+  for all to authenticated
+  using (bucket_id = 'legales' and public.puede_legales())
+  with check (bucket_id = 'legales' and public.puede_legales());
