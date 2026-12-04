@@ -10,15 +10,16 @@ function fuente(rel: string): string {
 
 const pagina = fuente('../pages/Cierres.tsx')
 const datos = fuente('./data/cierres.ts')
+const merc = fuente('./cierresMercadeo.ts')
 const consola = fuente('../components/layouts/ConsoleLayout.tsx')
 const app = fuente('../App.tsx')
 const sql = fuente('../../supabase/schema.sql')
 
 /** Tres puntos de mentira: 25 + 15 + 60 = 100. El primero es automático. */
 const indicadores: CierreIndicador[] = [
-  { id: 'i1', departamento: 'Inventario', clave: 'conciliacion', nombre: 'Conciliación', fuente: 'EVALUACION', modulo: 'Movimientos del Inventario en sucursal', item: 'Muestra de conciliación', modulos: null, peso: 25, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, orden: 1, activo: true },
-  { id: 'i2', departamento: 'Inventario', clave: 'saldos', nombre: 'Saldos negativos', fuente: 'CSV', modulo: null, item: null, modulos: null, peso: 15, objetivo: 100, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, orden: 2, activo: true },
-  { id: 'i3', departamento: 'Inventario', clave: 'botes', nombre: 'Botes', fuente: 'EVALUACION', modulo: null, item: null, modulos: null, peso: 60, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, orden: 3, activo: true }
+  { id: 'i1', departamento: 'Inventario', clave: 'conciliacion', nombre: 'Conciliación', fuente: 'EVALUACION', modulo: 'Movimientos del Inventario en sucursal', item: 'Muestra de conciliación', modulos: null, peso: 25, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, crecimiento_min: null, orden: 1, activo: true },
+  { id: 'i2', departamento: 'Inventario', clave: 'saldos', nombre: 'Saldos negativos', fuente: 'CSV', modulo: null, item: null, modulos: null, peso: 15, objetivo: 100, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, crecimiento_min: null, orden: 2, activo: true },
+  { id: 'i3', departamento: 'Inventario', clave: 'botes', nombre: 'Botes', fuente: 'EVALUACION', modulo: null, item: null, modulos: null, peso: 60, objetivo: 95, proporcional: false, banda_min: null, banda_max: null, sku_departamento: null, crecimiento_min: null, orden: 3, activo: true }
 ]
 
 /** Los valores declarados, por CLAVE (que es como los guarda la pantalla). */
@@ -425,8 +426,12 @@ describe('cierres · dónde vive', () => {
     // Los puntos que se teclean tienen su propia fuente, y la pantalla usa
     // la MISMA función en vez de repetir la regla. Talento Humano usa API
     // (antes EXCEL: los tres Excel pasaron a consultar la API — la
-    // migración de las filas viejas vive en el propio schema).
-    expect(sql).toContain("check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'API'))")
+    // migración de las filas viejas vive en el propio schema) y Mercadeo
+    // FORMULARIO: el % sale de los datos del panel, no de un archivo.
+    // EXCEL se mantiene por los dos puntos de Compras que todavía cruzan
+    // el Excel de Órdenes de compra: sacarlo rompe el `add constraint`.
+    expect(sql).toContain("check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'EXCEL', 'API', 'FORMULARIO'))")
+    expect(sql).toContain('add column if not exists crecimiento_min numeric(5,2)')
     expect(pagina).toContain('alcanzaElPunto(i, numero)')
     expect(pagina).toContain("i.fuente === 'MANUAL'")
     // La columna se llama igual en la base y en el tipo: el listado no mapea.
@@ -480,6 +485,47 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('despachos de perecederos / no perecederos')
   })
 
+  it('Mercadeo: diez indicadores que se declaran con un formulario', () => {
+    // El QUINTO departamento de cierre. NUEVE activos y Delivery INACTIVO
+    // hasta que llegue el formato de la meta — sin él no hay de dónde sacar
+    // el %, y un punto sin archivo sólo estorbaría al cerrar.
+    expect(sql).toContain(
+      "('Mercadeo', 'redes_cuentas', 'Redes sociales · Cuentas alcanzadas', 'FORMULARIO', 8, 100, 5, 1, true)"
+    )
+    expect(sql).toContain(
+      "('Mercadeo', 'acuerdos_negociacion', 'Acuerdos comerciales · Negociación', 'FORMULARIO', 10, 100, 3, 6, true)"
+    )
+    // Recaudación va con crecimiento_min = 0: «que no baje».
+    expect(sql).toContain(
+      "('Mercadeo', 'acuerdos_recaudacion', 'Acuerdos comerciales · Recaudación', 'FORMULARIO', 10, 100, 0, 7, true)"
+    )
+    expect(sql).toContain("('Mercadeo', 'marca_propia', 'Marca propia', 'FORMULARIO', 12, 100, null, 8, true)")
+    expect(sql).toContain("('Mercadeo', 'diseno_publicidad', 'Diseño y publicidad', 'FORMULARIO', 10, 100, null, 9, true)")
+    expect(sql).toContain("('Mercadeo', 'delivery', 'Servicio de Delivery', 'CSV', 18, 100, null, 10, false)")
+    // REDES SOCIALES son CINCO indicadores con UN solo formulario, no uno
+    // con cinco ni cinco paneles: el grupo lo decide el catálogo de grupos.
+    expect(merc).toContain("claves: ['redes_cuentas', 'redes_interacciones', 'redes_likes'")
+    expect(merc).toContain("claves: ['acuerdos_negociacion', 'acuerdos_recaudacion']")
+    // EL % NO SE TECLEA: sale de los datos del panel, contra la meta de
+    // `crecimiento_min`, y el campo queda de sólo lectura en la tabla.
+    expect(pagina).toContain('const esFormulario = i.fuente')
+    expect(pagina).toContain('<FormularioCierre')
+    expect(pagina).toContain('void abrirFormulario(')
+    expect(merc).toContain('export function porcentajeDeCrecimiento')
+    expect(merc).toContain('export function marcaPropia')
+    expect(merc).toContain('export function porcentajeDeImagenes')
+    // El mes anterior y la deuda se ARRASTRAN del período que viene, y
+    // para eso hay que poder leer el anterior.
+    expect(merc).toContain('export function periodoAnterior')
+    expect(pagina).toContain('periodoAnterior(periodo)')
+    // La evidencia se guarda como `consulta.json` (como los de API), y el
+    // de capturas guarda las IMÁGENES, que es lo que prueba el 100 %.
+    expect(pagina).toContain('subirJsonCierros(periodo, departamento, clave, crudo)')
+    expect(datos).toContain('export async function listarImagenesCierros')
+    expect(datos).toContain('export async function subirImagenCierros')
+    expect(datos).toContain('export async function borrarImagenCierros')
+  })
+
   it('lo importado y lo consultado por API se GUARDAN y se restauran al recargar', () => {
     // La consulta a la API no trae archivo: su respuesta se sube como
     // evidencia (`consulta.json`) —es lo que permite volver a ver el
@@ -487,9 +533,10 @@ describe('cierres · dónde vive', () => {
     expect(datos).toContain('export async function subirJsonCierros')
     expect(pagina).toContain('subirJsonCierros')
     expect(pagina).toContain('JSON.stringify(datos)')
-    // La restauración recorre TODOS los puntos con resultado (importables Y
-    // API) y decide el parser por la EXTENSIÓN del archivo en el bucket.
-    expect(pagina).toContain('[...CLAVES_IMPORTABLES, ...CLAVES_API]')
+    // La restauración recorre TODOS los puntos con resultado (importables,
+    // API Y los de formulario) y decide el parser por la EXTENSIÓN del
+    // archivo en el bucket.
+    expect(pagina).toContain('[...CLAVES_IMPORTABLES, ...CLAVES_API, ...CLAVES_CON_EVIDENCIA]')
     // Un `.json` es la respuesta de la API guardada al declarar: el parser
     // lo elige la CLAVE (permisos, rotación, ausentismo o cobertura).
     expect(pagina).toContain('parsearApi(clave, JSON.parse(')

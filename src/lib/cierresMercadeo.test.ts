@@ -1,0 +1,219 @@
+import { describe, expect, it } from 'vitest'
+import {
+  GRUPO_DE_CLAVE,
+  GRUPOS_FORMULARIO,
+  crecimiento,
+  esClaveDeFormulario,
+  marcaPropia,
+  numeroDeCampo,
+  parsearEvidencia,
+  periodoAnterior,
+  porcentajeDeCrecimiento,
+  porcentajeDeImagenes,
+  redondear2,
+  resumenDeImagenes
+} from './cierresMercadeo'
+
+describe('los grupos de formulario', () => {
+  it('cada clave de cada grupo apunta a SU grupo', () => {
+    for (const [grupo, g] of Object.entries(GRUPOS_FORMULARIO)) {
+      expect(g.claves.length).toBeGreaterThan(0)
+      for (const clave of g.claves) {
+        expect(GRUPO_DE_CLAVE[clave]).toBe(grupo)
+        expect(esClaveDeFormulario(clave)).toBe(true)
+      }
+    }
+  })
+
+  it('Redes sociales son CINCO indicadores y Acuerdos DOS', () => {
+    expect(GRUPOS_FORMULARIO.redes.claves).toEqual([
+      'redes_cuentas',
+      'redes_interacciones',
+      'redes_likes',
+      'redes_seguidores',
+      'redes_juega_gana'
+    ])
+    expect(GRUPOS_FORMULARIO.acuerdos.claves).toEqual(['acuerdos_negociacion', 'acuerdos_recaudacion'])
+    // Delivery NO está: su formato de meta sigue sin llegar.
+    expect(esClaveDeFormulario('delivery')).toBe(false)
+    expect(esClaveDeFormulario('presupuesto')).toBe(false)
+  })
+})
+
+describe('numeroDeCampo · lo que se teclea en los campos', () => {
+  it('lee el formato venezolano (punto de miles, coma decimal)', () => {
+    expect(numeroDeCampo('12.504')).toBe(12504)
+    expect(numeroDeCampo('3,5')).toBe(3.5)
+    expect(numeroDeCampo('1.234,56')).toBe(1234.56)
+  })
+
+  it('lee también el formato plano', () => {
+    expect(numeroDeCampo('12504')).toBe(12504)
+    expect(numeroDeCampo('12504.5')).toBe(12504.5)
+    expect(numeroDeCampo('0')).toBe(0)
+  })
+
+  it('vacío o ilegible es null, no cero', () => {
+    // Un campo en blanco no puede ser «declaró cero».
+    expect(numeroDeCampo('')).toBeNull()
+    expect(numeroDeCampo('   ')).toBeNull()
+    expect(numeroDeCampo('abc')).toBeNull()
+  })
+})
+
+describe('crecimiento · mes actual contra mes anterior', () => {
+  it('el caso de Redes sociales: 1.000 → 1.070 es +7 %', () => {
+    expect(crecimiento(1000, 1070)).toBeCloseTo(7, 10)
+  })
+
+  it('un mes igual al anterior crece 0 %, que no es «sin datos»', () => {
+    expect(crecimiento(500, 500)).toBe(0)
+    expect(crecimiento(0, 0)).toBe(0)
+  })
+
+  it('un mes anterior en 0 no tiene base y no inventa un número', () => {
+    expect(crecimiento(0, 500)).toBeNull()
+    expect(crecimiento(0, -1)).toBeNull()
+  })
+
+  it('un retroceso sale negativo (y el % declarado lo trata aparte)', () => {
+    expect(crecimiento(1000, 900)).toBeCloseTo(-10, 10)
+  })
+})
+
+describe('porcentajeDeCrecimiento · el % que se declara', () => {
+  it('escala contra la meta y topea en 100', () => {
+    // Meta 5 %: 2,5 de crecimiento declara 50, 7 declara 100.
+    expect(porcentajeDeCrecimiento(1000, 1025, 5)).toMatchObject({ crecimiento: 2.5, porcentaje: 50 })
+    expect(porcentajeDeCrecimiento(1000, 1070, 5)).toMatchObject({ crecimiento: 7, porcentaje: 100 })
+    // Nunca pasa de 100: crecer de más no da más puntos.
+    expect(porcentajeDeCrecimiento(10, 1000, 5).porcentaje).toBe(100)
+  })
+
+  it('un crecimiento negativo declara 0, nunca un número negativo', () => {
+    expect(porcentajeDeCrecimiento(1000, 900, 5)).toMatchObject({ crecimiento: -10, porcentaje: 0 })
+  })
+
+  it('Acuerdos/Negociación usa la meta de 3 %', () => {
+    expect(porcentajeDeCrecimiento(1000, 1030, 3).porcentaje).toBe(100)
+    expect(porcentajeDeCrecimiento(1000, 1015, 3).porcentaje).toBe(50)
+  })
+
+  it('Recaudación va con meta 0: «que no baje»', () => {
+    // Igual o mejor que el mes anterior → 100; cualquier baja → 0.
+    expect(porcentajeDeCrecimiento(1000, 1000, 0).porcentaje).toBe(100)
+    expect(porcentajeDeCrecimiento(1000, 1200, 0).porcentaje).toBe(100)
+    expect(porcentajeDeCrecimiento(1000, 999, 0).porcentaje).toBe(0)
+  })
+
+  it('sin base no hay %, y el mensaje dice por qué', () => {
+    const r = porcentajeDeCrecimiento(0, 500, 5)
+    expect(r.porcentaje).toBeNull()
+    expect(r.resumen).toContain('mes anterior está en 0')
+  })
+
+  it('el aviso nombra el crecimiento y la meta', () => {
+    expect(porcentajeDeCrecimiento(1000, 1025, 5).resumen).toContain('2,5 %')
+    expect(porcentajeDeCrecimiento(1000, 1025, 5).resumen).toContain('5 %')
+  })
+})
+
+describe('marcaPropia · 1 SKU al mes y la deuda que se acumula', () => {
+  it('lo que confirmó el usuario: sin deuda y sin incorporar queda 1', () => {
+    const r = marcaPropia(0, 0, 0)
+    expect(r).toMatchObject({ debido: 1, porcentaje: 0, deudaSiguiente: 1 })
+  })
+
+  it('incorporar 1 con deuda 0 cubre el mes: 100 % y sin deuda', () => {
+    const r = marcaPropia(0, 1, 0)
+    expect(r).toMatchObject({ debido: 1, porcentaje: 100, deudaSiguiente: 0 })
+  })
+
+  it('la deuda atrasada se acumula en el debido', () => {
+    // Debe 3 (1 del mes + 2 atrasados) e incorpora 1 → 33,33 % y siguen 2.
+    const r = marcaPropia(2, 1, 0)
+    expect(r).toMatchObject({ debido: 3, porcentaje: 33.33, deudaSiguiente: 2 })
+  })
+
+  it('incorporar de más no pasa de 100 ni deja deuda en negativo', () => {
+    const r = marcaPropia(0, 5, 0)
+    expect(r.porcentaje).toBe(100)
+    expect(r.deudaSiguiente).toBe(0)
+  })
+
+  it('cada producto que DEJA DE EXHIBIRSE suma 3 a la deuda', () => {
+    const r = marcaPropia(0, 1, 1)
+    expect(r.deudaSiguiente).toBe(3)
+    // Cubre el mes, así que el % pasa aunque haya la falta.
+    expect(r.porcentaje).toBe(100)
+    expect(r.resumen).toContain('+3')
+  })
+
+  it('los negativos se tratan como 0: no se puede incorporar menos de lo que no había', () => {
+    const r = marcaPropia(-5, -2, -1)
+    expect(r).toMatchObject({ deudaAnterior: 0, incorporados: 0, ausentes: 0, deudaSiguiente: 1 })
+  })
+})
+
+describe('Diseño y publicidad · el objetivo es que no haya capturas', () => {
+  it('cero capturas pasa; con al menos una no', () => {
+    expect(porcentajeDeImagenes(0)).toBe(100)
+    expect(porcentajeDeImagenes(1)).toBe(0)
+    expect(porcentajeDeImagenes(12)).toBe(0)
+  })
+
+  it('el aviso dice cuántas hay y qué significa', () => {
+    expect(resumenDeImagenes(0)).toContain('Sin capturas')
+    expect(resumenDeImagenes(3)).toContain('3 captura')
+    expect(resumenDeImagenes(3)).toContain('0 %')
+  })
+})
+
+describe('periodoAnterior · de dónde sale el mes anterior', () => {
+  it('retrocede un mes y cruza el año', () => {
+    expect(periodoAnterior('2026-12')).toBe('2026-11')
+    expect(periodoAnterior('2026-02')).toBe('2026-01')
+    expect(periodoAnterior('2026-01')).toBe('2025-12')
+  })
+
+  it('un período mal formado se queda igual, para no inventar fechas', () => {
+    expect(periodoAnterior('2026')).toBe('2026')
+    expect(periodoAnterior('')).toBe('')
+  })
+})
+
+describe('parsearEvidencia · lo que se guardó al declarar', () => {
+  it('lee la evidencia de crecimiento con sus filas', () => {
+    const texto = JSON.stringify({
+      tipo: 'crecimiento',
+      periodo: '2026-12',
+      filas: { redes_cuentas: { anterior: 1000, actual: 1070, crecimiento: 7, porcentaje: 100 } }
+    })
+    const e = parsearEvidencia(texto)
+    expect(e?.tipo).toBe('crecimiento')
+    expect(e?.filas?.redes_cuentas.actual).toBe(1070)
+  })
+
+  it('lee la de Marca propia, con la deuda para el mes siguiente', () => {
+    const texto = JSON.stringify({
+      tipo: 'marca_propia',
+      periodo: '2026-12',
+      marca: { deudaAnterior: 2, debido: 3, incorporados: 1, ausentes: 0, porcentaje: 33.33, deudaSiguiente: 2 }
+    })
+    expect(parsearEvidencia(texto)?.marca?.deudaSiguiente).toBe(2)
+  })
+
+  it('un archivo que no lo es devuelve null en vez de romper', () => {
+    expect(parsearEvidencia('no es json')).toBeNull()
+    expect(parsearEvidencia('{"tipo":"otra"}')).toBeNull()
+    expect(parsearEvidencia('{"tipo":"crecimiento"}')).toBeNull() // sin periodo
+    expect(parsearEvidencia('null')).toBeNull()
+  })
+})
+
+describe('redondear2', () => {
+  it('es lo que admite cierre_valor.porcentaje', () => {
+    expect(redondear2(33.333333)).toBe(33.33)
+    expect(redondear2(2.5)).toBe(2.5)
+  })
+})

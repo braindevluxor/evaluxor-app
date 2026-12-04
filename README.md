@@ -137,6 +137,47 @@ El cuarto departamento con cierre: **cinco indicadores** con `departamento = 'Al
 
 **Sin datos no es 0 %**: si el archivo no trae filas evaluables —un recorte sin Centro de Distribución, o un período sin despachos— el % queda en `null` y la pantalla avisa que no hay de dónde calcular, en vez de declarar un cero inventado.
 
+## Cierres de KPI · Mercadeo
+
+El quinto departamento con cierre: **diez indicadores** con `departamento = 'Mercadeo'`, con una fuente nueva —`FORMULARIO`— y **nueve activos** (Delivery va inactivo, ver abajo).
+
+| Indicador | Fuente | Peso | Regla |
+|---|---|---|---|
+| **Redes sociales · Cuentas alcanzadas** | `FORMULARIO` | 8 | Crecimiento **≥ 5 %** del mes actual contra el mes anterior. |
+| **Redes sociales · Interacciones** | `FORMULARIO` | 8 | Ídem, 5 %. |
+| **Redes sociales · Likes** | `FORMULARIO` | 8 | Ídem, 5 %. |
+| **Redes sociales · Nuevos seguidores** | `FORMULARIO` | 8 | Ídem, 5 %. |
+| **Redes sociales · Juega y gana** | `FORMULARIO` | 8 | Ídem, 5 %. |
+| **Acuerdos comerciales · Negociación** | `FORMULARIO` | 10 | Crecimiento **≥ 3 %** mensual. |
+| **Acuerdos comerciales · Recaudación** | `FORMULARIO` | 10 | **Que no baje**: aprueba con 100 todo crecimiento que no sea negativo (`crecimiento_min = 0`). |
+| **Marca propia** | `FORMULARIO` | 12 | `incorporados ÷ (1 + deuda anterior) × 100`, tope 100. |
+| **Diseño y publicidad** | `FORMULARIO` | 10 | **Con CERO capturas subidas** el punto pasa; con al menos una, 0 %. |
+| **Servicio de Delivery** | `CSV` | 18 | **INACTIVO**: falta el formato de la meta (ver «Delivery, pendiente»). |
+
+> **Los pesos activos suman 82**, no 100: el de Delivery (18) está guardado pero no cuenta hasta que se active. Hasta entonces el Líder puede repartir lo que falta desde «Pesos y objetivos».
+
+### El % no se teclea: se declaran DATOS
+
+Los nueve puntos activos son `FORMULARIO` —**el % lo calcula la pantalla** a partir de lo que se carga en un panel, y el campo de `% declarado` queda de sólo lectura. Un grupo se declara de **una vez**: Redes sociales son **cinco indicadores con UN solo panel**, no cinco paneles.
+
+**Crecimiento** (Redes sociales ×5 y Acuerdos ×2). Dos columnas, *mes anterior* y *mes actual*, y la cuenta es `crecimiento ÷ crecimiento_min × 100` **con tope en 100** — así, con meta 5 %, un crecimiento de 2,5 declara 50 y uno de 7 declara 100. Un crecimiento **negativo declara 0** (nunca un número negativo, que `cierre_valor` no acepta); con meta 0 es «que no baje».
+
+**De dónde sale la meta** va en la columna nueva **`crecimiento_min`** de `cierre_indicador` (`numeric(5,2)`, nullable): 5 para las cinco de Redes, 3 para Negociación, 0 para Recaudación y `null` para los puntos que no miden crecimiento. **`objetivo` sigue valiendo 100** en los seis — el % ya viene escalado contra la meta, así que «llegar al objetivo» es «llegar al crecimiento pedido». Se edita desde «Pesos y objetivos», igual que el peso.
+
+**El mes anterior se ARRASTRA.** Al abrir el panel de Acuerdos comerciales (o el de Marca propia), si los campos están vacíos se leen del **período anterior**: el *mes actual* declarado en un mes se vuelve el *mes anterior* del siguiente, y la deuda de Marca propia cierra igual — `periodoAnterior()` es la pieza que lo hace. **La primera vez no hay nada y se carga a mano.**
+
+**Marca propia** tiene tres campos: la deuda del mes anterior, los **SKU incorporados** (el único obligatorio) y los **productos que dejaron de exhibirse**. La cuenta: `debido = 1 + deuda anterior`; `deuda siguiente = max(0, debido − incorporados) + ausentes × 3` — el producto que dejó de exhibirse es una **falta y atrasa 3 SKUs**. Con deuda 0 e incorporados 0 queda 1, como cualquier mes sin incorporar.
+
+**Diseño y publicidad** sube capturas al bucket `cierres` (`subirImagenCierros` / `listarImagenesCierros` / `borrarImagenCierros` / `verImagenCierros`) y **el % lo decide la cantidad**: 0 → 100, ≥ 1 → 0. Subir una captura **es reportar una falla**, así que subir o quitar una recalcula el punto al instante.
+
+**La evidencia se guarda como `consulta.json`** (el mismo `subirJsonCierros` que usan los de API), **bajo cada clave del grupo** — así al recargar cualquier punto del grupo recupera todo el formulario, y desde el período siguiente se lee el mes actual / la deuda. El de capturas no guarda JSON: sus imágenes **son** la evidencia.
+
+Todo lo puro vive en **`src/lib/cierresMercadeo.ts`** (`GRUPOS_FORMULARIO`, `porcentajeDeCrecimiento`, `marcaPropia`, `porcentajeDeImagenes`, `periodoAnterior`, `parsearEvidencia`) con sus pruebas; el panel es **`src/components/FormularioCierre.tsx`** y el cableado, `src/pages/Cierres.tsx`.
+
+### Delivery, pendiente
+
+**Servicio de Delivery** va sembrado **inactivo** (`activo = false`) porque no se encontró el formato de la meta: el archivo de importación sí existe —*Detalle de Ventas IR.csv*, del que se cuentan **las filas por localización** —una por delivery hecho—, **no la columna «Unidades»**— pero el de metas que se pasó (`Libro1.csv`) es un reporte de ventas por categoría (CESTA BASICA, CARNICERIA…) sin ninguna fila de delivery. Cuando llegue el formato real, se activa el punto (peso 18) y se arma el parser: la regla acordada es **proporcional**, `% = (sucursales que llegan a su meta ÷ total) × 100`, con `proporcional = true` para que aporte `peso × %/100` — cada sucursal vale `peso / 15` y se paga lo cumplido.
+
 ## Acuerdos comerciales
 
 Módulo en el menú lateral (sección **Comercial**, ruta `/acuerdos`) para `COOR_ACU`, `AUD_EX` y `LÍDER` (que **sólo ve**): sus cinco vistas —Dashboard, Planos, Proveedores, Calendario y Historial— cuelgan de un **submenú desplegable «Acuerdos comerciales»**, que nace abierto cuando el menú está parado en alguna de ellas. Además, el detalle de **un proveedor** abre en su propia ruta (`/acuerdos/proveedores/:id`). (La vista **Acuerdos** —la lista— ya no existe: el alta y la gestión pasaron al Historial y su URL vieja, `/acuerdos/acuerdos`, redirige a `/acuerdos/historial`.)
