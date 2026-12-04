@@ -54,10 +54,24 @@ import {
   toleranciaDe,
   type ResultadoTH
 } from '../lib/cierresTalento'
+import {
+  GRUPOS_FORMULARIO,
+  GRUPO_DE_CLAVE,
+  esClaveDeFormulario,
+  marcaPropia,
+  numeroDeCampo,
+  numeroEs,
+  parsearEvidencia,
+  porcentajeDeCrecimiento,
+  porcentajeDeImagenes,
+  resumenDeImagenes,
+  type EvidenciaFormulario
+} from '../lib/cierresMercadeo'
 import { etiquetaPeriodo, periodosRecientes, periodoDe } from '../lib/data/bonos'
 import {
   alcanzaElPunto,
   abrirCierre,
+  borrarImagenCierros,
   cerrarCierre,
   descargarCsvCierros,
   guardarConfig,
@@ -66,12 +80,15 @@ import {
   leerCsvCierros,
   listarCierre,
   listarDepartamentosCierre,
+  listarImagenesCierros,
   listarIndicadores,
   notaDeCierre,
   pagosPendientesDe,
   promediosDe,
   subirCsvCierros,
+  subirImagenCierros,
   subirJsonCierros,
+  verImagenCierros,
   type Cierre,
   type CierreIndicador,
   type PromedioAutomatico
@@ -83,6 +100,7 @@ import {
   DetalleRentabilidad
 } from './CierresCompras'
 import { Badge, Button, Confirmar, EmptyState, Select, SkeletonFilas, cn } from '../components/ui'
+import { FormularioCierre, type CamposGrupo } from '../components/FormularioCierre'
 
 /** El porcentaje escrito en un campo: 0 a 100 o vacío. */
 function leerPorcentaje(texto: string): number | null {
@@ -189,6 +207,21 @@ function parsearApi(clave: string, datos: unknown, indicador?: CierreIndicador |
       return plantillaDeLaApi(datos)
   }
 }
+
+/**
+ * Los puntos que se declaran con un FORMULARIO en la pantalla (Mercadeo).
+ *
+ * No se teclea el %: se teclean los DATOS —mes anterior contra mes actual,
+ * los SKU de marca propia, las capturas— y la cuenta lo calcula. Las claves
+ * salen de `GRUPOS_FORMULARIO`, que es el que agrupa las que se declaran
+ * JUNTAS: Redes sociales son CINCO indicadores con UN solo panel.
+ */
+const CLAVES_FORMULARIO: string[] = Object.values(GRUPOS_FORMULARIO).flatMap((g) => g.claves)
+
+/** Los de crecimiento y Marca propia: guardan su evidencia como JSON. */
+const CLAVES_CON_EVIDENCIA = CLAVES_FORMULARIO.filter(
+  (clave) => GRUPOS_FORMULARIO[GRUPO_DE_CLAVE[clave]].tipo !== 'imagenes'
+)
 
 /** El título del botón de importación, que nombra el reporte esperado. */
 function tituloDeImportacion(clave: string): string {
@@ -430,6 +463,18 @@ export function CierresPage() {
    * tercer archivo — se toma solo del cierre anterior.
    */
   const [ventasAnteriorListo, setVentasAnteriorListo] = useState<boolean | null>(null)
+  /** Los datos tecleados en los formularios de Mercadeo, por GRUPO. */
+  const [formularios, setFormularios] = useState<Record<string, CamposGrupo>>({})
+  /**
+   * Qué formulario está abierto y BAJO QUÉ fila: el panel aparece en el
+   * punto donde se hizo clic —no siempre en el primero del grupo—, aunque
+   * declare TODOS los indicadores de ese grupo.
+   */
+  const [formularioAbierto, setFormularioAbierto] = useState<{ grupo: string; bajo: string } | null>(null)
+  /** ¿Hay un «Declarar» de formulario en vuelo? */
+  const [guardandoForm, setGuardandoForm] = useState(false)
+  /** Las capturas de Diseño y publicidad, por clave de indicador. */
+  const [imagenes, setImagenes] = useState<Record<string, { nombre: string; ruta: string }[]>>({})
 
   /**
    * El `config` jsonb de los puntos que lo usan (bandas de Rentabilidad y
@@ -492,6 +537,7 @@ export function CierresPage() {
     if (!departamento) {
       setImportes({})
       setVentasAnteriorListo(null)
+      setFormularios({})
       return
     }
     let vivo = true
@@ -544,6 +590,8 @@ export function CierresPage() {
         }
       }
 
+      /** La evidencia de CADA formulario, por grupo (la misma bajo cada clave). */
+      const evidencia: Record<string, EvidenciaFormulario> = {}
       const restaurar = async (clave: string): Promise<void> => {
         try {
           if (clave === 'objetivos_ventas') {
@@ -579,10 +627,20 @@ export function CierresPage() {
           const bytes = new Uint8Array(await archivo.blob.arrayBuffer())
           let imp: Importado
           if (/\.json$/i.test(archivo.nombre)) {
+            const texto = new TextDecoder().decode(bytes)
+            // EVIDENCIA DE UN FORMULARIO: los datos con los que se declaró.
+            // Es lo que vuelve a llenar el panel al recargar y lo que guarda
+            // el mes actual de Acuerdos y la deuda de Marca propia, que son
+            // los que arrastran al período siguiente.
+            if (esClaveDeFormulario(clave)) {
+              const e = parsearEvidencia(texto)
+              if (e) evidencia[GRUPO_DE_CLAVE[clave]] = e
+              return
+            }
             // Evidencia de la consulta a la API: la respuesta se guardó como
             // JSON al declarar el punto (permisos, rotación, ausentismo o
             // cobertura — el parser lo elige la clave).
-            const r = parsearApi(clave, JSON.parse(new TextDecoder().decode(bytes)), indicadorDe(clave))
+            const r = parsearApi(clave, JSON.parse(texto), indicadorDe(clave))
             if (r.porcentaje === null) return
             imp = { tipo: 'th', r, nombre: archivo.nombre, ruta: archivo.ruta, creado }
           } else {
@@ -606,8 +664,33 @@ export function CierresPage() {
           // independiente y se vuelve a importar a mano si hace falta.
         }
       }
-      await Promise.all([...CLAVES_IMPORTABLES, ...CLAVES_API].map(restaurar))
-      if (vivo) setImportes(mapa)
+      await Promise.all([...CLAVES_IMPORTABLES, ...CLAVES_API, ...CLAVES_CON_EVIDENCIA].map(restaurar))
+      if (vivo) {
+        setImportes(mapa)
+        // LOS FORMULARIOS se vuelven a llenar con lo que se declaró: deja
+        // ver de dónde salió el % y rellena el «mes anterior» y la deuda
+        // que se arrastran. REEMPLAZA el mapa porque el efecto corre al
+        // cambiar de período —lo de arriba sería el mes viejo—.
+        const nuevos: Record<string, CamposGrupo> = {}
+        for (const [grupo, e] of Object.entries(evidencia)) {
+          const g = GRUPOS_FORMULARIO[grupo]
+          if (!g) continue
+          const campos: CamposGrupo = {}
+          if (e.tipo === 'crecimiento' && e.filas) {
+            for (const [clave, f] of Object.entries(e.filas)) {
+              campos[clave] = { anterior: String(f.anterior), actual: String(f.actual) }
+            }
+          } else if (e.tipo === 'marca_propia' && e.marca) {
+            campos[g.claves[0]] = {
+              deudaAnterior: String(e.marca.deudaAnterior),
+              incorporados: String(e.marca.incorporados),
+              ausentes: String(e.marca.ausentes)
+            }
+          }
+          nuevos[grupo] = campos
+        }
+        setFormularios(nuevos)
+      }
     })()
     return () => {
       vivo = false
@@ -648,6 +731,9 @@ export function CierresPage() {
   }, [importes, cierre, valores, periodo, departamento])
 
   const cargar = useCallback(async (p: string, d: string) => {
+    // Se cierra el formulario abierto: cambiar de período o de departamento
+    // deja sin sentido el panel anterior (sus datos son del otro corte).
+    setFormularioAbierto(null)
     if (!d) {
       setCierre(null)
       setIndicadores([])
@@ -684,6 +770,27 @@ export function CierresPage() {
       }
       setValores(crudo)
 
+      // LAS CAPTURAS de Diseño y publicidad: con CERO el punto pasa, así
+      // que hay que saber cuántas hay AL ABRIR, no sólo al subir. Los demás
+      // departamentos no traen ese punto y no se pide nada.
+      const conCapturas = inds
+        .map((i) => GRUPO_DE_CLAVE[i.clave])
+        .filter((g): g is string => !!g && GRUPOS_FORMULARIO[g].tipo === 'imagenes')
+        .map((g) => GRUPOS_FORMULARIO[g].claves[0])
+      if (conCapturas.length === 0) {
+        setImagenes({})
+      } else {
+        try {
+          const mapa: Record<string, { nombre: string; ruta: string }[]> = {}
+          for (const clave of conCapturas) mapa[clave] = await listarImagenesCierros(p, d, clave)
+          setImagenes(mapa)
+        } catch {
+          // Sin bucket (bloque sin aplicar) no se listan: el punto queda
+          // viéndose sin capturas y se vuelve a pedir al subir la primera.
+          setImagenes({})
+        }
+      }
+
       // Los pagos son un dato aparte: si la RPC no existe todavía (bloque
       // sin aplicar), la pantalla se sigue pudiendo usar para declarar.
       try {
@@ -708,6 +815,14 @@ export function CierresPage() {
   )
   const nota = notaDeCierre(indicadores, numeros)
   const cerrado = cierre?.estado === 'CERRADO'
+
+  /**
+   * La clave del punto de CAPTURAS del grupo abierto, si el que está
+   * abierto es el de imágenes. Vacío = no hay formulario de capturas en
+   * pantalla (los otros grupos no suben archivos).
+   */
+  const grupoAbierto = formularioAbierto ? GRUPOS_FORMULARIO[formularioAbierto.grupo] : undefined
+  const claveCapturas = grupoAbierto?.tipo === 'imagenes' ? grupoAbierto.claves[0] : ''
 
   /** Los puntos con ORIGEN AUTOMÁTICO: su % sale de las evaluaciones.
    *  Con `item` null el punto es el MÓDULO ENTERO; con `modulos` (array)
@@ -991,6 +1106,243 @@ export function CierresPage() {
     } finally {
       setConsultando(false)
     }
+  }
+
+  /**
+   * ABRIR O CERRAR el formulario de un grupo (Mercadeo).
+   *
+   * Al ABRIR se busca el PERÍODO ANTERIOR para arrastrar lo que corresponda:
+   * en Acuerdos comerciales el mes ACTUAL declarado se vuelve el mes
+   * ANTERIOR del mes siguiente, y en Marca propia la deuda cierra igual. La
+   * primera vez no hay nada y se carga a mano —por eso el campo queda
+   * vacío y no en cero—.
+   */
+  const abrirFormulario = async (grupo: string, bajo: string) => {
+    // Clic en el punto que YA lo tenía abierto = cerrarlo; en otro punto
+    // del mismo grupo, se mueve el panel ahí.
+    if (formularioAbierto?.grupo === grupo && formularioAbierto.bajo === bajo) {
+      setFormularioAbierto(null)
+      return
+    }
+    setFormularioAbierto({ grupo, bajo })
+    const g = GRUPOS_FORMULARIO[grupo]
+    if (!g || g.tipo === 'imagenes') return
+    const yaHay = formularios[grupo] ?? {}
+    // Con algo ya tecleado no se pisa con lo del período pasado.
+    if (Object.values(yaHay).some((fila) => Object.values(fila).some((v) => v.trim() !== ''))) return
+    try {
+      const previo = periodoAnterior(periodo)
+      const siguiente: CamposGrupo = { ...yaHay }
+      let arrastro = false
+      for (const clave of g.claves) {
+        const archivo = await leerCsvCierros(previo, departamento, clave)
+        if (!archivo || !/\.json$/i.test(archivo.nombre)) continue
+        const e = parsearEvidencia(new TextDecoder().decode(await archivo.blob.arrayBuffer()))
+        if (!e) continue
+        if (e.tipo === 'crecimiento' && e.filas?.[clave]) {
+          siguiente[clave] = { ...siguiente[clave], anterior: String(e.filas[clave].actual) }
+          arrastro = true
+        } else if (e.tipo === 'marca_propia' && e.marca) {
+          siguiente[clave] = { ...siguiente[clave], deudaAnterior: String(e.marca.deudaSiguiente) }
+          arrastro = true
+        }
+      }
+      if (arrastro) setFormularios((m) => ({ ...m, [grupo]: siguiente }))
+    } catch {
+      // Sin período anterior no se arrastra nada: el campo va a mano.
+    }
+  }
+
+  /** Cada tecla en un campo del formulario abierto. */
+  const campoFormulario = (grupo: string, clave: string, campo: string, valor: string) => {
+    setFormularios((m) => ({
+      ...m,
+      [grupo]: { ...(m[grupo] ?? {}), [clave]: { ...(m[grupo]?.[clave] ?? {}), [campo]: valor } }
+    }))
+  }
+
+  /**
+   * DECLARA el grupo abierto: calcula el % con lo tecleado, lo escribe en
+   * CADA indicador del grupo y sube la evidencia. Los de crecimiento se
+   * declaran de UNA vez —Redes sociales son cinco indicadores y un solo
+   * botón— y si falta un dato NO se declara NADA del grupo, para que no
+   * quede un punto con % y los otros sin él.
+   */
+  const declararFormulario = async (grupo: string) => {
+    const g = GRUPOS_FORMULARIO[grupo]
+    if (!g || !cierre) return
+    const campos = formularios[grupo] ?? {}
+    const puntos = g.claves
+      .map((clave) => indicadores.find((i) => i.clave === clave))
+      .filter((i): i is CierreIndicador => !!i)
+    if (puntos.length === 0) return
+
+    setGuardandoForm(true)
+    /** Si la evidencia no se pudo guardar, se avisa en el MISMO aviso final. */
+    let evidenciaPendiente = false
+    const guardarEvidencia = async (e: EvidenciaFormulario) => {
+      if (g.tipo === 'imagenes') return
+      const crudo = JSON.stringify(e)
+      try {
+        // La MISMA respuesta bajo cada clave del grupo: así al recargar
+        // cualquier punto del grupo recupera todo el formulario, y desde
+        // el período siguiente se lee el mes actual / la deuda.
+        await Promise.all(g.claves.map((clave) => subirJsonCierros(periodo, departamento, clave, crudo)))
+      } catch {
+        evidenciaPendiente = true
+      }
+    }
+
+    try {
+      /* DISEÑO Y PUBLICIDAD: manda la CANTIDAD de capturas. */
+      if (g.tipo === 'imagenes') {
+        const i = puntos[0]
+        const n = imagenes[i.clave]?.length ?? 0
+        await declarar(i, String(porcentajeDeImagenes(n)))
+        avisar(resumenDeImagenes(n))
+        return
+      }
+
+      /* MARCA PROPIA: un solo número tecleado y la deuda que se arrastra. */
+      if (g.tipo === 'marca_propia') {
+        const i = puntos[0]
+        const f = campos[i.clave] ?? {}
+        if ((f.incorporados ?? '').trim() === '') {
+          avisar('Falta indicar los SKU incorporados este mes: sin ese número no hay % que declarar.', 'aviso')
+          return
+        }
+        const r = marcaPropia(
+          numeroDeCampo(f.deudaAnterior ?? '') ?? 0,
+          numeroDeCampo(f.incorporados ?? '') ?? 0,
+          numeroDeCampo(f.ausentes ?? '') ?? 0
+        )
+        await declarar(i, String(r.porcentaje))
+        await guardarEvidencia({
+          tipo: 'marca_propia',
+          periodo,
+          marca: {
+            deudaAnterior: r.deudaAnterior,
+            debido: r.debido,
+            incorporados: r.incorporados,
+            ausentes: r.ausentes,
+            porcentaje: r.porcentaje,
+            deudaSiguiente: r.deudaSiguiente
+          }
+        })
+        avisar(`${r.resumen}${evidenciaPendiente ? ' (no se pudo guardar la evidencia)' : ''}`)
+        return
+      }
+
+      /* CRECIMIENTO: mes anterior contra mes actual, indicador por indicador. */
+      const filas: Record<
+        string,
+        { anterior: number; actual: number; crecimiento: number | null; porcentaje: number | null }
+      > = {}
+      const detalles: string[] = []
+      for (const i of puntos) {
+        const f = campos[i.clave] ?? {}
+        const anterior = numeroDeCampo(f.anterior ?? '')
+        const actual = numeroDeCampo(f.actual ?? '')
+        if (anterior === null || actual === null) {
+          avisar(`Falta el mes anterior o el mes actual de «${i.nombre}»: sin los dos no hay crecimiento.`, 'aviso')
+          return
+        }
+        const r = porcentajeDeCrecimiento(anterior, actual, i.crecimiento_min ?? 0)
+        if (r.porcentaje === null) {
+          avisar(`«${i.nombre}»: ${r.resumen}`, 'aviso')
+          return
+        }
+        await declarar(i, String(r.porcentaje))
+        filas[i.clave] = { anterior, actual, crecimiento: r.crecimiento, porcentaje: r.porcentaje }
+        const nombre = i.nombre.replace(/^[^·]*·\s*/, '')
+        const crec = r.crecimiento ?? 0
+        detalles.push(`${nombre} ${crec > 0 ? '+' : ''}${numeroEs(crec)} % → ${r.porcentaje} %`)
+      }
+      await guardarEvidencia({ tipo: 'crecimiento', periodo, filas })
+      avisar(
+        `${detalles.join(' · ')}${evidenciaPendiente ? ' (no se pudo guardar la evidencia del formulario)' : ''}`
+      )
+    } catch (err) {
+      avisar(
+        err instanceof Error ? `No se pudo declarar el punto: ${err.message}` : 'No se pudo declarar el punto.',
+        'error'
+      )
+    } finally {
+      setGuardandoForm(false)
+    }
+  }
+
+  /** Sube capturas de Diseño y publicidad y declara el punto con CUÁNTAS hay. */
+  const subirCapturas = async (e: ChangeEvent<HTMLInputElement>) => {
+    const archivos = e.target.files
+    e.target.value = '' // así se puede volver a subir el mismo archivo
+    if (!archivos?.length || !claveCapturas || !cierre) return
+    setGuardandoForm(true)
+    try {
+      for (const archivo of Array.from(archivos)) {
+        await subirImagenCierros(periodo, departamento, claveCapturas, archivo)
+      }
+      const lista = await listarImagenesCierros(periodo, departamento, claveCapturas)
+      setImagenes((m) => ({ ...m, [claveCapturas]: lista }))
+      // Subir una captura es REPORTAR UNA FALLA: el punto pasa con CERO.
+      const i = indicadores.find((x) => x.clave === claveCapturas)
+      if (i) await declarar(i, String(porcentajeDeImagenes(lista.length)))
+      avisar(resumenDeImagenes(lista.length))
+    } catch (err) {
+      avisar(
+        err instanceof Error ? `No se pudo subir la captura: ${err.message}` : 'No se pudo subir la captura.',
+        'error'
+      )
+    } finally {
+      setGuardandoForm(false)
+    }
+  }
+
+  /** Quita una captura y recalcula el punto con las que quedan. */
+  const borrarCaptura = async (ruta: string) => {
+    if (!claveCapturas || !cierre) return
+    setGuardandoForm(true)
+    try {
+      await borrarImagenCierros(ruta)
+      const lista = await listarImagenesCierros(periodo, departamento, claveCapturas)
+      setImagenes((m) => ({ ...m, [claveCapturas]: lista }))
+      const i = indicadores.find((x) => x.clave === claveCapturas)
+      if (i) await declarar(i, String(porcentajeDeImagenes(lista.length)))
+      avisar(resumenDeImagenes(lista.length))
+    } catch (err) {
+      avisar(
+        err instanceof Error ? `No se pudo quitar la captura: ${err.message}` : 'No se pudo quitar la captura.',
+        'error'
+      )
+    } finally {
+      setGuardandoForm(false)
+    }
+  }
+
+  /** Abre una captura en otra pestaña para verla. */
+  const verCaptura = async (ruta: string) => {
+    try {
+      await verImagenCierros(ruta)
+    } catch (err) {
+      avisar(err instanceof Error ? `No se pudo abrir la captura: ${err.message}` : 'No se pudo abrir la captura.', 'error')
+    }
+  }
+
+  /**
+   * El aviso de ARRASTRE del encabezado del panel: dice de dónde sale el
+   * «mes anterior» de Acuerdos comerciales y la deuda de Marca propia —
+   * que es lo que hace que el mes actual declarado se vuelva el mes
+   * anterior del período que viene.
+   */
+  const notaDeFormulario = (grupo: string): string | undefined => {
+    const g = GRUPOS_FORMULARIO[grupo]
+    if (!g) return undefined
+    if (g.tipo === 'imagenes') return 'El punto pasa con CERO capturas subidas.'
+    const previo = etiquetaPeriodo(periodoAnterior(periodo))
+    if (g.tipo === 'marca_propia') return `La deuda se arrastra de ${previo}.`
+    return grupo === 'acuerdos'
+      ? `El «mes anterior» se arrastra de ${previo}: la primera vez se carga a mano.`
+      : undefined
   }
 
   /** Baja el MISMO archivo que se importó de un punto, con su nombre original. */
@@ -1399,6 +1751,18 @@ export function CierresPage() {
                   // no la clave (Almacén y logistica tiene «Vigencia de los
                   // permisos» declarado a mano con la misma clave).
                   const esApi = i.fuente === 'API'
+                  // Y éstos se declaran con un FORMULARIO en la pantalla
+                  // (Mercadeo): el % no se teclea, sale de los datos del
+                  // panel — mes anterior contra mes actual, los SKU de
+                  // marca propia o la cantidad de capturas. Van por la
+                  // FUENTE, igual que los de API.
+                  const esFormulario = i.fuente === 'FORMULARIO'
+                  const grupoForm = GRUPO_DE_CLAVE[i.clave]
+                  // El panel se abre BAJO EL PUNTO donde se hizo clic y
+                  // declara a los indicadores de TODO su grupo: Redes
+                  // sociales son CINCO indicadores con UN formulario.
+                  const esBajoEstaFila =
+                    !!grupoForm && formularioAbierto?.grupo === grupoForm && formularioAbierto.bajo === i.clave
                   const imp = importes[i.clave]
                   const prom = promedios[i.clave]
                   const sucursalesDelPeriodo = prom?.sucursales ?? []
@@ -1504,10 +1868,10 @@ export function CierresPage() {
                         ) : null}
                       </td>
                       <td className="px-4 py-3">
-                        {/* Los puntos IMPORTABLES y los de API no llevan
-                            tag: lo dicen su botón y la línea de resultado.
-                            Los demás siguen rotulados. */}
-                        {importable || esApi ? (
+                        {/* Los puntos IMPORTABLES, los de API y los de
+                            FORMULARIO no llevan tag: lo dicen su botón y la
+                            línea de resultado. Los demás siguen rotulados. */}
+                        {importable || esApi || esFormulario ? (
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               {cierre && !cerrado && puedeCerrar && importable && i.clave === 'objetivos_ventas' ? (
@@ -1610,6 +1974,22 @@ export function CierresPage() {
                                 >
                                   <Upload className="h-3 w-3" aria-hidden />
                                   {consultando ? 'Consultando…' : 'Consultar API'}
+                                </button>
+                              ) : null}
+                              {esFormulario ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void abrirFormulario(grupoForm ?? '', i.clave)}
+                                  aria-expanded={esBajoEstaFila}
+                                  title={
+                                    cerrado
+                                      ? 'Ver los datos con los que se declaró este punto'
+                                      : 'Abrir el formulario del punto'
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white shadow-sm transition-colors hover:bg-primary-700"
+                                >
+                                  <Pencil className="h-3 w-3" aria-hidden />
+                                  {esBajoEstaFila ? 'Cerrar' : cerrado ? 'Ver' : 'Declarar'}
                                 </button>
                               ) : null}
                               {imp?.ruta ? (
@@ -1793,10 +2173,22 @@ export function CierresPage() {
                               title={
                                 conBanda
                                   ? 'Aprueba si el % declarado cae dentro de la banda.'
-                                  : '% mínimo para aprobar.'
+                                  : i.crecimiento_min !== null
+                                    ? 'Crecimiento mínimo mensual: el % declarado es el crecimiento contra esta meta.'
+                                    : '% mínimo para aprobar.'
                               }
                             >
-                              {conBanda ? `${i.banda_min}–${i.banda_max}%` : `${i.objetivo}%`}
+                              {/* EN LOS PUNTOS DE CRECIMIENTO manda
+                                  `crecimiento_min`, no `objetivo`: el % que se
+                                  declara ya viene escalado contra esa meta, así
+                                  que el objetivo es llegar al 100 %. */}
+                              {conBanda
+                                ? `${i.banda_min}–${i.banda_max}%`
+                                : i.crecimiento_min !== null
+                                  ? i.crecimiento_min > 0
+                                    ? `+${i.crecimiento_min} % crec.`
+                                    : 'Que no baje'
+                                  : `${i.objetivo}%`}
                             </span>
                             {toleranciaEditable ? (
                               <span
@@ -1810,13 +2202,12 @@ export function CierresPage() {
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {esAutomatico(i) || importable || esApi ? (
+                        {esAutomatico(i) || importable || esApi || esFormulario ? (
                           // SIN campo que tipear: el valor sale del promedio
                           // del período (automático), del resultado de la
-                          // importación (CSV/Excel) o de la consulta a la API
-                          // — es el que lee la nota y el que se congela al
-                          // cerrar. El de permisos NO se teclea: el cálculo
-                          // vive en la API.
+                          // importación (CSV/Excel), de la consulta a la API
+                          // o del FORMULARIO del punto — es el que lee la
+                          // nota y el que se congela al cerrar.
                           <span
                             className={cn(
                               'text-xs font-bold tabular-nums',
@@ -1827,7 +2218,9 @@ export function CierresPage() {
                                 ? detalleAutomatico(i)
                                 : esApi
                                   ? 'Se declara sólo al consultar la API: no se edita a mano.'
-                                  : 'Se declara sólo con la importación del CSV: no se edita a mano.'
+                                  : esFormulario
+                                    ? 'Se declara con el formulario del punto: no se edita a mano.'
+                                    : 'Se declara sólo con la importación del CSV: no se edita a mano.'
                             }
                           >
                             {crudo || '—'}
@@ -2614,6 +3007,31 @@ export function CierresPage() {
                           </div>
                         </td>
                       </tr>
+                    ) : null,
+                    /* EL FORMULARIO de Mercadeo: el panel declara a TODO
+                       el grupo —Redes sociales son cinco indicadores con
+                       un solo panel— con los datos del punto donde se hizo
+                       clic. No se teclea el %, se teclean los datos. */
+                    esBajoEstaFila && grupoForm ? (
+                      <tr key={`${i.id}-formulario`} className="border-t border-slate-100 bg-slate-50">
+                        <td colSpan={6} className="px-4 py-3">
+                          <FormularioCierre
+                            grupo={grupoForm}
+                            indicadores={indicadores}
+                            datos={formularios[grupoForm] ?? {}}
+                            onCampo={(clave, campo, valor) => campoFormulario(grupoForm, clave, campo, valor)}
+                            imagenes={imagenes[claveCapturas] ?? []}
+                            onSubir={(e) => void subirCapturas(e)}
+                            onBorrar={(ruta) => void borrarCaptura(ruta)}
+                            onVer={(ruta) => void verCaptura(ruta)}
+                            onDeclarar={() => void declararFormulario(grupoForm)}
+                            guardando={guardandoForm}
+                            cerrado={cerrado}
+                            puedeCerrar={puedeCerrar}
+                            nota={notaDeFormulario(grupoForm)}
+                          />
+                        </td>
+                      </tr>
                     ) : null
                   ]
                 })}
@@ -2626,7 +3044,10 @@ export function CierresPage() {
             <b>objetivo</b>. Los puntos marcados <b>Automático</b> no se declaran: salen sólo del promedio de
             la conciliación de su ítem en las <b>sucursales</b> del período —cada tienda pesa lo mismo— y se
             recalculan cada vez que se abre el corte. Los de <b>Importación CSV</b> se declaran sólo al
-            importar su reporte y el de <b>API</b> sólo al consultarla: su % no se edita a mano. Al cerrar,
+            importar su reporte y el de <b>API</b> sólo al consultarla: su % no se edita a mano. Los de{' '}
+            <b>Formulario</b> (Mercadeo) se declaran con los DATOS del panel —mes anterior contra mes
+            actual, los SKU de marca propia o las capturas subidas— y el % lo calcula la misma regla. Al
+            cerrar,
             la nota se escribe en los pagos de bono{' '}
             <b>pendientes</b> de {departamento} en{' '}
             {etiquetaPeriodo(periodo)} —con la misma regla de la nota mínima que usa Bonos— y los valores

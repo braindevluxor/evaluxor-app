@@ -21,9 +21,9 @@ export interface CierreIndicador {
   clave: string
   nombre: string
   /** De dónde sale el número: una evaluación del período, una importación
-   *  de CSV, una consulta a una API, o tecleado a mano (los puntos con
-   *  banda, como Rentabilidad). */
-  fuente: 'EVALUACION' | 'CSV' | 'MANUAL' | 'API'
+   *  de CSV, una consulta a una API, un FORMULARIO de la pantalla (los de
+   *  Mercadeo) o tecleado a mano (los puntos con banda, como Rentabilidad). */
+  fuente: 'EVALUACION' | 'CSV' | 'MANUAL' | 'API' | 'FORMULARIO'
   /**
    * ORIGEN AUTOMÁTICO: con `modulo` + `item` cargados, el % de este punto NO
    * se declara a mano — sale del promedio de la conciliación de ese ítem en
@@ -75,6 +75,15 @@ export interface CierreIndicador {
    * defaults.
    */
   config: Record<string, unknown> | null
+  /**
+   * CRECIMIENTO MÍNIMO MENSUAL de los puntos que se declaran con un
+   * formulario de crecimiento (Redes sociales, Acuerdos comerciales): el %
+   * que se declara es `crecimiento ÷ crecimiento_min × 100` con tope en
+   * 100, así que `objetivo` sigue valiendo 100 y ESTE es el número a
+   * alcanzar. `0` = «que no baje» (Recaudación) y `null` = no aplica. Van
+   * con el mismo nombre que en la base: el listado no mapea columnas.
+   */
+  crecimiento_min: number | null
   orden: number
   activo: boolean
 }
@@ -244,7 +253,7 @@ export async function listarIndicadores(departamento: string): Promise<CierreInd
   const { data, error } = await supabase
     .from('cierre_indicador')
     .select(
-      'id, departamento, clave, nombre, fuente, modulo, item, modulos, peso, objetivo, banda_min, banda_max, sku_departamento, proporcional, config, orden, activo'
+      'id, departamento, clave, nombre, fuente, modulo, item, modulos, peso, objetivo, banda_min, banda_max, sku_departamento, proporcional, config, crecimiento_min, orden, activo'
     )
     .eq('departamento', departamento)
     .eq('activo', true)
@@ -630,4 +639,87 @@ export async function descargarCsvCierros(ruta: string, nombre: string): Promise
   a.download = nombre
   a.click()
   URL.revokeObjectURL(url)
+}
+
+/* --- LAS CAPTURAS de Diseño y publicidad (bucket `cierres`) --------------- */
+
+/**
+ * Sube una captura al folder del punto. El nombre original manda —es el que
+ * se descarga después— y un re-subido con el MISMO nombre lo reemplaza
+ * (`upsert`, igual que los CSV). `contentType` va explícito: el bucket no
+ * infiere el tipo de un File del navegador.
+ */
+export async function subirImagenCierros(
+  periodo: string,
+  departamento: string,
+  indicador: string,
+  archivo: File
+): Promise<{ nombre: string; ruta: string }> {
+  const ruta = `${carpetaCsv(periodo, departamento, indicador)}/${archivo.name}`
+  const { error } = await supabase.storage
+    .from('cierres')
+    .upload(ruta, archivo, { upsert: true, contentType: archivo.type || 'image/png' })
+  if (error) throw error
+  return { nombre: archivo.name, ruta }
+}
+
+/**
+ * Las capturas ya subidas al punto, de más reciente a más antigua. Es lo
+ * que permite que el % vuelva a ser el de siempre al recargar: con CERO
+ * capturas el punto pasa, con al menos una no.
+ *
+ * Sólo devuelve ARCHIVOS: Supabase también lista los prefijos (carpetas) y
+ * mezclarlos haría aparecer una captura que no existe.
+ */
+export async function listarImagenesCierros(
+  periodo: string,
+  departamento: string,
+  indicador: string
+): Promise<{ nombre: string; ruta: string }[]> {
+  const carpeta = carpetaCsv(periodo, departamento, indicador)
+  const { data, error } = await supabase.storage
+    .from('cierres')
+    .list(carpeta, { limit: 200, sortBy: { column: 'created_at', order: 'desc' } })
+  if (error) throw error
+  return (data ?? [])
+    .filter((f) => f.name && !f.name.startsWith('.'))
+    .map((f) => ({ nombre: f.name, ruta: `${carpeta}/${f.name}` }))
+}
+
+/** Quita una captura del punto. */
+export async function borrarImagenCierros(ruta: string): Promise<void> {
+  const { error } = await supabase.storage.from('cierres').remove([ruta])
+  if (error) throw error
+}
+
+/**
+ * Abre una captura en una pestaña nueva para VERLA.
+ *
+ * La pestaña se abre ANTES de bajar el archivo y después se le pone la
+ * imagen: un `window.open` que viene después de un `await` lo come el
+ * bloqueador de ventanas emergentes y se quedaría una pestaña en blanco.
+ * La URL temporal se revoca cuando ya se asignó —el navegador ya tiene el
+ * binario—, así que no se acumulan objetos en el mapa.
+ */
+export async function verImagenCierros(ruta: string): Promise<void> {
+  const ventana = window.open('', '_blank')
+  try {
+    const { data, error } = await supabase.storage.from('cierres').download(ruta)
+    if (error) throw error
+    const url = URL.createObjectURL(data)
+    if (ventana) {
+      ventana.location.href = url
+      setTimeout(() => URL.revokeObjectURL(url), 120_000)
+      return
+    }
+    // Sin pestaña (bloqueada): al menos se baja el archivo.
+    const a = document.createElement('a')
+    a.href = url
+    a.download = ruta.split('/').pop() || 'captura'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  } catch (e) {
+    if (ventana) ventana.close()
+    throw e
+  }
 }

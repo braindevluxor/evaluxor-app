@@ -704,9 +704,10 @@ describe('cierres de Compras · dónde vive', () => {
     // Los pesos van en 0: los reparte el Líder desde «Pesos y objetivos».
     expect(sql).toContain("('Compras', 'rentabilidad_deptos', 'Rentabilidad', 'CSV', 0, 100, 1)")
     // El config jsonb guarda bandas y ponderación, y el check de `fuente`
-    // vuelve a admitir EXCEL (los dos puntos de Órdenes de compra).
+    // vuelve a admitir EXCEL (los dos puntos de Órdenes de compra) y suma
+    // FORMULARIO (los de Mercadeo), que la fusión agregó.
     expect(sql).toContain('add column if not exists config jsonb')
-    expect(sql).toContain("check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'EXCEL', 'API'))")
+    expect(sql).toContain("check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'EXCEL', 'API', 'FORMULARIO'))")
   })
 
   it('la pantalla importa, restaura y despliega los puntos de Compras', () => {

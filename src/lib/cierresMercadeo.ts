@@ -1,0 +1,324 @@
+/**
+ * CIERRE DE KPI DE MERCADEO
+ * -------------------------
+ * Los parsers PUROS de los nueve indicadores activos de Mercadeo. Ninguno
+ * se importa de un archivo ni sale de una API: el Líder los declara con un
+ * FORMULARIO en la pantalla (mes anterior contra mes actual, los SKU de
+ * marca propia, las capturas de Diseño y publicidad) y de ahí sale el %.
+ *
+ * LAS CUATRO REGLAS
+ * -----------------
+ *  · CRECIMIENTO (Redes sociales ×5 y Acuerdos comerciales ×2): el % que
+ *    se declara es `crecimiento ÷ crecimiento_min × 100`, con tope en 100.
+ *    Con objetivo de crecimiento 5, un 2,5 % de crecimiento declara 50; un
+ *    7 % declara 100 y aprueba. `crecimiento_min = 0` es «que no baje»
+ *    (Recaudación): aprueba cualquier crecimiento que no sea negativo.
+ *  · MARCA PROPIA: cada mes toca incorporar 1 SKU, el atraso se acumula y
+ *    cada producto que DEJE DE EXHIBIRSE suma 3. El % es
+ *    `incorporados ÷ (1 + deuda anterior) × 100`, sin pasar de 100.
+ *  · DISEÑO Y PUBLICIDAD: con CERO capturas subidas el punto pasa; con al
+ *    menos una no. Subir una captura es reportar una falla.
+ *
+ * Todo puro y con el período como parámetro, con mensajes que dicen QUÉ
+ * falta — el mismo contrato que `cierresCsv.ts` y `cierresTalento.ts`.
+ */
+
+/* --- LOS GRUPOS DE FORMULARIO --------------------------------------------- */
+
+/** Qué formulario pide un grupo y qué indicadores declara junto. */
+export interface GrupoFormulario {
+  /** El TIPO de formulario: qué campos pide y cómo se calcula el %. */
+  tipo: 'crecimiento' | 'marca_propia' | 'imagenes'
+  /** Las claves de SUS indicadores, en el orden en que se listan. */
+  claves: string[]
+}
+
+/**
+ * Los cuatro formularios de Mercadeo, por grupo.
+ *
+ * Un grupo se declara de UNA vez: la pantalla abre un panel con los campos
+ * y al guardar declara TODOS sus indicadores — Redes sociales son cinco
+ * indicadores con cinco métricas, no uno con cinco.
+ *
+ * Delivery no está: su formato de meta sigue sin llegar, así que el punto
+ * va inactivo en el catálogo (ver el bloque MERCADEO de `schema.sql`).
+ */
+export const GRUPOS_FORMULARIO: Record<string, GrupoFormulario> = {
+  redes: {
+    tipo: 'crecimiento',
+    claves: ['redes_cuentas', 'redes_interacciones', 'redes_likes', 'redes_seguidores', 'redes_juega_gana']
+  },
+  acuerdos: {
+    tipo: 'crecimiento',
+    claves: ['acuerdos_negociacion', 'acuerdos_recaudacion']
+  },
+  marca_propia: { tipo: 'marca_propia', claves: ['marca_propia'] },
+  diseno: { tipo: 'imagenes', claves: ['diseno_publicidad'] }
+}
+
+/** La clave del indicador → el grupo de formulario que la declara. */
+export const GRUPO_DE_CLAVE: Record<string, string> = Object.fromEntries(
+  Object.entries(GRUPOS_FORMULARIO).flatMap(([grupo, g]) => g.claves.map((clave) => [clave, grupo]))
+)
+
+/** ¿Esta clave se declara con un formulario? */
+export function esClaveDeFormulario(clave: string): boolean {
+  return clave in GRUPO_DE_CLAVE
+}
+
+/* --- LOS NÚMEROS DE LOS CAMPOS -------------------------------------------- */
+
+/** Redondea a 2 decimales, que es lo que admite `cierre_valor.porcentaje`. */
+export function redondear2(n: number): number {
+  return Math.round(n * 100) / 100
+}
+
+/**
+ * El número como se escribe en pantalla: `1.234,56` (es-VE). Los avisos son
+ * copy del producto y van en el formato del país, igual que `nUnidades`.
+ */
+export function numeroEs(n: number): string {
+  return new Intl.NumberFormat('es-VE', { maximumFractionDigits: 2 }).format(n)
+}
+
+/**
+ * El número escrito en un campo del formulario.
+ *
+ * Acepta el formato que se escribe en Venezuela —`12.504` con punto de miles
+ * y `3,5` con coma decimal— y también el plano `12504.5`: el separador que
+ * va ÚLTIMO es el decimal. Vacío o ilegible → null, que es «todavía no se
+ * escribió nada» y no un cero.
+ */
+export function numeroDeCampo(texto: string): number | null {
+  const t = texto.trim().replace(/\s/g, '')
+  if (t === '') return null
+  const coma = t.lastIndexOf(',')
+  const punto = t.lastIndexOf('.')
+  let limpio = t
+  if (coma > -1 && punto > -1) {
+    limpio = coma > punto ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '')
+  } else if (coma > -1) {
+    limpio = /^-?\d{1,3}(,\d{3})+$/.test(t) ? t.replace(/,/g, '') : t.replace(',', '.')
+  } else if (punto > -1) {
+    limpio = /^-?\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '') : t
+  }
+  const n = Number(limpio)
+  return Number.isFinite(n) ? n : null
+}
+
+/* --- EL CRECIMIENTO (Redes sociales y Acuerdos comerciales) --------------- */
+
+/**
+ * El crecimiento porcentual de `actual` contra `anterior`.
+ *
+ * `null` cuando no hay de dónde calcularlo: el mes anterior en 0 no sirve
+ * de base (0 → 500 no es un crecimiento del … %, es infinito). Sí devuelve
+ * 0 si los dos meses valen lo mismo, que es «no creció» y no «sin datos».
+ */
+export function crecimiento(anterior: number, actual: number): number | null {
+  if (!Number.isFinite(anterior) || !Number.isFinite(actual)) return null
+  if (anterior < 0 || actual < 0) return null
+  if (anterior === 0) return actual === 0 ? 0 : null
+  return ((actual - anterior) / anterior) * 100
+}
+
+/** Lo que devuelve el cálculo de un punto de crecimiento. */
+export interface ResultadoCrecimiento {
+  /** El crecimiento mes actual contra mes anterior; null = sin base. */
+  crecimiento: number | null
+  /** El % que se declara, de 0 a 100; null = no se pudo calcular. */
+  porcentaje: number | null
+  /** El mensaje que se avisa al guardar o al fallar. */
+  resumen: string
+}
+
+/**
+ * El % de un punto de crecimiento.
+ *
+ * `crecimiento_min` es el objetivo del punto (5, 3…) y sale de la columna
+ * `crecimiento_min` de `cierre_indicador`:
+ *
+ *  - `> 0` → `crecimiento ÷ crecimiento_min × 100`, con tope en 100 y piso
+ *    en 0: un crecimiento NEGATIVO declara 0 y no un número negativo (que
+ *    `cierre_valor` no acepta).
+ *  - `= 0` → «que no baje»: aprueba con 100 todo lo que no sea negativo.
+ */
+export function porcentajeDeCrecimiento(
+  anterior: number,
+  actual: number,
+  crecimientoMin: number
+): ResultadoCrecimiento {
+  const crec = crecimiento(anterior, actual)
+  if (crec === null) {
+    const razon =
+      anterior === 0 && actual !== 0
+        ? 'el mes anterior está en 0, así que no hay base para el crecimiento'
+        : 'los dos meses tienen que ser números'
+    return { crecimiento: null, porcentaje: null, resumen: `No se pudo calcular el crecimiento: ${razon}.` }
+  }
+  const pct =
+    crecimientoMin <= 0
+      ? crec >= 0
+        ? 100
+        : 0
+      : Math.min(100, Math.max(0, (crec / crecimientoMin) * 100))
+  const porcentaje = redondear2(pct)
+  const signo = crec > 0 ? '+' : ''
+  const meta = crecimientoMin > 0 ? `${numeroEs(redondear2(crecimientoMin))} %` : 'que no baje'
+  const resumen =
+    crecimientoMin <= 0
+      ? `Crecimiento ${signo}${numeroEs(redondear2(crec))} % (meta: ${meta}) → ${numeroEs(porcentaje)} %.`
+      : `Crecimiento ${signo}${numeroEs(redondear2(crec))} % sobre una meta de ${meta} → ${numeroEs(porcentaje)} %.`
+  return { crecimiento: redondear2(crec), porcentaje, resumen }
+}
+
+/* --- MARCA PROPIA --------------------------------------------------------- */
+
+/** Lo que sale del cálculo de Marca propia. */
+export interface ResultadoMarcaPropia {
+  /** La deuda que venía del mes anterior (0 = ninguna). */
+  deudaAnterior: number
+  /** Lo que había que incorporar este mes: 1 del mes + la deuda. */
+  debido: number
+  /** Los SKU que sí se incorporaron. */
+  incorporados: number
+  /** Los productos que DEJARON DE EXHIBIRSE: cada uno suma 3. */
+  ausentes: number
+  /** `incorporados ÷ debido × 100`, sin pasar de 100. */
+  porcentaje: number
+  /** Lo que queda para el mes siguiente. */
+  deudaSiguiente: number
+  /** El mensaje que se avisa al guardar. */
+  resumen: string
+}
+
+/**
+ * MARCA PROPIA: cada mes se incorpora 1 SKU y el atraso se acumula.
+ *
+ *  - `debido = 1 + deuda anterior` —el SKU del mes más lo que se debía—.
+ *  - `porcentaje = incorporados ÷ debido × 100`, tope 100: incorporar de
+ *    más no premia más allá de cubrir la deuda.
+ *  - `deudaSiguiente = max(0, debido − incorporados) + ausentes × 3` —el
+ *    producto que dejó de exhibirse es una FALTA y atrasa 3 SKUs.
+ *
+ * Los tres números se reciben ya parseados; lo negativo se trata como 0,
+ * porque no se puede incorporar menos de lo que no había.
+ */
+export function marcaPropia(
+  deudaAnterior: number,
+  incorporados: number,
+  ausentes: number
+): ResultadoMarcaPropia {
+  const deuda = Math.max(0, Number.isFinite(deudaAnterior) ? deudaAnterior : 0)
+  const inc = Math.max(0, Number.isFinite(incorporados) ? incorporados : 0)
+  const aus = Math.max(0, Number.isFinite(ausentes) ? ausentes : 0)
+  const debido = 1 + deuda
+  const porcentaje = redondear2(Math.min(100, (inc / debido) * 100))
+  const deudaSiguiente = Math.max(0, debido - inc) + aus * 3
+  const faltan = Math.max(0, debido - inc)
+  const resumen =
+    `Debido ${debido} SKU (1 del mes + ${deuda} de deuda) · incorporados ${inc} → ${numeroEs(porcentaje)} %. ` +
+    `Deuda para el mes siguiente: ${deudaSiguiente}` +
+    (faltan > 0 ? ` (${faltan} sin incorporar).` : '.') +
+    (aus > 0 ? ` ${aus} producto(s) dejó de exhibirse: +${aus * 3}.` : '')
+  return { deudaAnterior: deuda, debido, incorporados: inc, ausentes: aus, porcentaje, deudaSiguiente, resumen }
+}
+
+/* --- DISEÑO Y PUBLICIDAD -------------------------------------------------- */
+
+/**
+ * El % de Diseño y publicidad: el objetivo es que NO haya imágenes
+ * subidas. Cero capturas = 100 %; con al menos una = 0 % — subir una es
+ * reportar una falla de diseño o de publicidad.
+ */
+export function porcentajeDeImagenes(cantidad: number): number {
+  return cantidad > 0 ? 0 : 100
+}
+
+/** El mensaje que se avisa al subir o quitar capturas. */
+export function resumenDeImagenes(cantidad: number): string {
+  return cantidad === 0
+    ? 'Sin capturas subidas: el punto pasa (100 %).'
+    : `${cantidad} captura(s) subida(s): el punto no pasa (0 %).`
+}
+
+/* --- EL PERÍODO ANTERIOR -------------------------------------------------- */
+
+/**
+ * `2026-12` → `2026-11` y `2026-01` → `2025-12`. Es la pieza que hace que
+ * el «mes anterior» de Acuerdos comerciales y la deuda de Marca propia se
+ * arrastren solos: el mes ACTUAL declarado en un período es el mes
+ * ANTERIOR del siguiente.
+ *
+ * Un período mal formado devuelve el mismo, para no inventar fechas.
+ */
+export function periodoAnterior(periodo: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(periodo.trim())
+  if (!m) return periodo
+  const anio = Number(m[1])
+  const mes = Number(m[2])
+  if (mes < 1 || mes > 12) return periodo
+  return mes === 1 ? `${anio - 1}-12` : `${anio}-${String(mes - 1).padStart(2, '0')}`
+}
+
+/* --- LA EVIDENCIA (lo que se guarda al declarar) --------------------------- */
+
+/** Lo que se guarda de UNA métrica de crecimiento. */
+export interface EvidenciaFila {
+  anterior: number
+  actual: number
+  crecimiento: number | null
+  porcentaje: number | null
+}
+
+/** Lo que se guarda de Marca propia. */
+export interface EvidenciaMarca {
+  deudaAnterior: number
+  debido: number
+  incorporados: number
+  ausentes: number
+  porcentaje: number
+  deudaSiguiente: number
+}
+
+/**
+ * Lo que se sube como `consulta.json` al declarar un formulario.
+ *
+ * Es la MISMA evidencia que los puntos de API: sostiene el % que se
+ * declaró, permite volver a llenar el formulario al recargar y —lo que
+ * importa en Acuerdos y Marca propia— guarda el mes ACTUAL y la deuda, que
+ * son los que arrastran al período siguiente.
+ */
+export interface EvidenciaFormulario {
+  /** Qué formulario la guardó: decide qué campos trae. */
+  tipo: 'crecimiento' | 'marca_propia'
+  periodo: string
+  /** Los de crecimiento: una fila por indicador del grupo. */
+  filas?: Record<string, EvidenciaFila>
+  /** El de Marca propia. */
+  marca?: EvidenciaMarca
+}
+
+/**
+ * Lee la evidencia guardada. Devuelve null si el archivo no lo es —un
+ * JSON de otra cosa, o un archivo a medias—, para que quien restaura lo
+ * salte en vez de romper la pantalla.
+ */
+export function parsearEvidencia(texto: string): EvidenciaFormulario | null {
+  let crudo: unknown
+  try {
+    crudo = JSON.parse(texto)
+  } catch {
+    return null
+  }
+  if (typeof crudo !== 'object' || crudo === null) return null
+  const e = crudo as Record<string, unknown>
+  if (e.tipo !== 'crecimiento' && e.tipo !== 'marca_propia') return null
+  if (typeof e.periodo !== 'string') return null
+  if (e.tipo === 'crecimiento') {
+    if (typeof e.filas !== 'object' || e.filas === null) return null
+    return { tipo: 'crecimiento', periodo: e.periodo, filas: e.filas as Record<string, EvidenciaFila> }
+  }
+  if (typeof e.marca !== 'object' || e.marca === null) return null
+  return { tipo: 'marca_propia', periodo: e.periodo, marca: e.marca as EvidenciaMarca }
+}

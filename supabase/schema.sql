@@ -6060,14 +6060,28 @@ alter table public.cierre_indicador add column if not exists sku_departamento te
 -- evaluación y promedia. `modulo`/`item` siguen mandando para el punto
 -- de un solo módulo (el de CENDIS), así que los dos caminos conviven.
 alter table public.cierre_indicador add column if not exists modulos text[];
+-- CRECIMIENTO MÍNIMO MENSUAL de los puntos que se declaran con un
+-- FORMULARIO de crecimiento (Redes sociales y Acuerdos comerciales): el %
+-- que se declara es `crecimiento ÷ crecimiento_min × 100` con tope en 100,
+-- así que el `objetivo` sigue siendo el de siempre (100) y ESTE número es
+-- el que hay que alcanzar —5 % de crecimiento, 3 % …. `0` significa «que no
+-- baje» (Recaudación: aprueba todo crecimiento que no sea negativo) y
+-- `null` = no aplica, para los puntos que no miden crecimiento (Marca
+-- propia y Diseño y publicidad).
+alter table public.cierre_indicador add column if not exists crecimiento_min numeric(5,2)
+  check (crecimiento_min is null or crecimiento_min >= 0);
 -- DE DÓNDE SALE EL NÚMERO. `MANUAL` es el punto que se declara tecleando el
 -- % —sin CSV ni evaluación detrás—, como Rentabilidad de Importados. `API`
 -- es el de Talento Humano: sale de consultarla, no de importar un archivo
 -- (antes eran `EXCEL`, y acá se migra cualquier fila que todavía lo traiga,
 -- ANTES de rehacer el check — si no, el `add constraint` fallaría con un
--- 23514 sobre las filas viejas). `EXCEL` volvió para los dos puntos de
--- Compras que cruzan el Excel de Órdenes de compra con el reporte de
--- despachos. El `check` de la columna no lo toca `create table if not
+-- 23514 sobre las filas viejas; el `where` va acotado a Talento Humano para
+-- no arrastrar puntos de otros departamentos). `EXCEL` volvió para los dos
+-- puntos de Compras que cruzan el Excel de Órdenes de compra con el reporte
+-- de despachos, y `FORMULARIO` es el de Mercadeo: el % sale de un
+-- formulario en la pantalla (mes anterior contra mes actual, SKUs de marca
+-- propia, capturas subidas) y no de un archivo ni de una API. El `check` de
+-- la columna no lo toca `create table if not
 -- exists` en una tabla ya creada, así que se rehace con drop + add (el
 -- patrón de siempre).
 update public.cierre_indicador
@@ -6075,7 +6089,7 @@ update public.cierre_indicador
  where fuente = 'EXCEL' and departamento = 'Talento Humano';
 alter table public.cierre_indicador drop constraint if exists cierre_indicador_fuente_check;
 alter table public.cierre_indicador add constraint cierre_indicador_fuente_check
-  check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'EXCEL', 'API'));
+  check (fuente in ('EVALUACION', 'CSV', 'MANUAL', 'EXCEL', 'API', 'FORMULARIO'));
 
 create table if not exists public.cierre (
   id uuid primary key default gen_random_uuid(),
@@ -6535,6 +6549,48 @@ values
   ('Compras', 'oc_abiertas', 'Órdenes de compra abiertas', 'EXCEL', 0, 100, 7),
   ('Compras', 'oc_no_programadas', 'Órdenes de compra no programadas', 'EXCEL', 0, 100, 8),
   ('Compras', 'pagos_factura', 'Pagos según factura', 'MANUAL', 0, 100, 9)
+on conflict (departamento, clave) do nothing;
+
+-- ============================================================================
+-- MERCADEO: DIEZ INDICADORES
+--
+-- El quinto departamento de cierre. NUEVE están activos y el décimo —SERVICIO
+-- DE DELIVERY— va INACTIVO hasta que llegue el formato de la meta: sin él no
+-- hay de dónde sacar el %, y un punto sin archivo sólo estorbaría al cerrar.
+-- Ojo con la cuenta: los activos suman 82, así que hasta que Delivery se
+-- active el Líder puede repartir el peso que falta desde «Pesos y objetivos».
+--
+-- · REDES SOCIALES (CINCO): Cuentas alcanzadas, Interacciones, Likes, Nuevos
+--   seguidores y Juega y gana. Cada uno es su INDICADOR —cada métrica aprueba
+--   o no por separado— y los cinco se declaran con el MISMO formulario: dos
+--   columnas, mes anterior y mes actual, y un crecimiento del 5 % mensual.
+-- · ACUERDOS COMERCIALES (DOS): Negociación (crece 3 % mensual) y
+--   Recaudación (que no baje: `crecimiento_min = 0`). También mes anterior
+--   contra mes actual, y el mes ACTUAL declarado se vuelve el mes ANTERIOR
+--   del período siguiente — la primera vez se carga a mano.
+-- · MARCA PROPIA: un campo con los SKU incorporados del mes. La deuda es
+--   `1 + la del mes anterior`, y cada producto que deje de exhibirse suma 3.
+-- · DISEÑO Y PUBLICIDAD: se suben capturas y el punto pasa con CERO.
+--
+-- `objetivo` queda en 100 en los seis puntos de crecimiento: el % que se
+-- declara ya viene escalado contra `crecimiento_min`, así que llegar al
+-- objetivo es llegar al crecimiento pedido.
+--
+-- Los pesos son un EJEMPLO que el Líder ajusta desde «Pesos y objetivos».
+-- `on conflict do nothing` deja lo que ya esté cargado.
+-- ============================================================================
+insert into public.cierre_indicador (departamento, clave, nombre, fuente, peso, objetivo, crecimiento_min, orden, activo)
+values
+  ('Mercadeo', 'redes_cuentas', 'Redes sociales · Cuentas alcanzadas', 'FORMULARIO', 8, 100, 5, 1, true),
+  ('Mercadeo', 'redes_interacciones', 'Redes sociales · Interacciones', 'FORMULARIO', 8, 100, 5, 2, true),
+  ('Mercadeo', 'redes_likes', 'Redes sociales · Likes', 'FORMULARIO', 8, 100, 5, 3, true),
+  ('Mercadeo', 'redes_seguidores', 'Redes sociales · Nuevos seguidores', 'FORMULARIO', 8, 100, 5, 4, true),
+  ('Mercadeo', 'redes_juega_gana', 'Redes sociales · Juega y gana', 'FORMULARIO', 8, 100, 5, 5, true),
+  ('Mercadeo', 'acuerdos_negociacion', 'Acuerdos comerciales · Negociación', 'FORMULARIO', 10, 100, 3, 6, true),
+  ('Mercadeo', 'acuerdos_recaudacion', 'Acuerdos comerciales · Recaudación', 'FORMULARIO', 10, 100, 0, 7, true),
+  ('Mercadeo', 'marca_propia', 'Marca propia', 'FORMULARIO', 12, 100, null, 8, true),
+  ('Mercadeo', 'diseno_publicidad', 'Diseño y publicidad', 'FORMULARIO', 10, 100, null, 9, true),
+  ('Mercadeo', 'delivery', 'Servicio de Delivery', 'CSV', 18, 100, null, 10, false)
 on conflict (departamento, clave) do nothing;
 
 -- LOS PROMEDIOS DEL PERÍODO: para cada indicador que tenga módulo e ítem
