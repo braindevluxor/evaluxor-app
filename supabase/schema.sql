@@ -9177,6 +9177,47 @@ alter table public.helpdesk_ticket add constraint helpdesk_ticket_categoria_chec
     'Sistema / ERP', 'Accesos y Cuentas', 'Hardware / PC'
   ));
 
+-- SUCURSALES MÚLTIPLES: un caso puede tocar UNA, VARIAS, TODAS o
+-- NINGUNA tienda. Se guardan los IDS (para el dato y los cruces) y los
+-- NOMBRES (denormalizados, como siempre en este bloque: es lo que pinta
+-- la lista y la gráfica). Las columnas VIEJAS (`sucursal_id` /
+-- `sucursal_nombre`) se quedan por el histórico y sólo se respaldan hacia
+-- las nuevas las filas que todavía no las tienen — así un repegado no
+-- pisa una selección hecha después.
+alter table public.helpdesk_ticket
+  add column if not exists sucursal_ids uuid[] not null default '{}',
+  add column if not exists sucursales_nombres text[] not null default '{}';
+
+update public.helpdesk_ticket
+   set sucursal_ids = case when sucursal_id is null then '{}'::uuid[] else array[sucursal_id] end,
+       sucursales_nombres = case when coalesce(sucursal_nombre, '') = '' then '{}'::text[] else array[sucursal_nombre] end
+ where cardinality(sucursales_nombres) = 0;
+
+-- SUBCATEGORÍAS: las crean los DEVs desde el mismo formulario de casos,
+-- bajo una de las TRES categorías. Sólo agrupa —la validez de la
+-- categoría del caso la decide el check de `categoria`, de arriba—.
+create table if not exists public.helpdesk_subcategoria (
+  id uuid primary key default gen_random_uuid(),
+  categoria text not null,
+  nombre text not null check (length(trim(nombre)) > 0),
+  created_at timestamptz not null default now(),
+  unique (categoria, nombre)
+);
+
+-- En el caso: id (para que un renombrar se note en sus casos) + nombre
+-- denormalizado (es lo que pinta la lista), igual que la sucursal.
+alter table public.helpdesk_ticket
+  add column if not exists subcategoria_id uuid references public.helpdesk_subcategoria(id) on delete set null,
+  add column if not exists subcategoria_nombre text not null default '';
+
+-- El catálogo: lo lee y lo escribe SÓLO el equipo Dev (mismo par del resto
+-- del tablero); anon ni siquiera lo lista.
+alter table public.helpdesk_subcategoria enable row level security;
+drop policy if exists helpdesk_subcategoria_gestion on public.helpdesk_subcategoria;
+create policy helpdesk_subcategoria_gestion on public.helpdesk_subcategoria
+  for all to authenticated using (public.es_equipo_dev()) with check (public.es_equipo_dev());
+revoke all on public.helpdesk_subcategoria from anon;
+
 -- RLS: las MISMAS dos cerraduras del resto del tablero.
 alter table public.dev_proyecto enable row level security;
 alter table public.dev_hito enable row level security;

@@ -8,6 +8,9 @@ import {
   listarMensajesHelpdesk,
   crearTicketHelpdesk,
   borrarTicketHelpdesk,
+  listarSubcategorias,
+  agregarSubcategoria,
+  type SubcategoriaHelpdesk,
   enviarMensajeHelpdesk,
   actualizarTicketHelpdesk,
   listarCandidatosHelpdesk,
@@ -48,6 +51,7 @@ import {
   Printer,
   KeyRound,
   ChevronRight,
+  ChevronDown,
   Paperclip,
   Lock,
   Sparkles,
@@ -102,6 +106,84 @@ function vistaDeRutaAyuda(ruta: string): 'dashboard' | 'proyectos' | 'tickets' {
   if (ruta.endsWith('/proyectos')) return 'proyectos';
   if (ruta.endsWith('/casos')) return 'tickets';
   return 'dashboard';
+}
+
+/**
+ * El caso coincide con la SELECCIÓN de sucursales (vacío = TODAS): con
+ * selección, el caso tiene que tocar alguna de las elegidas —los casos
+ * INTERNOS (sin sucursal) sólo si se pidió «Sin sucursal»—.
+ */
+function coincideSucursales(ticket: TicketHelpdesk, filtro: string[]): boolean {
+  if (filtro.length === 0) return true;
+  if (ticket.sucursalesNombres.length === 0) return filtro.includes('');
+  return ticket.sucursalesNombres.some((s) => filtro.includes(s));
+}
+
+/**
+ * Filtro de sucursales MÚLTIPLE (el de la barra de la consola): una
+ * casilla por tienda + «Sin sucursal» (los casos internos), con «Todas»
+ * para limpiar. El botón resume: «Todas las sucursales» o «n
+ * seleccionadas». Estado vacío = TODAS.
+ */
+function FiltroSucursales({
+  sucursales,
+  seleccion,
+  onCambio,
+}: {
+  sucursales: string[];
+  seleccion: string[];
+  onCambio: (s: string[]) => void;
+}) {
+  const todas = seleccion.length === 0;
+  const alternar = (v: string) =>
+    onCambio(seleccion.includes(v) ? seleccion.filter((x) => x !== v) : [...seleccion, v]);
+  return (
+    <details className="relative">
+      <summary
+        className="inline-flex h-9 cursor-pointer list-none items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+        aria-label="Filtrar por sucursales"
+      >
+        <Store className="h-4 w-4 shrink-0 text-primary-700" />
+        {todas ? 'Todas las sucursales' : `${seleccion.length} seleccionadas`}
+        <ChevronDown className="h-3.5 w-3.5" />
+      </summary>
+      <div className="absolute right-0 z-30 mt-1 w-64 rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
+        <button
+          type="button"
+          onClick={() => onCambio([])}
+          className="w-full rounded-lg px-2 py-1.5 text-left text-xs font-bold text-primary-700 hover:bg-primary-50"
+        >
+          Todas (limpiar)
+        </button>
+        <label className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+          <input
+            type="checkbox"
+            checked={seleccion.includes('')}
+            onChange={() => alternar('')}
+            className="h-4 w-4 rounded accent-primary"
+          />
+          Sin sucursal (casos internos)
+        </label>
+        <div className="my-1 border-t border-slate-100" />
+        <div className="max-h-56 overflow-y-auto">
+          {sucursales.map((s) => (
+            <label
+              key={s}
+              className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <input
+                type="checkbox"
+                checked={seleccion.includes(s)}
+                onChange={() => alternar(s)}
+                className="h-4 w-4 rounded accent-primary"
+              />
+              <span className="truncate">{s}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+    </details>
+  );
 }
 
 // ============================================================================
@@ -238,19 +320,22 @@ export function HelpdeskPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('Todos');
   const [priorityFilter, setPriorityFilter] = useState('Todas');
-  const [branchFilter, setBranchFilter] = useState('Todas');
+  /** Las sucursales del FILTRO (una, varias, «sin sucursal»); vacío = TODAS. */
+  const [sucursalesFiltro, setSucursalesFiltro] = useState<string[]>([]);
   const [techFilter, setTechFilter] = useState('Todos');
-
-  // Sucursal conectada cuando está en modo Sucursal
-  const [activeBranchFilter, setActiveBranchFilter] = useState('Todas las Sucursales');
 
   // Modal de creación de nuevo caso
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newDescription, setNewDescription] = useState('');
-  const [newBranch, setNewBranch] = useState('');
+  /** Las sucursales del caso nuevo: UNA, VARIAS, TODAS o NINGUNA. */
+  const [newSucursales, setNewSucursales] = useState<string[]>([]);
   const [newReporter, setNewReporter] = useState('');
   const [newCategory, setNewCategory] = useState(CATEGORIES[0]);
+  /** La subcategoría elegida ('' = sin subcategoría) y el texto para CREAR. */
+  const [newSubcategoriaId, setNewSubcategoriaId] = useState('');
+  const [nuevaSubcategoria, setNuevaSubcategoria] = useState('');
+  const [subcategorias, setSubcategorias] = useState<SubcategoriaHelpdesk[]>([]);
   const [newPriority, setNewPriority] = useState('Media');
   const [newAssignTo, setNewAssignTo] = useState('');
   /** El proyecto al que cuelga la solicitud (opcional, '' = sin proyecto). */
@@ -302,10 +387,11 @@ export function HelpdeskPage() {
         const suc = await sucursalesPublicas();
         if (!vivo) return;
         setSucursales(suc);
-        // El modal nace con la SUCURSAL DEL QUE REPORTA (la del perfil) y
-        // con su nombre: así no se cuelga un caso en la sucursal equivocada.
+        // El modal nace con la SUCURSAL DEL QUE REPORTA (la del perfil):
+        // así no se cuelga un caso en la sucursal equivocada. Las demás
+        // quedan disponibles para agregar (una, varias o todas).
         const mia = suc.find((s) => s.id === profile?.sucursal_id);
-        setNewBranch((actual) => actual || mia?.nombre || suc[0]?.nombre || '');
+        setNewSucursales((actual) => actual.length ? actual : mia ? [mia.nombre] : []);
         setNewReporter((actual) => actual || profile?.nombre || '');
       } catch (e) {
         aviso('No se pudieron cargar las sucursales', e);
@@ -335,7 +421,18 @@ export function HelpdeskPage() {
       }
     })();
 
-    // 4) Los PROYECTOS y el selector de responsable (submenú Proyectos).
+    // 4) El CATÁLOGO DE SUBCATEGORÍAS: alimenta el selector del modal de
+    //    alta y el atajo para crear una nueva.
+    void (async () => {
+      try {
+        const sub = await listarSubcategorias();
+        if (vivo) setSubcategorias(sub);
+      } catch (e) {
+        aviso('No se pudieron cargar las subcategorías', e);
+      }
+    })();
+
+    // 5) Los PROYECTOS y el selector de responsable (submenú Proyectos).
     void (async () => {
       try {
         const [proy, resp] = await Promise.all([listarProyectos(), responsablesDev()]);
@@ -398,12 +495,10 @@ export function HelpdeskPage() {
   // Lista filtrada de casos para la vista de Casos / Tickets
   const filteredTickets = useMemo(() => {
     return tickets.filter((ticket) => {
-      if (role === 'branch' && activeBranchFilter !== 'Todas las Sucursales') {
-        if (ticket.branch !== activeBranchFilter) return false;
-      }
-      if (role === 'it' && branchFilter !== 'Todas' && ticket.branch !== branchFilter) {
-        return false;
-      }
+      // SUCURSALES: vacío = TODAS; con selección, el caso tiene que tocar
+      // alguna de las elegidas —los internos sólo si se pidió «Sin
+      // sucursal»—.
+      if (!coincideSucursales(ticket, sucursalesFiltro)) return false;
       if (statusFilter !== 'Todos' && ticket.status !== statusFilter) {
         return false;
       }
@@ -427,8 +522,7 @@ export function HelpdeskPage() {
   }, [
     tickets,
     role,
-    activeBranchFilter,
-    branchFilter,
+    sucursalesFiltro,
     statusFilter,
     priorityFilter,
     techFilter,
@@ -636,25 +730,46 @@ export function HelpdeskPage() {
     e.preventDefault();
     if (!newTitle.trim() || !newDescription.trim()) return;
 
-    // La sucursal es la DEL USUARIO: con la del perfil no se lee el
-    // selector, aunque el estado conserve un valor viejo.
-    const rama = sucursalBloqueada ? sucursalPropia : newBranch;
-    const sucursal = sucursales.find((s) => s.nombre === rama);
-    const nombreSucursal = sucursal?.nombre ?? rama;
-    const reporter = newReporter.trim() || `Encargado ${nombreSucursal.replace('Sucursal ', '')}`;
+    // Las sucursales del caso: UNA, VARIAS, TODAS o NINGUNA (vacío =
+    // interno). Con perfil de sucursal, la única posible es la propia.
+    const elegidas = sucursalBloqueada ? [sucursalPropia] : newSucursales;
+    const listaSucursales = elegidas
+      .map((nombre) => ({ nombre, id: sucursales.find((s) => s.nombre === nombre)?.id ?? null }))
+      .filter((s) => s.nombre);
+    const nombreSucursal = listaSucursales[0]?.nombre ?? '';
+    const reporter =
+      newReporter.trim() ||
+      `Encargado ${(nombreSucursal || 'Equipo Dev').replace('Sucursal ', '')}`;
     const assignedTech =
       puedeAdministrarTecnicos && newAssignTo
         ? atendedores.find((t) => t.id === newAssignTo) ?? null
         : null;
 
+    // La SUBCATEGORÍA: si tipearon una nueva, primero se crea en el
+    // catálogo (mismo criterio de categoría) y se usa recién creada.
+    let subcategoria = subcategorias.find((s) => s.id === newSubcategoriaId) ?? null;
+    const textoNueva = nuevaSubcategoria.trim();
+    try {
+      if (textoNueva) subcategoria = await agregarSubcategoria(newCategory, textoNueva);
+    } catch {
+      showToast(`Ya existe «${textoNueva}» en ${newCategory}; se usa la existente.`);
+      subcategoria = subcategorias.find(
+        (s) => s.categoria === newCategory && s.nombre.toLowerCase() === textoNueva.toLowerCase()
+      ) ?? null;
+    }
+
     try {
       const creado = await crearTicketHelpdesk({
         titulo: newTitle.trim(),
         descripcion: newDescription.trim(),
-        sucursalId: sucursal?.id ?? null,
+        sucursalId: listaSucursales[0]?.id ?? null,
         sucursalNombre: nombreSucursal,
+        sucursalesIds: listaSucursales.map((s) => s.id).filter((id): id is string => Boolean(id)),
+        sucursalesNombres: listaSucursales.map((s) => s.nombre),
         reporterName: reporter,
         categoria: newCategory,
+        subcategoriaId: subcategoria?.id ?? null,
+        subcategoriaNombre: subcategoria?.nombre ?? '',
         prioridad: newPriority as PrioridadHelpdesk,
         proyectoId: newProyecto || null,
       });
@@ -698,6 +813,9 @@ export function HelpdeskPage() {
 
       setNewTitle('');
       setNewDescription('');
+      setNewSucursales([]);
+      setNewSubcategoriaId('');
+      setNuevaSubcategoria('');
       setNewReporter('');
       setNewAssignTo('');
       setNewProyecto('');
@@ -936,7 +1054,7 @@ export function HelpdeskPage() {
     setSearchQuery('');
     setStatusFilter('Todos');
     setPriorityFilter('Todas');
-    setBranchFilter('Todas');
+    setSucursalesFiltro([]);
     setTechFilter('Todos');
   };
 
@@ -961,22 +1079,8 @@ export function HelpdeskPage() {
           y el alta. */}
       <PortalCabecera>
 
-        {/* El filtro por sucursal es del rol que reporta: el TI ve todo. */}
-        {role === 'branch' ? (
-          <select
-            value={activeBranchFilter}
-            onChange={(e) => setActiveBranchFilter(e.target.value)}
-            aria-label="Filtrar por sucursal"
-            className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 focus:border-primary focus:outline-none cursor-pointer"
-          >
-            <option value="Todas las Sucursales">Todas las sucursales</option>
-            {sucursalesNombres.map((b) => (
-              <option key={b} value={b}>
-                {b}
-              </option>
-            ))}
-          </select>
-        ) : null}
+      {/* El filtro por sucursal MÚLTIPLE vive en la barra de filtros de
+          la lista de casos (una, varias, todas o «sin sucursal»). */}
 
         <button
           type="button"
@@ -1408,41 +1512,34 @@ export function HelpdeskPage() {
                     ))}
                   </select>
 
-                  {role === 'it' && (
-                    <>
-                      <select
-                        value={branchFilter}
-                        onChange={(e) => setBranchFilter(e.target.value)}
-                        className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-primary cursor-pointer"
-                      >
-                        <option value="Todas">Sucursal: Todas</option>
-                        {sucursalesNombres.map((b) => (
-                          <option key={b} value={b}>
-                            {b}
-                          </option>
-                        ))}
-                      </select>
+                  {/* SUCURSALES MÚLTIPLES: una, varias, todas o ninguna
+                      («Sin sucursal» = casos internos del equipo Dev). */}
+                  <FiltroSucursales
+                    sucursales={sucursalesNombres}
+                    seleccion={sucursalesFiltro}
+                    onCambio={setSucursalesFiltro}
+                  />
 
-                      <select
-                        value={techFilter}
-                        onChange={(e) => setTechFilter(e.target.value)}
-                        className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-primary cursor-pointer"
-                      >
-                        <option value="Todos">Técnico: Todos</option>
-                        <option value="unassigned">Sin asignar</option>
-                        {atendedores.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.name}
-                          </option>
-                        ))}
-                      </select>
-                    </>
+                  {role === 'it' && (
+                    <select
+                      value={techFilter}
+                      onChange={(e) => setTechFilter(e.target.value)}
+                      className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-primary cursor-pointer"
+                    >
+                      <option value="Todos">Técnico: Todos</option>
+                      <option value="unassigned">Sin asignar</option>
+                      {atendedores.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
                   )}
 
                   {(searchQuery ||
                     statusFilter !== 'Todos' ||
                     priorityFilter !== 'Todas' ||
-                    branchFilter !== 'Todas' ||
+                    sucursalesFiltro.length > 0 ||
                     techFilter !== 'Todos') && (
                     <button
                       type="button"
@@ -1955,10 +2052,14 @@ export function HelpdeskPage() {
                     </h4>
 
                     <div className="space-y-2.5 text-xs sm:text-sm">
-                      <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
-                        <span className="text-slate-500">Sucursal</span>
-                        <span className="font-bold text-slate-900">
-                          {selectedTicket.branch}
+                      <div className="flex items-start justify-between gap-3 py-1.5 border-b border-slate-100">
+                        <span className="text-slate-500 shrink-0">Sucursales</span>
+                        {/* Una, varias, todas o ninguna («Sin sucursal» =
+                            caso interno del equipo Dev). */}
+                        <span className="font-bold text-slate-900 text-right">
+                          {selectedTicket.sucursalesNombres.length
+                            ? selectedTicket.sucursalesNombres.join(' · ')
+                            : 'Sin sucursal'}
                         </span>
                       </div>
                       <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
@@ -1974,6 +2075,14 @@ export function HelpdeskPage() {
                           {selectedTicket.category}
                         </span>
                       </div>
+                      {selectedTicket.subcategoriaNombre ? (
+                        <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
+                          <span className="text-slate-500">Subcategoría</span>
+                          <span className="font-semibold text-slate-800">
+                            {selectedTicket.subcategoriaNombre}
+                          </span>
+                        </div>
+                      ) : null}
                       <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
                         <span className="text-slate-500">Creado</span>
                         <span className="text-slate-700 font-medium">
@@ -2029,11 +2138,10 @@ export function HelpdeskPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Sucursal
+                    Sucursales
                   </label>
-                  {/* La sucursal es opcional: los casos internos del equipo
-                      Dev van sin tienda; si el perfil tiene una, se muestra
-                      como dato y no se puede cambiar. */}
+                  {/* UNA, VARIAS, TODAS o NINGUNA: con perfil de sucursal
+                      sólo puede ser la propia (se muestra como dato). */}
                   {sucursalBloqueada ? (
                     <div className="w-full bg-primary-50 border border-primary-200 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold text-primary-900 flex items-center gap-2">
                       <Store className="w-4 h-4 shrink-0 text-primary" />
@@ -2043,18 +2151,48 @@ export function HelpdeskPage() {
                       </span>
                     </div>
                   ) : (
-                    <select
-                      value={newBranch}
-                      onChange={(e) => setNewBranch(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium focus:bg-white focus:outline-none focus:border-primary"
-                    >
-                      <option value="">Sin sucursal (caso interno)</option>
+                    <div className="max-h-40 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-1.5 space-y-0.5">
+                      <label className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-bold text-primary-700 hover:bg-primary-50">
+                        <input
+                          type="checkbox"
+                          checked={newSucursales.length === 0}
+                          onChange={() => setNewSucursales([])}
+                          className="h-4 w-4 rounded accent-primary"
+                        />
+                        Ninguna (caso interno)
+                      </label>
+                      <label className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-white">
+                        <input
+                          type="checkbox"
+                          checked={
+                            newSucursales.length > 0 &&
+                            newSucursales.length === sucursalesNombres.length
+                          }
+                          onChange={() => setNewSucursales([...sucursalesNombres])}
+                          className="h-4 w-4 rounded accent-primary"
+                        />
+                        Todas las sucursales
+                      </label>
+                      <div className="border-t border-slate-200 my-1" />
                       {sucursalesNombres.map((b) => (
-                        <option key={b} value={b}>
-                          {b}
-                        </option>
+                        <label
+                          key={b}
+                          className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-white"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={newSucursales.includes(b)}
+                            onChange={() =>
+                              setNewSucursales((prev) =>
+                                prev.includes(b) ? prev.filter((x) => x !== b) : [...prev, b]
+                              )
+                            }
+                            className="h-4 w-4 rounded accent-primary"
+                          />
+                          <span className="truncate">{b}</span>
+                        </label>
                       ))}
-                    </select>
+                    </div>
                   )}
                 </div>
 
@@ -2147,6 +2285,44 @@ export function HelpdeskPage() {
                   </select>
                 </div>
               )}
+
+              {/* SUBCATEGORÍA: las que ya existen bajo la categoría
+                  elegida + el atajo para CREAR una nueva ahí mismo (van al
+                  catálogo de todos; lo puede hacer cualquier Dev). */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Subcategoría
+                  </label>
+                  <select
+                    value={newSubcategoriaId}
+                    onChange={(e) => setNewSubcategoriaId(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium focus:bg-white focus:outline-none focus:border-primary"
+                  >
+                    <option value="">Sin subcategoría</option>
+                    {subcategorias
+                      .filter((s) => s.categoria === newCategory)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.nombre}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    …o crear una en «{newCategory}»
+                  </label>
+                  <input
+                    type="text"
+                    value={nuevaSubcategoria}
+                    onChange={(e) => setNuevaSubcategoria(e.target.value)}
+                    placeholder="Ej. Reimpresión de comprobantes"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm focus:bg-white focus:outline-none focus:border-primary"
+                  />
+                </div>
+              </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">

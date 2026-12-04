@@ -46,10 +46,14 @@ export interface TicketHelpdesk {
   id: string
   title: string
   description: string
-  /** Nombre de la sucursal que reporta (denormalizado al crear). */
+  /** Las sucursales que toca el caso (puede ser UNA, VARIAS, TODAS o NINGUNA). */
+  sucursalesNombres: string[]
+  /** Nombre de la sucursal único, para etiquetas viejas; vacío = interno. */
   branch: string
   reporterName: string
   category: string
+  /** La subcategoría elegida al crear (vacío = sin subcategoría). */
+  subcategoriaNombre: string
   priority: PrioridadHelpdesk
   status: EstadoHelpdesk
   /** DNI del técnico asignado como texto (id de la lista de la pantalla). */
@@ -101,8 +105,12 @@ type FilaTicket = {
   titulo: string
   descripcion: string | null
   sucursal_nombre: string | null
+  sucursal_ids: string[] | null
+  sucursales_nombres: string[] | null
   reportado_nombre: string | null
   categoria: string
+  subcategoria_nombre: string | null
+  subcategoria_id: string | null
   prioridad: PrioridadHelpdesk
   estado: EstadoHelpdesk
   tecnico_dni: number | null
@@ -125,12 +133,21 @@ type FilaMensaje = {
 }
 
 function aTicket(f: FilaTicket, messages: MensajeHelpdesk[] = []): TicketHelpdesk {
+  const sucursalesNombres = f.sucursales_nombres?.length
+    ? f.sucursales_nombres
+    : f.sucursal_nombre
+      ? [f.sucursal_nombre]
+      : []
   return {
     id: f.codigo,
     title: f.titulo,
     description: f.descripcion ?? '',
-    branch: f.sucursal_nombre ?? 'Sin sucursal',
+    // Las sucursales, juntas para la etiqueta; el arreglo es lo que
+    // filtra y lo que cuenta la gráfica (cada tienda, una vez).
+    branch: sucursalesNombres.join(' · ') || 'Sin sucursal',
+    sucursalesNombres,
     proyectoId: f.proyecto_id,
+    subcategoriaNombre: f.subcategoria_nombre ?? '',
     reporterName: f.reportado_nombre ?? '',
     category: f.categoria,
     priority: f.prioridad,
@@ -156,7 +173,7 @@ function aMensaje(f: FilaMensaje): MensajeHelpdesk {
 }
 
 const COLS_TICKET =
-  'codigo, titulo, descripcion, sucursal_nombre, reportado_nombre, categoria, prioridad, estado, tecnico_dni, tecnico_usuario, resolucion_minutos, proyecto_id, created_at, updated_at'
+  'codigo, titulo, descripcion, sucursal_nombre, sucursales_nombres, reportado_nombre, categoria, subcategoria_nombre, subcategoria_id, prioridad, estado, tecnico_dni, tecnico_usuario, resolucion_minutos, proyecto_id, created_at, updated_at'
 
 /** Todos los casos, del más reciente al más viejo (como los pinta la lista). */
 export async function listarTicketsHelpdesk(): Promise<TicketHelpdesk[]> {
@@ -187,12 +204,20 @@ export async function listarMensajesHelpdesk(codigo: string): Promise<MensajeHel
 export async function crearTicketHelpdesk(datos: {
   titulo: string
   descripcion: string
+  /** La primera sucursal (el campo viejo, para el histórico). */
   sucursalId: string | null
   sucursalNombre: string
+  /** TODAS las sucursales que toca el caso (una, varias, todas o ninguna). */
+  sucursalesIds: string[]
+  sucursalesNombres: string[]
   reporterName: string
   categoria: string
-  prioridad: PrioridadHelpdesk
+  /** La subcategoría elegida (opcional). */
+  subcategoriaId?: string | null
+  subcategoriaNombre?: string
+  /** El proyecto al que cuelga (opcional). */
   proyectoId?: string | null
+  prioridad: PrioridadHelpdesk
 }): Promise<TicketHelpdesk> {
   const usuario = (await supabase.auth.getUser()).data.user
   const { data, error } = await supabase
@@ -202,9 +227,13 @@ export async function crearTicketHelpdesk(datos: {
       descripcion: datos.descripcion,
       sucursal_id: datos.sucursalId,
       sucursal_nombre: datos.sucursalNombre,
+      sucursal_ids: datos.sucursalesIds,
+      sucursales_nombres: datos.sucursalesNombres,
       reportado_por: usuario?.id ?? null,
       reportado_nombre: datos.reporterName,
       categoria: datos.categoria,
+      subcategoria_id: datos.subcategoriaId ?? null,
+      subcategoria_nombre: datos.subcategoriaNombre ?? '',
       prioridad: datos.prioridad,
       proyecto_id: datos.proyectoId ?? null
     })
@@ -216,7 +245,7 @@ export async function crearTicketHelpdesk(datos: {
     id: `local-${Date.now()}`,
     // Con sucursal el caso viene de la tienda (globo `branch`); sin ella
     // es una solicitud interna del equipo Dev (globo `it`).
-    senderType: datos.sucursalNombre ? 'branch' : 'it',
+    senderType: datos.sucursalesNombres.length ? 'branch' : 'it',
     senderName: `${datos.reporterName} (${datos.sucursalNombre})`,
     text: datos.descripcion,
     timestamp: new Date().toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' })
@@ -393,5 +422,49 @@ export async function agregarTecnicoHelpdesk(t: {
 /** Saca un técnico del equipo (los casos viejos conservan su nombre). */
 export async function quitarTecnicoHelpdesk(dni: number): Promise<void> {
   const { error } = await supabase.from('helpdesk_tecnico').delete().eq('dni', dni)
+  if (error) throw error
+}
+
+/* --- SUBCATEGORÍAS (las crean los Devs) ------------------------------- */
+
+/** Una subcategoría del catálogo, bajo una de las TRES categorías. */
+export interface SubcategoriaHelpdesk {
+  id: string
+  categoria: string
+  nombre: string
+}
+
+/** El catálogo entero, ordenado por categoría y nombre. */
+export async function listarSubcategorias(): Promise<SubcategoriaHelpdesk[]> {
+  const { data, error } = await supabase
+    .from('helpdesk_subcategoria')
+    .select('id, categoria, nombre')
+    .order('categoria')
+    .order('nombre')
+  if (error) throw error
+  return (data ?? []) as SubcategoriaHelpdesk[]
+}
+
+/**
+ * Agrega una subcategoría a una categoría. El `unique (categoria, nombre)`
+ * es lo que evita repetidas: si ya existe, el error sube tal cual para que
+ * la pantalla lo traduzca.
+ */
+export async function agregarSubcategoria(categoria: string, nombre: string): Promise<SubcategoriaHelpdesk> {
+  const { data, error } = await supabase
+    .from('helpdesk_subcategoria')
+    .insert({ categoria, nombre: nombre.trim() })
+    .select('id, categoria, nombre')
+    .single()
+  if (error) throw error
+  return data as SubcategoriaHelpdesk
+}
+
+/**
+ * Quita una subcategoría: sus casos NO —`subcategoria_id` es
+ * `on delete set null`— conservan el nombre denormalizado.
+ */
+export async function borrarSubcategoria(id: string): Promise<void> {
+  const { error } = await supabase.from('helpdesk_subcategoria').delete().eq('id', id)
   if (error) throw error
 }

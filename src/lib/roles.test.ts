@@ -141,6 +141,16 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     // de datos lo expone y la pantalla lo usa.
     expect(datos).toContain('export async function borrarTicketHelpdesk')
     expect(ayuda).toContain('borrarTicketHelpdesk(codigo)')
+    // SUBCATEGORÍAS: el catálogo vive en la capa de datos y la pantalla
+    // lo lista en el alta — y permite CREAR una nueva sobre la marcha.
+    expect(datos).toContain('export async function listarSubcategorias')
+    expect(datos).toContain('export async function agregarSubcategoria')
+    expect(ayuda).toContain('listarSubcategorias()')
+    expect(ayuda).toContain('agregarSubcategoria(newCategory, textoNueva)')
+    // SUCURSALES MÚLTIPLES: el alta y el filtro manejan UNA, VARIAS,
+    // TODAS o ninguna — no un selector simple.
+    expect(datos).toContain('sucursalesNombres: string[]')
+    expect(ayuda).toContain('function coincideSucursales')
     // …y la identidad con la que se guarda es el USUARIO (no hay DNI).
     expect(datos).toContain('usuarioId: p.id')
     const sqlDebe = fuente('../../supabase/schema.sql')

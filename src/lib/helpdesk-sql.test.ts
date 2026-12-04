@@ -511,3 +511,136 @@ describe('helpdesk.sql · equipo Dev', () => {
     expect((luego.rows[0] as { n: number }).n).toBe(0)
   })
 })
+
+describe('helpdesk.sql · sucursales múltiples y subcategorías', () => {
+  it('un caso toca UNA, VARIAS, TODAS o NINGUNA sucursal', async () => {
+    let dos: { sucursales_nombres: string[]; sucursal_ids: string[] } | undefined
+    await conRol(DEV, async () => {
+      const insertado = await db.query<{ sucursales_nombres: string[]; sucursal_ids: string[] }>(
+        `insert into helpdesk_ticket
+           (titulo, categoria, sucursales_nombres, sucursal_ids, sucursal_nombre)
+         values ('Falla en dos tiendas', 'Sistema / ERP',
+                 array['Sucursal Las Mercedes', 'Sucursal El Bosque'],
+                 array[$1::uuid, $2::uuid], 'Sucursal Las Mercedes')
+         returning sucursales_nombres, sucursal_ids`,
+        [SUCURSAL_ID, OTRA_SUCURSAL]
+      )
+      dos = insertado.rows[0]
+    })
+    expect(dos?.sucursales_nombres).toEqual(['Sucursal Las Mercedes', 'Sucursal El Bosque'])
+    expect(dos?.sucursal_ids).toHaveLength(2)
+
+    // …y el caso INTERNO nace sin ninguna (el default), sin que el
+    // campo viejo (`sucursal_nombre`) sea obligatorio.
+    await conRol(DEV, async () => {
+      await expect(
+        db.query(
+          `insert into helpdesk_ticket (titulo, categoria) values ('Caso interno', 'Mejoras y funciones')`
+        )
+      ).resolves.toBeDefined()
+    })
+    const interno = await db.query<{ n: number; nombre: string | null }>(
+      `select cardinality(sucursales_nombres)::int as n, sucursal_nombre as nombre
+         from helpdesk_ticket where titulo = 'Caso interno'`
+    )
+    expect(interno.rows[0].n).toBe(0)
+    // `sucursal_nombre` nace vacío (columna not null default '')
+    expect(interno.rows[0].nombre ?? '').toBe('')
+  })
+
+  it('la corrida del bloque RESPALDA a las sucursales viejas (sólo las vacías)', async () => {
+    // Fila "vieja": sólo el campo único, sin las columnas nuevas.
+    await db.query(
+      `insert into helpdesk_ticket
+         (titulo, categoria, sucursal_nombre, sucursales_nombres)
+       values ('Caso de antes', 'Redes y Wi-Fi', 'Sucursal El Bosque', '{}')`
+    )
+    // NUEVA selección hecha DESPUÉS del respaldo: un repegado posterior
+    // no la pisa.
+    await db.query(
+      `insert into helpdesk_ticket
+         (titulo, categoria, sucursales_nombres)
+       values ('Caso ya elegido', 'Redes y Wi-Fi', array['Sucursal Las Mercedes'])`
+    )
+    // La corrida del bloque (es idempotente) corre el update de respaldo…
+    await db.exec(bloqueSql('helpdesk.sql'))
+    // …que llena SÓLO la fila vieja.
+    const r = await db.query<{ titulo: string; s: string[] }>(
+      `select titulo, sucursales_nombres as s from helpdesk_ticket
+        where titulo in ('Caso de antes', 'Caso ya elegido') order by titulo`
+    )
+    expect(r.rows).toEqual([
+      { titulo: 'Caso de antes', s: ['Sucursal El Bosque'] },
+      { titulo: 'Caso ya elegido', s: ['Sucursal Las Mercedes'] },
+    ])
+  })
+
+  it('los Devs crean subcategorías; la sucursal ni siquiera las lista', async () => {
+    await conRol(SUCURSAL, async () => {
+      await expect(
+        db.query(`insert into helpdesk_subcategoria (categoria, nombre) values ('Reportes y descargas', 'Nada')`)
+      ).rejects.toThrow(/row-level security/i)
+      const r = await db.query(`select count(*)::int as n from helpdesk_subcategoria`)
+      expect((r.rows[0] as { n: number }).n).toBe(0)
+    })
+    let id = ''
+    await conRol(DEV, async () => {
+      const r = await db.query<{ id: string }>(
+        `insert into helpdesk_subcategoria (categoria, nombre)
+         values ('Reportes y descargas', 'Exportación a Excel') returning id`
+      )
+      id = (r.rows[0] as { id: string }).id
+      // La repetida DENTRO de la misma categoría no entra…
+      await expect(
+        db.query(
+          `insert into helpdesk_subcategoria (categoria, nombre)
+           values ('Reportes y descargas', 'Exportación a Excel')`
+        )
+      ).rejects.toThrow(/duplicate key/i)
+      // …pero el mismo nombre en OTRA categoría sí es otra subcategoría.
+      await expect(
+        db.query(
+          `insert into helpdesk_subcategoria (categoria, nombre)
+           values ('Credenciales y permisos', 'Exportación a Excel')`
+        )
+      ).resolves.toBeDefined()
+      // El nombre no puede quedar vacío.
+      await expect(
+        db.query(`insert into helpdesk_subcategoria (categoria, nombre) values ('Mejoras y funciones', '   ')`)
+      ).rejects.toThrow(/check constraint/i)
+    })
+    await db.query(`delete from helpdesk_subcategoria where id = $1`, [id])
+  })
+
+  it('quitar la subcategoría no borra sus casos: quedan con el nombre', async () => {
+    await conRol(DEV, async () => {
+      const s = await db.query<{ id: string }>(
+        `insert into helpdesk_subcategoria (categoria, nombre)
+         values ('Mejoras y funciones', 'Botón que sobra') returning id`
+      )
+      const subId = (s.rows[0] as { id: string }).id
+      const c = await db.query<{ codigo: string }>(
+        `insert into helpdesk_ticket (titulo, categoria, subcategoria_id, subcategoria_nombre)
+         values ('Quiten el botón', 'Mejoras y funciones', $1, 'Botón que sobra')
+         returning codigo`,
+        [subId]
+      )
+      await db.query(`delete from helpdesk_subcategoria where id = $1`, [subId])
+      const r = await db.query<{ subcategoria_id: string | null; nombre: string }>(
+        `select subcategoria_id, subcategoria_nombre as nombre from helpdesk_ticket
+          where codigo = $1`,
+        [(c.rows[0] as { codigo: string }).codigo]
+      )
+      expect(r.rows[0].subcategoria_id).toBeNull()
+      expect(r.rows[0].nombre).toBe('Botón que sobra')
+    })
+  })
+
+  it('anon no ve ni crea el catálogo de subcategorías', async () => {
+    await conAnon(async () => {
+      await expect(
+        db.query(`select count(*)::int as n from helpdesk_subcategoria`)
+      ).rejects.toThrow(/permission denied/i)
+    })
+  })
+})
