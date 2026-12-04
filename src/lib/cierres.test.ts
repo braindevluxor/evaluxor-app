@@ -526,6 +526,12 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('const esFormulario = i.fuente')
     expect(pagina).toContain('<FormularioCierre')
     expect(pagina).toContain('void abrirFormulario(')
+    // UNA SOLA DECLARACIÓN POR GRUPO: con el panel abierto, los demás
+    // indicadores del grupo no se repiten en sus filas —se declara todo
+    // desde el panel, con un único botón—, salvo en modo «Pesos y
+    // objetivos», donde se listan todos para repartir el peso.
+    expect(pagina).toContain('UNA SOLA DECLARACIÓN POR GRUPO')
+    expect(pagina).toContain('!editandoPesos &&')
     expect(merc).toContain('export function porcentajeDeCrecimiento')
     expect(merc).toContain('export function marcaPropia')
     expect(merc).toContain('export function porcentajeDeImagenes')

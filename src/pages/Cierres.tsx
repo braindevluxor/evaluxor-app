@@ -1800,6 +1800,21 @@ export function CierresPage() {
                   // sociales son CINCO indicadores con UN formulario.
                   const esBajoEstaFila =
                     !!grupoForm && formularioAbierto?.grupo === grupoForm && formularioAbierto.bajo === i.clave
+                  // UNA SOLA DECLARACIÓN POR GRUPO: mientras el panel del
+                  // grupo está abierto, los demás indicadores del grupo NO
+                  // se listan —sus nombres se repetirían, una vez dentro del
+                  // panel y otra en su fila— y todo se declara desde el
+                  // panel, con un único botón «Declarar». En modo «Pesos y
+                  // objetivos» sí se listan todos, para poder repartir el
+                  // peso de cada uno.
+                  if (
+                    !editandoPesos &&
+                    !!grupoForm &&
+                    formularioAbierto?.grupo === grupoForm &&
+                    !esBajoEstaFila
+                  ) {
+                    return null
+                  }
                   const imp = importes[i.clave]
                   const prom = promedios[i.clave]
                   const sucursalesDelPeriodo = prom?.sucursales ?? []
