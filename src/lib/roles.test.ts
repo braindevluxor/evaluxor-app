@@ -137,6 +137,10 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     const datos = fuente('../lib/data/helpdesk.ts')
     expect(datos).toContain(".from('profiles')")
     expect(datos).toContain(".eq('rol', 'DEVELOPER')")
+    // Los casos se pueden ELIMINAR (dos toques, desde el detalle): la capa
+    // de datos lo expone y la pantalla lo usa.
+    expect(datos).toContain('export async function borrarTicketHelpdesk')
+    expect(ayuda).toContain('borrarTicketHelpdesk(codigo)')
     // …y la identidad con la que se guarda es el USUARIO (no hay DNI).
     expect(datos).toContain('usuarioId: p.id')
     const sqlDebe = fuente('../../supabase/schema.sql')

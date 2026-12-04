@@ -7,6 +7,7 @@ import {
   listarTicketsHelpdesk,
   listarMensajesHelpdesk,
   crearTicketHelpdesk,
+  borrarTicketHelpdesk,
   enviarMensajeHelpdesk,
   actualizarTicketHelpdesk,
   listarCandidatosHelpdesk,
@@ -57,6 +58,7 @@ import {
   Flame,
   BarChart3,
   X,
+  Trash2,
   Loader2,
 } from 'lucide-react';
 import {
@@ -224,6 +226,8 @@ export function HelpdeskPage() {
   const [tickets, setTickets] = useState<TicketHelpdesk[]>([]);
   const [cargandoCasos, setCargandoCasos] = useState(true);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  /** El caso esperando confirmación de borrado (DOS toques: es para siempre). */
+  const [confirmarBorrar, setConfirmarBorrar] = useState<string | null>(null);
 
   // Sucursales reales (la RPC pública de la carta).
   const [sucursales, setSucursales] = useState<{ id: string; nombre: string }[]>([]);
@@ -540,6 +544,26 @@ export function HelpdeskPage() {
   // ==========================================================================
 
   /**
+   * ELIMINA el caso para siempre —sus mensajes caen en cascada—, con DOS
+   * toques para no borrar por accidente. Lo permite la RLS `for all` del
+   * equipo; si era el caso abierto, se vuelve a la lista.
+   */
+  const handleBorrar = async (codigo: string) => {
+    setConfirmarBorrar(null);
+    try {
+      await borrarTicketHelpdesk(codigo);
+      setTickets((prev) => prev.filter((t) => t.id !== codigo));
+      if (selectedTicketId === codigo) {
+        setSelectedTicketId(null);
+        setActiveView(previousView || 'tickets');
+      }
+      showToast(`Caso ${codigo} eliminado`);
+    } catch {
+      showToast('No se pudo eliminar el caso.');
+    }
+  };
+
+  /**
    * PROYECTOS: cada acción recarga la pestaña entera (son pocas filas y
    * así el avance de los hitos siempre se ve fresco).
    */
@@ -587,6 +611,7 @@ export function HelpdeskPage() {
   const handleOpenTicketDetail = async (ticketId: string) => {
     setPreviousView(activeView === 'detail' ? 'tickets' : activeView);
     setSelectedTicketId(ticketId);
+    setConfirmarBorrar(null);
     setIsInternalNote(false);
     setSimulatedAttachment('');
     setActiveView('detail');
@@ -1638,6 +1663,27 @@ export function HelpdeskPage() {
                     />
                     {selectedTicket.status}
                   </span>
+                  {/* ELIMINAR: DOS toques — borra el caso y sus mensajes
+                      para siempre (los mensajes caen en cascada). */}
+                  {confirmarBorrar === selectedTicket.id ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleBorrar(selectedTicket.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-600 text-white text-xs font-bold hover:bg-red-700 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Confirmar borrado
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmarBorrar(selectedTicket.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-red-200 text-red-600 bg-white text-xs font-bold hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Eliminar
+                    </button>
+                  )}
                 </div>
               </div>
 

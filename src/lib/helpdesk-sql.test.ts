@@ -264,6 +264,28 @@ describe('helpdesk.sql · casos', () => {
       ).resolves.toBeDefined()
     })
   })
+
+  it('ELIMINAR es del equipo: el caso y sus mensajes caen en cascada; la sucursal no borra', async () => {
+    const codigo = await crearCaso('Caso que se va a borrar')
+    await conRol(DEV, async () => {
+      await db.query(
+        `insert into helpdesk_mensaje (codigo_ticket, sender_type, sender_name, texto)
+         values ($1, 'it', 'Tomás Developer', 'Prueba de chat')`,
+        [codigo]
+      )
+      const r = await db.query(`delete from helpdesk_ticket where codigo = $1 returning codigo`, [codigo])
+      expect(r.rows).toHaveLength(1)
+    })
+    // Los mensajes cayeron en cascada (no queda chat huérfano)…
+    const m = await db.query(`select count(*)::int as n from helpdesk_mensaje where codigo_ticket = $1`, [codigo])
+    expect((m.rows[0] as { n: number }).n).toBe(0)
+    // …y una sucursal no borra nada (0 filas, sin error).
+    const codigo2 = await crearCaso('Otro caso, intocable')
+    await conRol(SUCURSAL, async () => {
+      const r = await db.query(`delete from helpdesk_ticket where codigo = $1 returning codigo`, [codigo2])
+      expect(r.rows).toHaveLength(0)
+    })
+  })
 })
 
 describe('helpdesk.sql · el equipo reparte', () => {

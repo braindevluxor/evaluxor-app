@@ -308,6 +308,17 @@ export async function actualizarTicketHelpdesk(
   if (error) throw error
 }
 
+/**
+ * ELIMINA un caso para siempre: sus mensajes caen en cascada
+ * (`codigo_ticket … on delete cascade`) y el vínculo con un proyecto no
+ * se toca —se borra el CASO, no el proyecto—. Lo permite la RLS `for all`
+ * del equipo (`es_equipo_dev()`).
+ */
+export async function borrarTicketHelpdesk(codigo: string): Promise<void> {
+  const { error } = await supabase.from('helpdesk_ticket').delete().eq('codigo', codigo)
+  if (error) throw error
+}
+
 /** El equipo TI: sólo los activos, con la forma de la pantalla. */
 export async function listarTecnicosHelpdesk(): Promise<TecnicoHelpdesk[]> {  const { data, error } = await supabase
     .from('helpdesk_tecnico')
