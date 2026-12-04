@@ -65,7 +65,7 @@ describe('accesos · la regla', () => {
     expect(datos).toContain('export function vistaDeRuta')
   })
 
-  it('las claves del menú son exactamente las nueve que nombra la base', () => {
+  it('las claves del menú son exactamente las diez que nombra la base', () => {
     expect(VISTAS_MENU.map((v) => v.clave)).toEqual([
       'resultados',
       'cierres',
@@ -75,7 +75,8 @@ describe('accesos · la regla', () => {
       'gestion',
       'config_items',
       'compensacion',
-      'menu_sucursal'
+      'menu_sucursal',
+      'legales'
     ])
     // El SQL tiene el mismo listado en el check de la columna: si aparece
     // una clave acá y no en la base, el guardado falla recién al tocarlo.

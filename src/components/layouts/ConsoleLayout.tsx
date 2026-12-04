@@ -1,4 +1,4 @@
-import { Star, Sprout, Gauge, Globe, FolderOpen, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2, ChevronDown, BarChart3, Trophy, Wallet, ListChecks } from 'lucide-react'
+import { Star, Sprout, Gauge, Globe, FolderOpen, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2, ChevronDown, BarChart3, Trophy, Wallet, ListChecks, Scale } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
@@ -98,7 +98,14 @@ const enlaces: SeccionMenu[] = [
     // padre, y con el mismo icono uno encima del otro parecían el mismo botón.
     { to: '/acuerdos/calendario', label: 'Calendario', icon: <History className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
     { to: '/acuerdos/historial', label: 'Historial', icon: <FolderOpen className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] }
-  ], submenu: { label: 'Acuerdos comerciales', icon: <Handshake className="h-5 w-5" /> } }
+  ], submenu: { label: 'Acuerdos comerciales', icon: <Handshake className="h-5 w-5" /> } },
+  // LEGALES: los casos de la empresa con sus trabajadores. Van los DOS roles
+  // del módulo —el mismo par que los bonos, porque la casa de los casos
+  // legales es RRHH— con la misma cerradura en la ruta (`RequireRol`) y en
+  // la RLS (`puede_legales()`), y la vista se puede vetar por persona.
+  { seccion: 'Legales', items: [
+    { to: '/legales', label: 'Casos legales', icon: <Scale className="h-5 w-5" />, roles: ['LIDER', 'GERENTE_TH'] }
+  ] }
 ]
 
 /**
@@ -205,6 +212,10 @@ const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
   '/menu-editor': {
     titulo: 'Menú de la sucursal',
     subtitulo: 'Productos que se muestran en el menú público de clientes'
+  },
+  '/legales': {
+    titulo: 'Legales',
+    subtitulo: 'Casos legales de la empresa con sus trabajadores'
   }
 }
 

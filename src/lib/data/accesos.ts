@@ -40,7 +40,8 @@ export const VISTAS_MENU: VistaMenu[] = [
     detalle: 'Crear, editar y borrar los puntos de cada módulo, con su foto referencial'
   },
   { clave: 'compensacion', nombre: 'Compensación', detalle: 'Bonos por desempeño y tabulador de paquetes' },
-  { clave: 'menu_sucursal', nombre: 'Menú de la sucursal', detalle: 'La carta pública que se abre con el QR' }
+  { clave: 'menu_sucursal', nombre: 'Menú de la sucursal', detalle: 'La carta pública que se abre con el QR' },
+  { clave: 'legales', nombre: 'Legales', detalle: 'Casos legales de la empresa con sus trabajadores' }
 ]
 
 /** Las excepciones de un usuario: `clave → permitido`. Vacío = manda el rol. */
@@ -58,6 +59,7 @@ export function vistaDeRuta(ruta: string): string {
   if (ruta.startsWith('/helpdesk')) return 'soporte'
   if (ruta.startsWith('/cierres')) return 'cierres'
   if (ruta.startsWith('/acuerdos')) return 'acuerdos'
+  if (ruta.startsWith('/legales')) return 'legales'
   if (ruta.startsWith('/config/bonos')) return 'compensacion'
   if (ruta === '/menu-editor') return 'menu_sucursal'
   // ANTES del `/config` genérico: los ítems son la ÚNICA parte de Gestión que

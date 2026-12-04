@@ -57,6 +57,10 @@ const AcuerdosPage = lazy(() =>
 // Cierres de indicadores: el corte mensual de un departamento para el pago
 // del bono. Los MISMOS dos roles que la RLS (`es_lider() or es_evaluador()`).
 const Cierres = lazy(() => import('./pages/Cierres').then((m) => ({ default: m.CierresPage })))
+// LEGALES: el control de los casos legales de la empresa con sus
+// trabajadores. Los MISMOS dos roles que su RLS (`puede_legales`): el Líder
+// y el Gerente de Talento Humano (la casa de los casos legales es RRHH).
+const LegalesPage = lazy(() => import('./pages/legales/Legales').then((m) => ({ default: m.LegalesPage })))
 // La página pública (/gran-cosecha.html) vista desde la consola: sólo el
 // Líder la abre —la misma cerradura que su item de menú y su RLS—.
 const GranCosechaPagina = lazy(() =>
@@ -406,6 +410,18 @@ function Rutas() {
                         element={
                           <RequireRol roles={['LIDER', 'EVALUADOR']}>
                             <Cierres />
+                          </RequireRol>
+                        }
+                      />
+                      {/* Legales: los casos de la empresa con sus
+                          trabajadores. La misma terna que la RLS
+                          (`puede_legales()`), y la vista también se puede
+                          vetar por persona desde Usuarios (clave `legales`). */}
+                      <Route
+                        path="/legales"
+                        element={
+                          <RequireRol roles={['LIDER', 'GERENTE_TH']}>
+                            <LegalesPage />
                           </RequireRol>
                         }
                       />

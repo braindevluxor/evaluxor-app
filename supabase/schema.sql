@@ -5460,7 +5460,7 @@ create table if not exists public.usuario_vista (
   vista text not null check (vista in (
     'resultados', 'gran_cosecha', 'soporte', 'acuerdos',
     'gestion', 'compensacion', 'menu_sucursal', 'cierres',
-    'config_items'
+    'config_items', 'legales'
   )),
   permitido boolean not null,
   updated_by uuid references public.profiles (id) on delete set null,
@@ -5480,7 +5480,7 @@ alter table public.usuario_vista
   check (vista in (
     'resultados', 'gran_cosecha', 'soporte', 'acuerdos',
     'gestion', 'compensacion', 'menu_sucursal', 'cierres',
-    'config_items'
+    'config_items', 'legales'
   ));
 
 -- La segunda mitad de la cerradura, igual que en el resto de los bloques: si
@@ -9665,3 +9665,155 @@ create policy acuerdos_borrado on storage.objects
       or (split_part(name, '/', 1) = 'comprobantes' and public.es_aud_ex())
     )
   );
+
+-- Archivo consolidado: legales.sql
+-- ###########################################################################
+-- ============================================================================
+-- LEGALES: LOS CASOS LEGALES DE LA EMPRESA CON SUS TRABAJADORES
+--
+-- Control de cada caso que la empresa tiene con un trabajador —demandas,
+-- accidentes, cobranzas, expedientes disciplinarios— o del trabajador contra
+-- la empresa: quién está involucrado, en qué está, quién lo lleva y cuándo
+-- vence el próximo paso.
+--
+-- UNA tabla (`legales_caso`) con numeración `LEG-…` salida de una SECUENCIA
+-- (mismo criterio que la Mesa de Ayuda: la numeración no se repite aunque
+-- dos usuarios creen a la vez) y UNA cerradura:
+--
+--  - `puede_legales()`: LÍDER y GERENTE DE TALENTO HUMANO —los mismos que
+--    los bonos, porque la casa de los casos legales es RRHH— con el veto por
+--    persona de la vista `legales` por delante (`puede_ver_vista`).
+--
+-- El selector de trabajadores de la pantalla lee la nómina espejo
+-- (`trabajadores_nomina`), que ya abren estos dos roles; a SU política se le
+-- suma `puede_legales()` para que el veto de «Compensación» no deje a
+-- Legales sin nómina.
+--
+-- Aplicar en el SQL Editor de Supabase. Idempotente.
+-- ============================================================================
+
+create sequence if not exists legales_numero start 1;
+
+create table if not exists public.legales_caso (
+  -- 'LEG-1', 'LEG-2'… sale de la secuencia y es la clave: todo lo demás lo
+  -- referencia con ella.
+  codigo text primary key default ('LEG-' || nextval('legales_numero')),
+  -- El trabajador con la identidad canónica de la nómina (nacionalidad +
+  -- dni) más el nombre y el cargo denormalizados: la lista los pinta sin
+  -- joinar, y si mañana el trabajador se va de la empresa el caso no se
+  -- queda en blanco.
+  trabajador_nacionalidad text not null default 'V',
+  trabajador_dni bigint not null,
+  trabajador_nombre text not null check (length(trim(trabajador_nombre)) > 0),
+  -- Dónde trabaja (viene del selector de la nómina) y el cargo que desempeña
+  -- al momento del caso — éste se escribe a mano: la nómina no expone el
+  -- cargo a propósito (`listar_trabajadores_equipo` sólo manda lo mínimo).
+  sucursal_nombre text not null default '',
+  cargo text not null default '',
+  tipo text not null default 'Demanda laboral' check (tipo in (
+    'Demanda laboral', 'Accidente laboral', 'Daños y perjuicios',
+    'Cobranza', 'Administrativo', 'Penal', 'Consultoría', 'Otro'
+  )),
+  estado text not null default 'Abierto' check (estado in ('Abierto', 'En trámite', 'Cerrado')),
+  -- Cuándo empezó y cuándo vence el próximo paso (audiencia, contestación,
+  -- plazo). La segunda nunca puede quedar ANTES de la primera.
+  fecha_inicio date not null default current_date,
+  proxima_audiencia date,
+  -- Quién lo lleva y ante qué parte (juzgado, tribunal, inspectoría).
+  abogado text not null default '',
+  entidad text not null default '',
+  descripcion text not null default '',
+  -- Cómo terminó: obligatorio sólo al CERRARLO (mismo criterio que el pago
+  -- de un bono exige su nota — `bonos_pago_paga_con_nota`).
+  resultado text,
+  registrado_por uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint legales_fechas check (proxima_audiencia is null or proxima_audiencia >= fecha_inicio),
+  constraint legales_cerrado_con_resultado check (estado <> 'Cerrado' or resultado is not null)
+);
+
+create index if not exists idx_legales_caso_estado
+  on public.legales_caso (estado, proxima_audiencia);
+
+-- El sello de actualización, con un trigger y no desde la pantalla: así un
+-- cambio de estado desde cualquier lugar (app o SQL Editor) lo deja
+-- registrado. Es `security definer` como `helpdesk_tocar_ticket`: el sello
+-- no depende de los permisos del actor, y con `search_path` fijo (la regla
+-- de todo el archivo — ver permisos-sql.test).
+create or replace function public.legales_sellar()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists legales_sella on public.legales_caso;
+create trigger legales_sella
+before update on public.legales_caso
+for each row execute function public.legales_sellar();
+
+-- Nadie llama a esta función a mano: sólo la dispara el update, y el resto
+-- del archivo cierra cada ayudante de este tipo (ver permisos-sql.test).
+revoke execute on function public.legales_sellar() from public, anon;
+
+-- LA CERRADURA DEL MÓDULO (ver cabecera). Misma fórmula que `puede_bonos`:
+-- `security definer` para leer `profiles` sin que sus políticas se
+-- interpongan, y el veto por persona de la vista `legales` manda sobre el
+-- rol.
+create or replace function public.puede_legales()
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.puede_ver_vista('legales', exists (
+    select 1 from public.profiles p
+     where p.id = auth.uid() and p.rol in ('LIDER', 'GERENTE_TH') and p.activo
+  ));
+$$;
+
+-- Sólo con sesión, como `puede_bonos`: las políticas la evalúan con el
+-- privilegio de quien consulta y anon no tiene casos que ver.
+revoke execute on function public.puede_legales() from public, anon;
+grant execute on function public.puede_legales() to authenticated;
+
+-- ROW LEVEL SECURITY: sólo quien gestiona Legales los ve ni los toca. Como
+-- en Bonos, el `select` NO va abierto a todo `authenticated`: un caso legal
+-- es información sensible de RRHH.
+alter table public.legales_caso enable row level security;
+
+drop policy if exists legales_caso_select on public.legales_caso;
+create policy legales_caso_select on public.legales_caso
+  for select to authenticated using (public.puede_legales());
+drop policy if exists legales_caso_gestion on public.legales_caso;
+create policy legales_caso_gestion on public.legales_caso
+  for all to authenticated using (public.puede_legales()) with check (public.puede_legales());
+
+-- Segunda capa de la cerradura, igual que en el resto de los bloques: si un
+-- día el grant por defecto de Supabase queda como única puerta, con el
+-- revoke la tabla sigue cerrada para `anon`.
+do $$
+begin
+  execute 'revoke all on public.legales_caso from anon';
+end $$;
+
+-- LA VISTA NUEVA DEL VETO POR PERSONA: el check de `usuario_vista` trae una
+-- lista fija (el Líder no puede inventarse vistas), así que se rehace con la
+-- clave `legales` agregada — el mismo `alter` de «accesos-vistas.sql».
+alter table public.usuario_vista
+  drop constraint if exists usuario_vista_vista_check;
+alter table public.usuario_vista
+  add constraint usuario_vista_vista_check
+  check (vista in (
+    'resultados', 'gran_cosecha', 'soporte', 'acuerdos',
+    'gestion', 'compensacion', 'menu_sucursal', 'cierres',
+    'config_items', 'legales'
+  ));
+
+-- La nómina espejo, con la puerta que Legales necesita para su selector de
+-- trabajadores: ya la abren los mismos dos roles (`puede_bonos`), y ésta es
+-- la misma regla con `puede_legales()` sumada — así un Gerente TH al que el
+-- Líder vetó «Compensación» sigue pudiendo elegir trabajadores acá. Es la
+-- MISMA política del bloque `nomina-trabajadores.sql`, rehecha con la
+-- cláusula nueva (el `drop policy if exists` de antes la reemplaza).
+drop policy if exists trabajadores_nomina_select on public.trabajadores_nomina;
+create policy trabajadores_nomina_select on public.trabajadores_nomina
+  for select to authenticated using (public.puede_bonos() or public.puede_legales());
