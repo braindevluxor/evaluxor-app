@@ -5,7 +5,10 @@ import { alcanzaElPunto, notaDeCierre, type CierreIndicador } from './data/cierr
 import { VISTAS_MENU, vistaDeRuta } from './data/accesos'
 
 function fuente(rel: string): string {
-  return readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
+  // Los finales se NORMALIZAN: con `core.autocrlf=true` el archivo llega
+  // con CRLF y una aserción con '\n' literal («'delivery'\n] as const»)
+  // fallaría sólo en unas máquinas.
+  return readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8').replace(/\r\n/g, '\n')
 }
 
 const pagina = fuente('../pages/Cierres.tsx')
@@ -549,7 +552,9 @@ describe('cierres · dónde vive', () => {
     // PROMEDIADA en vez de la binaria.
     expect(merc).toContain('export function deliveryDelMatriz')
     expect(pagina).toContain("CLAVES_EXCEL = ['delivery'")
-    expect(pagina).toContain("'delivery'\n] as const")
+    // El cierre del array, con `\r?\n` porque el archivo puede venir en CRLF
+    // (autocrlf de Windows) y un `toContain` con `\n` sólo no encontraría.
+    expect(pagina).toMatch(/'delivery'\r?\n\] as const/)
     expect(pagina).toContain('deliveryDelMatriz(matriz)')
     expect(pagina).toContain('deliveryDelMatriz(await leerMatrizXlsx(archivo.blob))')
     expect(pagina).toContain('El punto es <b>promediado</b>')
