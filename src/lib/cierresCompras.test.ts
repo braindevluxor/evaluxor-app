@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { devolucionesCentroDelDepartamentoCsv } from './cierresCsv'
 import {
   bandasDeConfig,
+  compradoresDeConfig,
   evaluarObjetivos,
   evaluarRentabilidad,
   filasDeObjetivos,
@@ -17,6 +18,8 @@ import {
   periodoAnterior,
   ponderacionDeConfig,
   rentabilidadDelCsv,
+  resumenDeCompradores,
+  unirDepartamentos,
   ventasDelCsv
 } from './cierresCompras'
 
@@ -183,6 +186,53 @@ describe('bandasDeConfig / ponderacionDeConfig', () => {
     expect(bandasDeConfig(null)).toEqual({})
     expect(bandasDeConfig({})).toEqual({})
     expect(bandasDeConfig({ bandas: 'no' })).toEqual({})
+  })
+
+  it('los compradores se leen del MISMO config, con la llave normalizada', () => {
+    const cfg = {
+      compradores: {
+        'CARNICERIA': '  Ana   Pérez ',
+        'Frutas Verduras y Hortalizas': 'Beto',
+        'PESCADERIA': '', // sin asignar
+        'LACTEOS': 42 // no texto
+      }
+    }
+    const compradores = compradoresDeConfig(cfg)
+    // La llave va como al evaluar: minúsculas y sin acentos.
+    expect(compradores.carniceria).toBe('Ana Pérez')
+    expect(compradores['frutas verduras y hortalizas']).toBe('Beto')
+    expect(compradores.pescaderia).toBeUndefined()
+    expect(compradores.lacteos).toBeUndefined()
+  })
+
+  it('sin compradores (config nulo o basura) el mapa queda vacío', () => {
+    expect(compradoresDeConfig(null)).toEqual({})
+    expect(compradoresDeConfig({})).toEqual({})
+    expect(compradoresDeConfig({ compradores: 'no' })).toEqual({})
+  })
+
+  it('unirDepartamentos junta los desgloses SIN REPETIR y conserva lo ya asignado', () => {
+    const guardados = { lacteos: 'Beto' }
+    const lista = unirDepartamentos(
+      guardados,
+      ['5 - CARNICERIA', 'Frutas Verduras y Hortalizas'],
+      ['CARNICERIA', 'PESCADERIA'], // CARNICERIA ya está (con otra escritura)
+      ['Lácteos', 'LACTEOS'] // el guardado YA está: no se duplica
+    )
+    // El primer nombre en aparecer es el que se muestra; sin repetidos.
+    expect(lista).toEqual(['lacteos', '5 - CARNICERIA', 'Frutas Verduras y Hortalizas', 'PESCADERIA'])
+  })
+
+  it('el resumen agrupa por comprador con los asignados primero y falta al final', () => {
+    const departamentos = ['CARNICERIA', 'PESCADERIA', 'LACTEOS', 'HIGIENE']
+    const compradores = { carniceria: 'Ana Pérez', lacteos: 'Ana Pérez', pescaderia: 'Beto' }
+    const grupos = resumenDeCompradores(departamentos, compradores)
+    expect(grupos.map((g) => [g.comprador, g.departamentos.length])).toEqual([
+      ['Ana Pérez', 2],
+      ['Beto', 1],
+      ['', 1] // sin asignar, al final
+    ])
+    expect(grupos[2].departamentos).toEqual(['HIGIENE'])
   })
 
   it('la ponderación sólo se acepta completa y dentro de 0..100', () => {
@@ -742,6 +792,17 @@ describe('cierres de Compras · dónde vive', () => {
     expect(pagina).toContain('guardarBanda')
     expect(pagina).toContain('guardarPonderacion')
     expect(pagina).toContain('guardarConfig')
+    // El COMPRADOR de cada departamento: se guarda en el MISMO config de
+    // Rentabilidad y las tres tablas por departamento lo comparten.
+    expect(pagina).toContain('guardarComprador')
+    expect(pagina).toContain('compradoresDeConfig')
+    expect(pagina).toContain('unirDepartamentos')
+    // La identificación vive en su MODAL, con el botón en la cabecera
+    // (sólo Compras), y la sugerencia sale del bono «Comprador/a».
+    expect(pagina).toContain("title=\"Qué comprador lleva cada departamento\"")
+    expect(pagina).toContain('DistribucionPorComprador')
+    expect(pagina).toContain('listarBonosCargo')
+    expect(pagina).toContain('ocupantesDeCargo')
     // Los CUATRO paneles de desglose se importan desde CierresCompras.
     expect(pagina).toContain('DetalleRentabilidad')
     expect(pagina).toContain('DetalleObjetivos')
@@ -760,5 +821,19 @@ describe('cierres de Compras · dónde vive', () => {
     expect(paneles).toContain('Banda máxima de ${f.departamento}')
     // Y la ponderación configurable de las dos sub-reglas.
     expect(paneles).toContain('aria-label="Peso del crecimiento intermensual"')
+    // LA VENTANA de distribución: la columna dejó de estar en las tablas y
+    // vive en su modal, con el resumen por comprador y la tabla asignable.
+    expect(paneles).toContain('export function DistribucionPorComprador')
+    expect(paneles).toContain('<th className="py-1 pr-4">Comprador</th>')
+    expect(paneles).toContain('aria-label={`Comprador de ${departamento}`}')
+    expect(paneles).toContain('ID_NOMINA_COMPRADORES')
+    expect(paneles).toContain('Sin asignar')
+    // Las tablas por departamento NO llevan la columna: sólo bandas y datos.
+    const rentabilidad = paneles.slice(
+      paneles.indexOf('export function DetalleRentabilidad'),
+      paneles.indexOf('export function DetalleObjetivos')
+    )
+    expect(rentabilidad).not.toContain('CampoComprador')
+    expect(rentabilidad).not.toContain('>Comprador</th>')
   })
 })

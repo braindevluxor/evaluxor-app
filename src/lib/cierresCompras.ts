@@ -707,6 +707,85 @@ export function bandasDeConfig(config: Record<string, unknown> | null): Record<s
 }
 
 /**
+ * El COMPRADOR que lleva cada departamento, leído del MISMO `config` de
+ * Rentabilidad que las bandas: `{"compradores": {"CARNICERIA": "Ana Pérez"}}`.
+ *
+ * Es la identificación de QUIÉN responde por cada departamento del cierre
+ * de Compras. La llave se normaliza con `llaveDe` igual que las bandas
+ * —una config escrita a mano con mayúsculas o acentos crusa con las filas
+ * del reporte— y el valor es el nombre tal cual (el de la nómina o el que
+ * el Líder escriba). Vacío o no-texto: el departamento queda sin asignar.
+ */
+export function compradoresDeConfig(config: Record<string, unknown> | null): Record<string, string> {
+  const bruto = config?.compradores
+  if (!bruto || typeof bruto !== 'object') return {}
+  const salida: Record<string, string> = {}
+  for (const [depto, v] of Object.entries(bruto as Record<string, unknown>)) {
+    const nombre = typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : ''
+    if (nombre) salida[llaveDe(depto)] = nombre
+  }
+  return salida
+}
+
+/**
+ * Une las listas de departamentos de los desgloses (Rentabilidad, Objetivos
+ * y Devoluciones) SIN REPETIR: el mismo departamento aparece con distinto
+ * formato entre archivos (`5 - CARNICERIA` en uno, `CARNICERIA` en otro),
+ * así que la deduplicación es por `llaveDe` y se conserva el primer nombre.
+ * Lo que ya está asignado en `guardados` también entra: un comprador no
+ * puede desaparecer de la pantalla sólo porque ese mes no se importó el
+ * archivo de un punto.
+ */
+export function unirDepartamentos(
+  guardados: Readonly<Record<string, string>>,
+  ...listas: ReadonlyArray<readonly string[]>
+): string[] {
+  const vistos = new Set<string>(Object.keys(guardados))
+  const salida = Object.keys(guardados)
+  for (const lista of listas) {
+    for (const dep of lista) {
+      const llave = llaveDe(dep)
+      if (!llave || vistos.has(llave)) continue
+      vistos.add(llave)
+      salida.push(dep)
+    }
+  }
+  return salida
+}
+
+/** Un comprador y los departamentos que lleva (o los sin asignar). */
+export interface GrupoComprador {
+  /** El nombre del comprador; '' = departamentos todavía sin asignar. */
+  comprador: string
+  departamentos: string[]
+}
+
+/**
+ * La DISTRIBUCIÓN: agrupa los departamentos por su comprador, con los
+ * asignados primero (alfabético) y «Sin asignar» al final —lo que falta se
+ * ve de un vistazo antes de que el cierre se cierre—.
+ */
+export function resumenDeCompradores(
+  departamentos: readonly string[],
+  compradores: Record<string, string>
+): GrupoComprador[] {
+  const grupos = new Map<string, string[]>()
+  for (const dep of departamentos) {
+    const quien = compradores[llaveDe(dep)] ?? ''
+    const lista = grupos.get(quien)
+    if (lista) lista.push(dep)
+    else grupos.set(quien, [dep])
+  }
+  return [...grupos.entries()]
+    .map(([comprador, deps]) => ({ comprador, departamentos: deps }))
+    .sort((a, b) => {
+      if (a.comprador === '') return 1
+      if (b.comprador === '') return -1
+      return a.comprador.localeCompare(b.comprador, 'es')
+    })
+}
+
+/**
  * Lee la PONDERACIÓN de Objetivos en las ventas de un `config` jsonb:
  * `{"crecimiento": 60, "metas": 40}`. Fuera de 0..100 o incompleta → la
  * de partida (50/50).

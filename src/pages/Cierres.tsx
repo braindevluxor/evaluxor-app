@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { CalendarCheck, ChevronDown, Download, Lock, Pencil, Upload } from 'lucide-react'
+import { CalendarCheck, ChevronDown, Download, Lock, Pencil, Upload, Users } from 'lucide-react'
 import { PortalCabecera } from '../components/PortalCabecera'
 import { avisar } from '../lib/aviso'
 import { useAuth } from '../context/AuthContext'
@@ -24,6 +24,7 @@ import {
 } from '../lib/cierresCsv'
 import {
   bandasDeConfig,
+  compradoresDeConfig,
   evaluarObjetivos,
   evaluarRentabilidad,
   frecuenciaDespachoDelCsv,
@@ -35,6 +36,7 @@ import {
   ponderacionDeConfig,
   periodoAnterior,
   rentabilidadDelCsv,
+  unirDepartamentos,
   ventasDelCsv,
   llaveDeDepartamento,
   type BandaRentabilidad,
@@ -68,7 +70,15 @@ import {
   resumenDeImagenes,
   type EvidenciaFormulario
 } from '../lib/cierresMercadeo'
-import { etiquetaPeriodo, periodosRecientes, periodoDe } from '../lib/data/bonos'
+import {
+  etiquetaPeriodo,
+  periodosRecientes,
+  periodoDe,
+  listarBonosCargo,
+  listarNominaLocal,
+  nominaDeTabla,
+  ocupantesDeCargo
+} from '../lib/data/bonos'
 import {
   alcanzaElPunto,
   abrirCierre,
@@ -98,9 +108,10 @@ import {
   DetalleFrecuencia,
   DetalleObjetivos,
   DetalleOc,
-  DetalleRentabilidad
+  DetalleRentabilidad,
+  DistribucionPorComprador
 } from './CierresCompras'
-import { Badge, Button, Confirmar, EmptyState, Select, SkeletonFilas, cn } from '../components/ui'
+import { Badge, Button, Confirmar, EmptyState, Modal, Select, SkeletonFilas, cn } from '../components/ui'
 import { FormularioCierre, type CamposGrupo } from '../components/FormularioCierre'
 
 /** El porcentaje escrito en un campo: 0 a 100 o vacío. */
@@ -487,6 +498,53 @@ export function CierresPage() {
   const [guardandoForm, setGuardandoForm] = useState(false)
   /** Las capturas de Diseño y publicidad, por clave de indicador. */
   const [imagenes, setImagenes] = useState<Record<string, { nombre: string; ruta: string }[]>>({})
+  /**
+   * COMPRAS · La ventana «Distribución por comprador»: se abre desde un
+   * botón de la cabecera (sólo con el cierre de Compras seleccionado).
+   */
+  const [distribucionComprador, setDistribucionComprador] = useState(false)
+  /**
+   * COMPRAS · Los COMPRADORES, para sugerirlos al asignar el comprador de
+   * un departamento en «Distribución por comprador». LA FUENTE: los
+   * ocupantes del bono del cargo «Comprador/a» (su cargo configurado en
+   * Bonos, con sus excluidos y excepciones) sobre la nómina espejo de la
+   * app. Si no hay permiso —RLS de bonos, sólo Líder y Gerente TH— o no
+   * existe el cargo, la lista queda vacía y el campo sigue funcionando
+   * como texto libre.
+   */
+  const [compradoresNomina, setCompradoresNomina] = useState<string[]>([])
+
+  useEffect(() => {
+    if (departamento !== 'Compras') {
+      setCompradoresNomina([])
+      return
+    }
+    let vivo = true
+    Promise.all([listarBonosCargo(), listarNominaLocal()])
+      .then(([cargos, { filas }]) => {
+        if (!vivo) return
+        const cargo =
+          cargos.find((c) => c.clave === 'comprador' && c.departamento === 'Compras') ??
+          cargos.find((c) => c.clave === 'comprador')
+        if (!cargo) {
+          setCompradoresNomina([])
+          return
+        }
+        // Los EXCLUIDOS del cargo no se sugieren: si el bono no los cuenta,
+        // el cierre tampoco debería proponerlos.
+        const nombres = ocupantesDeCargo(cargo, nominaDeTabla(filas))
+          .filter((o) => !o.excluido)
+          .map((o) => o.nombre)
+        setCompradoresNomina([...new Set(nombres)].sort((a, b) => a.localeCompare(b, 'es')))
+      })
+      .catch(() => {
+        // Sin cargo o sin nómina a mano: sólo se pierde la sugerencia.
+        if (vivo) setCompradoresNomina([])
+      })
+    return () => {
+      vivo = false
+    }
+  }, [departamento])
 
   /**
    * El `config` jsonb de los puntos que lo usan (bandas de Rentabilidad y
@@ -1584,6 +1642,39 @@ export function CierresPage() {
   }
 
   /**
+   * COMPRAS · El COMPRADOR que lleva un departamento: vive en el `config`
+   * de Rentabilidad (`compradores`), el MISMO catálogo que las bandas, así
+   * que las tres tablas por departamento (Rentabilidad, Objetivos y
+   * Devoluciones) comparten un solo mapa. No mueve ningún % —sólo
+   * identifica a quién le corresponde el departamento—, así que no hay
+   * re-declaración. Sólo el Líder, mientras el cierre esté abierto.
+   */
+  const guardarComprador = async (depto: string, texto: string) => {
+    const indicador = indicadores.find(
+      (x) => x.clave === 'rentabilidad_deptos' && x.departamento === departamento
+    )
+    if (!indicador) return
+    const limpio = texto.trim().replace(/\s+/g, ' ')
+    const actuales = compradoresDeConfig(indicador.config)
+    const llave = llaveDeDepartamento(depto)
+    // Sin cambios no se toca el catálogo: el campo guarda con `onBlur` y
+    // salir del campo sin escribir no tiene que reescribir el config.
+    if ((actuales[llave] ?? '') === limpio) return
+    const compradores = { ...actuales }
+    if (limpio) compradores[llave] = limpio
+    else delete compradores[llave]
+    const config = { ...(indicador.config ?? {}), compradores }
+    setIndicadores((lista) => lista.map((x) => (x.id === indicador.id ? { ...x, config } : x)))
+    try {
+      await guardarConfig(indicador.id, config)
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo guardar el comprador.', 'error')
+      // Se revierte recargando: es la única fuente de verdad.
+      await cargar(periodo, departamento)
+    }
+  }
+
+  /**
    * COMPRAS · Objetivos en las ventas: cambia la PONDERACIÓN de las dos
    * sub-reglas (crecimiento y metas) y redeclara con las filas en memoria.
    * Sólo el Líder, mientras el cierre esté abierto.
@@ -1635,6 +1726,37 @@ export function CierresPage() {
   }
 
   const periodos = periodosRecientes('MENSUAL')
+
+  /**
+   * COMPRAS · El mapa departamento → comprador, leído del `config` de
+   * Rentabilidad (el catálogo que también guarda las bandas). Se deriva en
+   * cada render: cambiar un comprador no mueve ningún %, no hay nada que
+   * recalcular — sólo hay que volver a pintar la ventana de distribución.
+   */
+  const compradores = compradoresDeConfig(
+    indicadores.find((x) => x.clave === 'rentabilidad_deptos' && x.departamento === departamento)?.config ?? null
+  )
+
+  /**
+   * COMPRAS · Los departamentos que entran a «Distribución por
+   * comprador»: la UNIÓN de lo que traen los tres desgloses (Rentabilidad,
+   * Objetivos y Devoluciones por departamento) MÁS lo que ya está asignado
+   * en el catálogo —dedupe por llave normalizada, ver `unirDepartamentos`—,
+   * para que un comprador no desaparezca de la lista aunque este mes no se
+   * haya importado un archivo.
+   */
+  const departamentosCompras = unirDepartamentos(
+    compradores,
+    importes.rentabilidad_deptos?.tipo === 'rentabilidad'
+      ? importes.rentabilidad_deptos.r.filas.map((f) => f.departamento)
+      : [],
+    importes.objetivos_ventas?.tipo === 'objetivos'
+      ? importes.objetivos_ventas.r.filas.map((f) => f.departamento)
+      : [],
+    importes.devoluciones_centro_depto?.tipo === 'devoluciones'
+      ? importes.devoluciones_centro_depto.r.sucursales.map((s) => s.sucursal)
+      : []
+  )
 
   if (!departamentos.length && !cargando) {
     return (
@@ -1696,6 +1818,19 @@ export function CierresPage() {
           </label>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* COMPRAS · La identificación de quién lleva cada departamento
+                vive en su modal (en vez de una columna por tabla): el
+                botón va en la cabecera, sólo con este corte seleccionado. */}
+            {departamento === 'Compras' ? (
+              <Button
+                variant="secondary"
+                className="h-9 px-3 text-xs"
+                onClick={() => setDistribucionComprador(true)}
+                title="Qué comprador lleva cada departamento"
+              >
+                <Users className="h-4 w-4" /> Distribución por comprador
+              </Button>
+            ) : null}
             {cierre ? (
               <>
                 <Badge color={cerrado ? 2 : 1}>{cerrado ? 'Cerrado' : 'Abierto'}</Badge>
@@ -1705,19 +1840,36 @@ export function CierresPage() {
                   </span>
                 ) : null}
                 {!cerrado && puedeCerrar ? (
-                  <Button onClick={() => void pedirCierre()}>
+                  <Button className="h-9 px-3 text-xs" onClick={() => void pedirCierre()}>
                     <Lock className="h-4 w-4" /> Cerrar y aplicar al bono
                   </Button>
                 ) : null}
               </>
             ) : puedeCerrar ? (
-              <Button onClick={() => void abrir()} disabled={abriendo || !departamento}>
+              <Button className="h-9 px-3 text-xs" onClick={() => void abrir()} disabled={abriendo || !departamento}>
                 <CalendarCheck className="h-4 w-4" /> Abrir cierre de {etiquetaPeriodo(periodo)}
               </Button>
             ) : null}
           </div>
         </div>
       </PortalCabecera>
+
+      {/* COMPRAS · La ventana de distribución: resumen por comprador y la
+          tabla asignable, con las sugerencias del bono «Comprador/a». */}
+      <Modal
+        open={distribucionComprador}
+        onClose={() => setDistribucionComprador(false)}
+        wide
+        title="Distribución por comprador"
+      >
+        <DistribucionPorComprador
+          departamentos={departamentosCompras}
+          compradores={compradores}
+          sugerencias={compradoresNomina}
+          editable={puedeEditarPesos && !cerrado}
+          onComprador={(dep, texto) => void guardarComprador(dep, texto)}
+        />
+      </Modal>
 
       {error ? (
         <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{error}</div>
@@ -2701,7 +2853,12 @@ export function CierresPage() {
                                   <table className="w-full min-w-[640px] text-xs">
                                     <thead>
                                       <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
-                                        <th className="py-1 pr-4">Sucursal</th>
+                                        {/* COMPRAS agrupa por DEPARTAMENTO, no
+                                            por sucursal: el nombre de la columna
+                                            dice lo que hay. */}
+                                        <th className="py-1 pr-4">
+                                          {i.clave === 'devoluciones_centro_depto' ? 'Departamento' : 'Sucursal'}
+                                        </th>
                                         <th className="py-1 pr-4 text-right">Devoluciones</th>
                                         <th className="py-1 pr-4 text-right">Unidades devueltas</th>
                                         <th className="py-1 pr-4 text-right">Más de 25 días</th>
@@ -2780,8 +2937,9 @@ export function CierresPage() {
                                   Una <b>devolución</b> es un N° con sus renglones —les mide la edad la fecha
                                   más vieja del documento—. <b>Más de 25 días</b> se cuenta hasta el{' '}
                                   <b>último día del período</b>. El punto es <b>binario</b>: 100 % sólo si en
-                                  el total no hay ninguna vencida. Las sucursales van de la que más vencidas
-                                  tiene a la que menos.
+                                  el total no hay ninguna vencida. Las{' '}
+                                  {i.clave === 'devoluciones_centro_depto' ? 'departamentos' : 'sucursales'} van
+                                  de la que más vencidas tiene a la que menos.
                                 </p>
                               </>
                             ) : imp.tipo === 'rotacion' ? (

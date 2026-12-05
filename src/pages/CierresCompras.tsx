@@ -17,13 +17,72 @@ import type { ReactNode } from 'react'
 import { Badge, cn } from '../components/ui'
 import {
   DEPARTAMENTOS_FUERA_DE_LA_RENTABILIDAD,
+  llaveDeDepartamento,
   MINIMO_DESPACHOS,
+  resumenDeCompradores,
   type FilaObjetivos,
   type ResultadoFrecuencia,
   type ResultadoObjetivos,
   type ResultadoOc,
   type ResultadoRentabilidad
 } from '../lib/cierresCompras'
+
+/**
+ * El ID del `<datalist>` con los compradores de la nómina. Los desgloses
+ * de departamento lo comparten: sólo uno está desplegado a la vez, y si
+ * la nómina no cargó el campo igual funciona tecleando a mano.
+ */
+const ID_NOMINA_COMPRADORES = 'cierres-compradores-nomina'
+
+/** La lista de sugerencias de compradores (sólo-lectura si está vacía). */
+function NominaCompradores({ nomina }: { nomina: readonly string[] }) {
+  if (nomina.length === 0) return null
+  return (
+    <datalist id={ID_NOMINA_COMPRADORES}>
+      {nomina.map((n) => (
+        <option key={n} value={n} />
+      ))}
+    </datalist>
+  )
+}
+
+/**
+ * EL COMPRADOR DE UN DEPARTAMENTO: texto tal cual (sólo-lectura) o campo
+ * con la sugerencia de la nómina cuando `editable` —el mismo patrón que
+ * `CampoBanda`, guardando con `onComprador` al salir del campo.
+ */
+function CampoComprador({
+  valor,
+  departamento,
+  editable,
+  nomina,
+  onComprador
+}: {
+  valor: string
+  departamento: string
+  editable: boolean
+  nomina: readonly string[]
+  onComprador: (departamento: string, texto: string) => void
+}) {
+  if (!editable) {
+    return valor ? (
+      <span className="font-semibold text-slate-700">{valor}</span>
+    ) : (
+      <span className="text-slate-400">—</span>
+    )
+  }
+  return (
+    <input
+      type="text"
+      list={nomina.length > 0 ? ID_NOMINA_COMPRADORES : undefined}
+      defaultValue={valor}
+      placeholder="Sin asignar"
+      aria-label={`Comprador de ${departamento}`}
+      onBlur={(e) => onComprador(departamento, e.target.value)}
+      className="w-44 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold focus:border-primary focus:outline-none"
+    />
+  )
+}
 
 /** El título del panel, con la fecha de importación. */
 function Titulo({ children, creado }: { children: ReactNode; creado: string }) {
@@ -151,7 +210,8 @@ export function DetalleRentabilidad({
         Cada departamento aprueba si su utilidad cae <b>dentro de su banda</b> (mín–máx). El punto es el{' '}
         <b>% de departamentos dentro de banda</b>. <b>Sin banda cargada no se calcula</b>: el archivo queda
         importado pero el punto se declara recién cuando estén todas. Las bandas se guardan en el catálogo
-        —se reusan el mes que viene— y las edita sólo el Líder.
+        —se reusan el mes que viene— y las edita sólo el Líder. El comprador de cada departamento se asigna
+        desde «Distribución por comprador», en la cabecera.
       </p>
     </>
   )
@@ -503,6 +563,111 @@ export function DetalleOc({
           </>
         )}{' '}
         El punto es <b>binario</b>: 100 % sólo si ninguna OC evaluada incumple.
+      </p>
+    </>
+  )
+}
+
+/**
+ * DISTRIBUCIÓN POR COMPRADOR: la identificación de QUIÉN lleva cada
+ * departamento, en UNA sola pantalla (botón «Distribución por comprador»
+ * de la cabecera, sólo en el cierre de Compras).
+ *
+ * Arriba, el RESUMEN: cada comprador con cuántos departamentos lleva y los
+ * que todavía están sin asignar —para que se vea de un vistazo qué falta
+ * antes de cerrar—. Abajo, la tabla asignable departamento por departamento.
+ *
+ * Recibe la lista de departamentos YA unida (los desgloses + lo que ya está
+ * asignado en el catálogo, ver `unirDepartamentos`) y el mismo mapa que
+ * guardan las tablas: es un solo `config`, así que lo que se escribe acá
+ * aparece en cualquier tabla por departamento que lo muestre.
+ *
+ * Las sugerencias son los ocupantes del bono del cargo «Comprador/a» (la
+ * nómina de la app); si no se pudieron leer, el campo sigue siendo texto
+ * libre —la identificación no depende de que la nómina esté disponible—.
+ */
+export function DistribucionPorComprador({
+  departamentos,
+  compradores,
+  sugerencias,
+  editable,
+  onComprador
+}: {
+  /** Departamentos, sin repetir, de los desgloses y del catálogo. */
+  departamentos: readonly string[]
+  compradores: Record<string, string>
+  /** Los compradores del bono «Comprador/a», para sugerir en el campo. */
+  sugerencias: readonly string[]
+  editable: boolean
+  onComprador: (departamento: string, texto: string) => void
+}) {
+  const grupos = resumenDeCompradores(departamentos, compradores)
+  return (
+    <>
+      <NominaCompradores nomina={sugerencias} />
+      <p className="text-[11px] leading-relaxed text-slate-500">
+        Asigná qué comprador lleva cada departamento. La asignación se guarda en el catálogo —se reusa el
+        mes que viene— y las tablas por departamento (Rentabilidad, Objetivos, Devoluciones) la usan del
+        mismo lugar. Sólo el Líder la edita y el cierre abierto.
+      </p>
+
+      {/* EL RESUMEN: quién lleva cuánto, con lo sin asignar al final. */}
+      {grupos.length > 0 ? (
+        <div className="flex flex-wrap gap-2">
+          {grupos.map((g) => (
+            <span
+              key={g.comprador || 'sin-asignar'}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold',
+                g.comprador ? 'bg-primary-50 text-primary-800' : 'bg-red-50 text-red-700'
+              )}
+              title={g.departamentos.join(' · ')}
+            >
+              {g.comprador || 'Sin asignar'}
+              <span className="font-black tabular-nums">{g.departamentos.length}</span>
+            </span>
+          ))}
+        </div>
+      ) : null}
+
+      {departamentos.length === 0 ? (
+        <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-semibold text-slate-500">
+          Todavía no hay departamentos: importá los reportes de Compras (rentabilidad, objetivos o
+          devoluciones) y los departamentos aparecen acá para asignar.
+        </p>
+      ) : (
+        <div className="-mx-1 overflow-x-auto px-1">
+          <table className="w-full min-w-[420px] text-xs">
+            <thead>
+              <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+                <th className="py-1 pr-4">Departamento</th>
+                <th className="py-1 pr-4">Comprador</th>
+              </tr>
+            </thead>
+            <tbody>
+              {departamentos.map((d) => (
+                <tr key={d} className="border-t border-slate-100">
+                  <td className="py-1.5 pr-4 font-semibold text-slate-700">{d}</td>
+                  <td className="py-1.5 pr-4">
+                    <CampoComprador
+                      valor={compradores[llaveDeDepartamento(d)] ?? ''}
+                      departamento={d}
+                      editable={editable}
+                      nomina={sugerencias}
+                      onComprador={onComprador}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <p className="text-[11px] leading-relaxed text-slate-500">
+        El campo <b>sugiere</b> a los ocupantes del bono del cargo «Comprador/a» (Config → Bonos) y
+        también acepta texto escrito a mano. Los chips de arriba dicen cuántos departamentos lleva cada
+        uno; «Sin asignar» en rojo es lo que falta antes de cerrar.
       </p>
     </>
   )
