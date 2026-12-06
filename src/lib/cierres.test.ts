@@ -440,17 +440,18 @@ describe('cierres · dónde vive', () => {
     expect(sql).toContain('add column if not exists banda_min numeric(5,2)')
   })
 
-  it('el desglose de Talento Humano lista sólo las filas que NO cumplen', () => {
+  it('el desglose de Talento Humano muestra TODAS las filas: cumplen y no cumplen', () => {
     // El botón NO depende de los importables: el punto de permisos se
     // declara por API y también tiene que desplegarse (sin esto, se
     // declaraba y no había forma de ver el vencido).
     expect(pagina).toContain('const desplegadoImportacion = !!imp && desplegado === i.clave')
-    // Con 127 permisos la tabla entera era ruido: el detalle filtra a los
-    // que fallan y, si no falla ninguno, lo dice en vez de dejar la tabla
-    // con una sola fila de «Cumple».
-    expect(pagina).toContain('.filter((f) => !f.ok)')
-    expect(pagina).toContain('las filas que <b>no cumplen</b>')
-    expect(pagina).toContain('cumplen todas: nada que corregir')
+    // El usuario necesitaba ver LOS DOS lados: el detalle mapea las filas
+    // COMPLETAS con su badge por renglón (antes sólo filtraba las que
+    // fallaban y la que cumplía ni se veía).
+    expect(pagina).not.toContain('.filter((f) => !f.ok)')
+    expect(pagina).toContain('<Badge color={2}>Cumple</Badge>')
+    expect(pagina).toContain('<Badge color={4}>No cumple</Badge>')
+    expect(pagina).toContain('La lista muestra <b>todas</b> las filas')
     // El total de arriba sigue mostrando el porqué (cumplen de total).
     expect(pagina).toContain('{imp.r.cumplen} de {imp.r.total}')
     // Rotación y Ausentismo llevan su TOLERANCIA editable en el `config`:

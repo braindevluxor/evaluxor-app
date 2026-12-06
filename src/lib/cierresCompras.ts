@@ -1176,7 +1176,13 @@ export interface ResultadoOc {
   oc: number
   /** De esas, con datos para juzgarlas. */
   evaluable: number
-  /** Las que INCUMPLEN la regla (sólo ellas se listan en el desglose). */
+  /**
+   * TODAS las filas juzgables: las que CUMPLEN, las que NO y las que
+   * quedaron sin datos — el desglose las muestra todas (el usuario necesita
+   * ver tanto los logrados como los no logrados, no sólo el fallo).
+   */
+  filas: FilaOc[]
+  /** Las que INCUMPLEN la regla (la cuenta del resumen y del %). */
   incumplidas: FilaOc[]
   /** 100 si ninguna incumple, 0 si hay alguna; null sin datos. */
   porcentaje: number | null
@@ -1309,7 +1315,7 @@ export function ocAbiertasDelMatriz(matriz: readonly unknown[][], despachos: Des
           sinDatos ? `, ${sinDatos} sin recepción que comparar` : ''
         }${recibidasNota}) · ${incumplidas.length} emitidas antes de la última recepción → ${porcentaje} %.`
 
-  return { oc, evaluable: evaluables, incumplidas, porcentaje, resumen }
+  return { oc, evaluable: evaluables, filas: abiertas, incumplidas, porcentaje, resumen }
 }
 
 /**
@@ -1379,5 +1385,5 @@ export function ocNoProgramadasDelMatriz(
           sinRecepcion > 0 ? `, ${sinRecepcion} sin recepción propia` : ''
         }${sinDatos ? `, ${sinDatos} sin fecha de emisión` : ''} · ${incumplidas.length} emitidas el mismo día que su recepción → ${porcentaje} %.`
 
-  return { oc, evaluable: evaluables, incumplidas, porcentaje, resumen }
+  return { oc, evaluable: evaluables, filas, incumplidas, porcentaje, resumen }
 }

@@ -3367,38 +3367,40 @@ export function CierresPage() {
                                           )}
                                         </td>
                                       </tr>
-                                      {/* SÓLO LAS QUE NO CUMPLEN: con 127
-                                          permisos, la lista entera era
-                                          ruido — lo accionable es el
-                                          renglón que falla. El total de
-                                          arriba sigue diciendo el porqué. */}
-                                      {imp.r.filas.some((f) => !f.ok)
-                                        ? imp.r.filas
-                                            .filter((f) => !f.ok)
-                                            .map((f, idx) => (
-                                              <tr key={`${f.nombre}-${idx}`} className="border-t border-slate-100">
-                                                <td className="py-1.5 pr-4 font-semibold text-slate-700">{f.nombre}</td>
-                                                <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
-                                                  {f.valor === null ? '—' : `${f.valor}%`}
-                                                </td>
-                                                <td className="py-1.5 text-right">
-                                                  <Badge color={4}>No cumple</Badge>
-                                                </td>
-                                              </tr>
-                                            ))
-                                        : (
-                                          <tr>
-                                            <td colSpan={3} className="py-3 text-center text-xs font-semibold text-emerald-700">
-                                              Las {imp.r.total} filas cumplen todas: nada que corregir.
+                                      {/* TODAS LAS FILAS: logrados y no
+                                          logrados — el usuario necesita
+                                          ver ambos; el badge por renglón
+                                          dice quién pasa y quién no, y el
+                                          total de arriba da el porqué. */}
+                                      {imp.r.filas.length === 0 ? (
+                                        <tr>
+                                          <td colSpan={3} className="py-3 text-center text-xs font-semibold text-slate-500">
+                                            Sin filas con datos en {etiquetaPeriodo(periodo)}.
+                                          </td>
+                                        </tr>
+                                      ) : (
+                                        imp.r.filas.map((f, idx) => (
+                                          <tr key={`${f.nombre}-${idx}`} className="border-t border-slate-100">
+                                            <td className="py-1.5 pr-4 font-semibold text-slate-700">{f.nombre}</td>
+                                            <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                              {f.valor === null ? '—' : `${f.valor}%`}
+                                            </td>
+                                            <td className="py-1.5 text-right">
+                                              {f.ok ? (
+                                                <Badge color={2}>Cumple</Badge>
+                                              ) : (
+                                                <Badge color={4}>No cumple</Badge>
+                                              )}
                                             </td>
                                           </tr>
-                                        )}
+                                        ))
+                                      )}
                                     </tbody>
                                   </table>
                                 </div>
                                 <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
                                   {imp.r.resumen}{' '}
-                                  {i.clave === 'delivery' ? (
+                                  {i.clave === 'delivery' || i.clave === 'delivery_red' ? (
                                     <>
                                       El punto es <b>promediado</b>: una sucursal está OK cuando su{' '}
                                       <b>alcance</b> (entregado ÷ meta) llega al <b>100 %</b>, el % es{' '}
@@ -3423,7 +3425,7 @@ export function CierresPage() {
                                       )}
                                     </>
                                   )}{' '}
-                                  En la lista sólo se muestran las filas que <b>no cumplen</b>.
+                                  La lista muestra <b>todas</b> las filas: las que cumplen y las que no.
                                 </p>
                               </>
                             ) : imp.tipo === 'cronograma' ? (

@@ -561,8 +561,9 @@ export function DetalleFrecuencia({ r, creado }: { r: ResultadoFrecuencia; cread
 }
 
 /**
- * ÓRDENES DE COMPRA: sólo las filas que INCUMPLEN su regla, con el
- * motivo —el mismo patrón que el desplegable de Talento Humano.
+ * ÓRDENES DE COMPRA: TODAS las filas juzgadas — las que CUMPLEN, las que
+ * NO (con su motivo) y las que quedaron sin datos para juzgarlas—, porque
+ * el usuario necesita ver tanto los logrados como los no logrados.
  */
 export function DetalleOc({
   r,
@@ -606,29 +607,42 @@ export function DetalleOc({
                 )}
               </td>
             </tr>
-            {r.incumplidas.map((f, idx) => (
-              <tr key={`${f.orden}-${idx}`} className="border-t border-slate-100">
-                <td className="py-1.5 pr-4 font-semibold tabular-nums text-slate-700">{f.orden}</td>
-                <td className="py-1.5 pr-4 text-slate-600">{f.proveedor}</td>
-                <td className="py-1.5 pr-4 text-slate-600">{f.localizacion}</td>
-                <td className="py-1.5 pr-4 tabular-nums text-slate-600">{fechaCorta(f.fecha ?? '')}</td>
-                <td className="py-1.5 pr-4 tabular-nums text-slate-600">
-                  {fechaCorta(f.ultimaRecepcion ?? '')}
-                </td>
-                <td className="py-1.5 text-right">
-                  <span className="text-[11px] font-semibold text-red-600">{f.motivo}</span>
-                </td>
-              </tr>
-            ))}
-            {r.incumplidas.length === 0 ? (
+            {r.filas.length === 0 ? (
               <tr>
-                <td colSpan={6} className="py-3 text-center text-xs font-semibold text-emerald-700">
+                <td colSpan={6} className="py-3 text-center text-xs font-semibold text-slate-500">
                   {r.evaluable > 0
                     ? 'Ninguna OC incumple la regla: nada que corregir.'
                     : 'No se pudo cruzar ninguna OC con las recepciones del proveedor.'}
                 </td>
               </tr>
-            ) : null}
+            ) : (
+              r.filas.map((f, idx) => (
+                <tr key={`${f.orden}-${idx}`} className="border-t border-slate-100">
+                  <td className="py-1.5 pr-4 font-semibold tabular-nums text-slate-700">{f.orden}</td>
+                  <td className="py-1.5 pr-4 text-slate-600">{f.proveedor}</td>
+                  <td className="py-1.5 pr-4 text-slate-600">{f.localizacion}</td>
+                  <td className="py-1.5 pr-4 tabular-nums text-slate-600">{fechaCorta(f.fecha ?? '')}</td>
+                  <td className="py-1.5 pr-4 tabular-nums text-slate-600">
+                    {fechaCorta(f.ultimaRecepcion ?? '')}
+                  </td>
+                  <td className="py-1.5 text-right">
+                    {/* LOGRADOS Y NO LOGRADOS en la misma lista: el badge
+                        dice quién pasa y quién no; el motivo queda sólo en
+                        el renglón que falla. */}
+                    {!f.evaluable ? (
+                      <Badge color={0}>Sin datos</Badge>
+                    ) : f.motivo ? (
+                      <>
+                        <Badge color={4}>No cumple</Badge>
+                        <span className="block text-[11px] font-semibold text-red-600">{f.motivo}</span>
+                      </>
+                    ) : (
+                      <Badge color={2}>Cumple</Badge>
+                    )}
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>

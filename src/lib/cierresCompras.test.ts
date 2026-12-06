@@ -581,6 +581,10 @@ describe('ocAbiertasDelMatriz', () => {
     expect(r.incumplidas).toHaveLength(1)
     expect(r.incumplidas[0].orden).toBe('90001')
     expect(r.porcentaje).toBe(0)
+    // El DESGLOSE se lleva TODAS las juzgadas: la que incumple (90001) y
+    // la que cumple (90002) — el usuario necesita ver los dos lados.
+    expect(r.filas.map((f) => f.orden)).toEqual(['90001', '90002'])
+    expect(r.filas.map((f) => f.motivo !== '')).toEqual([true, false])
   })
 
   it('100 % si ninguna OC abierta es anterior a su recepción', () => {
@@ -918,6 +922,9 @@ describe('cierres de Compras · dónde vive', () => {
     expect(paneles).toContain('aria-label={`Comprador de ${departamento}`}')
     expect(paneles).toContain('ID_NOMINA_COMPRADORES')
     expect(paneles).toContain('Sin asignar')
+    // El desglose de OC lista TODAS las juzgadas con su badge de estado.
+    expect(paneles).toContain('r.filas.map((f, idx) => (')
+    expect(paneles).toContain('<Badge color={2}>Cumple</Badge>')
     // Las tablas por departamento NO llevan la columna: sólo bandas y datos.
     const rentabilidad = paneles.slice(
       paneles.indexOf('export function DetalleRentabilidad'),
