@@ -633,3 +633,69 @@ describe('cierres · dónde vive', () => {
     expect(sql).toContain("item = 'Muestra de conciliación del inventario \"No Perecedero\"'")
   })
 })
+
+describe('red de sucursales · dónde vive', () => {
+  it('la semilla trae los OCHO indicadores: pesos 100, orden 1..8 y sus reglas', () => {
+    const filas = [
+      ...sql.matchAll(
+        /\('Red de sucursales', '(\w+)', '[^']*', '(\w+)', (\d+), (\d+), (\d+), (true|false)\)/g
+      )
+    ]
+    expect(filas).toHaveLength(8)
+    // Los pesos de la partida de ejemplo suman 100 (los reparte el Líder).
+    const pesos = filas.reduce((s, f) => s + Number(f[3]), 0)
+    expect(pesos).toBe(100)
+    expect(filas.map((f) => Number(f[5])).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+    const porClave = Object.fromEntries(
+      filas.map((f) => [
+        f[1],
+        { fuente: f[2], peso: Number(f[3]), objetivo: Number(f[4]), proporcional: f[6] === 'true' }
+      ])
+    )
+    // Los dos que prorratean (peso × %/100) con objetivo 1, como su fuente…
+    expect(porClave.metas_ventas).toEqual({ fuente: 'CSV', peso: 20, objetivo: 1, proporcional: true })
+    expect(porClave.delivery_red).toEqual({ fuente: 'CSV', peso: 5, objetivo: 1, proporcional: true })
+    // …y Botes con el mismo 70 proporcional que el de Inventario.
+    expect(porClave.botes_red).toEqual({ fuente: 'EVALUACION', peso: 5, objetivo: 70, proporcional: true })
+    expect(porClave.gestion_operativa).toEqual({ fuente: 'EVALUACION', peso: 30, objetivo: 95, proporcional: false })
+    expect(porClave.devoluciones_red).toEqual({ fuente: 'EVALUACION', peso: 10, objetivo: 95, proporcional: false })
+    expect(porClave.inventario_red).toEqual({ fuente: 'EVALUACION', peso: 15, objetivo: 95, proporcional: false })
+    expect(porClave.distribucion_carnes).toEqual({ fuente: 'MANUAL', peso: 10, objetivo: 100, proporcional: false })
+    expect(porClave.reporte_monitores).toEqual({ fuente: 'MANUAL', peso: 5, objetivo: 100, proporcional: false })
+  })
+
+  it('los cuatro de evaluación apuntan al módulo o al ítem EXACTO del catálogo', () => {
+    // El módulo entero va como LISTA para que cuenten TODAS las
+    // evaluaciones de tienda (el camino `modulo` + `item` null sólo mira
+    // evaluaciones de departamento).
+    expect(sql).toContain("set modulos = array['Operaciones de sucursal']")
+    expect(sql).toContain(`and clave = 'gestion_operativa'\n   and modulos is null`)
+    // Los tres de ítem: la RPC compara `m.nombre = … and i.texto = …`, así
+    // que el texto tiene que ser EXACTO — y el `where` ancla cada fila a SU
+    // clave para que un repegado no pisar otro puntero.
+    expect(sql).toContain(`item = 'Botes registrados',`)
+    expect(sql).toContain(`item = 'Devoluciones',`)
+    expect(sql).toContain(
+      `item = 'Muestra de conciliación del inventario "No Perecedero"',\n` +
+        '       updated_at = now()\n' +
+        ` where departamento = 'Red de sucursales' and clave = 'inventario_red' and modulo is null;`
+    )
+    for (const clave of ['botes_red', 'devoluciones_red', 'inventario_red']) {
+      expect(sql, clave).toContain(`and clave = '${clave}' and modulo is null`)
+    }
+  })
+
+  it('la pantalla re-toma solos los dos números de afuera y dice de dónde salen', () => {
+    // DELIVERY ← cierre de Mercadeo; METAS POR VENTAS ← los archivos de
+    // Compras con la regla por tienda (ambos en `cargar`).
+    expect(pagina).toContain('valorDeOtroCierre')
+    expect(pagina).toContain('alcanceDeMetasDeCompras')
+    expect(pagina).toContain("clave === 'delivery_red'")
+    expect(pagina).toContain('FUENTES_EXTERNAS')
+    expect(pagina).toContain('metasSucursalesDelCsv')
+    expect(datos).toContain('export async function valorDeOtroCierre')
+    // Y la fuente se muestra en la fila (badge + aclaración debajo).
+    expect(pagina).toContain("'Del cierre de Mercadeo'")
+    expect(pagina).toContain("'Del cierre de Compras'")
+  })
+})

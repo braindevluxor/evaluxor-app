@@ -457,6 +457,31 @@ export async function listarCierre(
   return { cierre, valores }
 }
 
+/**
+ * El % declarado de un punto de OTRO cierre del MISMO período: la fuente
+ * de «Delivery» de Red de sucursales, que toma su número del cierre de
+ * Mercadeo (punto «Servicio de Delivery»). `null` = no existe ese cierre o
+ * ese punto todavía no declaró.
+ */
+export async function valorDeOtroCierre(
+  periodo: string,
+  departamento: string,
+  clave: string
+): Promise<number | null> {
+  try {
+    const [indicadores, estado] = await Promise.all([
+      listarIndicadores(departamento),
+      listarCierre(periodo, departamento)
+    ])
+    const indicador = indicadores.find((x) => x.clave === clave)
+    if (!indicador || !estado.cierre) return null
+    const valor = estado.valores[indicador.id]
+    return valor === undefined ? null : valor
+  } catch {
+    return null
+  }
+}
+
 /** Abre el corte de un período y departamento (una fila por pareja). */
 export async function abrirCierre(periodo: string, departamento: string): Promise<Cierre> {
   const { data, error } = await supabase

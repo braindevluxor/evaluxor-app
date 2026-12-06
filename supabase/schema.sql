@@ -6606,6 +6606,81 @@ update public.cierre_indicador
    set fuente = 'EXCEL', objetivo = 1, proporcional = true, activo = true, updated_at = now()
  where departamento = 'Mercadeo' and clave = 'delivery' and fuente = 'CSV';
 
+-- ============================================================================
+-- RED DE SUCURSALES: OCHO INDICADORES (el quinto departamento de cierre)
+--
+-- Los pesos son una PARTIDA DE EJEMPLO que el Líder reparte desde «Pesos y
+-- objetivos» — suman 100 — y `on conflict do nothing` deja lo que ya esté
+-- cargado. Los objetivos siguen la convención del resto: 95 para lo que
+-- sale de las evaluaciones, 100 para lo manual, y 1 + PROPORCIONAL para
+-- los dos cuyo % se prorratea (el peso × %/100, como Mercadeo — Delivery).
+--
+-- CUATRO salen de las EVALUACIONES de las tiendas:
+--   · GESTIÓN OPERATIVA (30): el MÓDULO ENTERO «Operaciones de sucursal»
+--     en cada evaluación del período. Va con `modulos` (lista de UNO) para
+--     que cuenten TODAS las evaluaciones de tienda —el camino de
+--     `modulo` + `item` null sólo mira evaluaciones de DEPARTAMENTO—, igual
+--     que «Evaluación en sucursal» de Talento Humano.
+--   · BOTES (5), DEVOLUCIONES (10) e INVENTARIO (15): los ÍTEMS del módulo
+--     «Movimientos del Inventario en sucursal» —«Botes registrados»,
+--     «Devoluciones» y la conciliación «No Perecedero»— con la MISMA regla
+--     que los puntos homónimos de Inventario. Botes prorratea desde el
+--     objetivo 70 (idem Inventario).
+--
+-- DOS toman su número de AFUERA (la pantalla los re-toma solos en cada
+-- carga mientras el cierre esté abierto):
+--   · METAS POR VENTAS (20): la regla por TIENDA sobre los archivos que YA
+--     subió Compras en «Objetivos en las ventas» — una sucursal cumple si
+--     ≥70 % de sus departamentos llegó a su meta, y el % del punto es el %
+--     de sucursales que cumplen. PROPORCIONAL con objetivo 1.
+--   · DELIVERY (5): el % declarado en el cierre de Mercadeo, punto
+--     «Servicio de Delivery». Mismo tratamiento proporcional que su fuente.
+--
+-- DOS se declaran a mano: DISTRIBUCIÓN DE CARNES y REPORTE DE MONITORES.
+-- ============================================================================
+insert into public.cierre_indicador (departamento, clave, nombre, fuente, peso, objetivo, orden, proporcional)
+values
+  ('Red de sucursales', 'gestion_operativa', 'Gestión operativa', 'EVALUACION', 30, 95, 1, false),
+  ('Red de sucursales', 'metas_ventas', 'Metas por ventas', 'CSV', 20, 1, 2, true),
+  ('Red de sucursales', 'botes_red', 'Botes', 'EVALUACION', 5, 70, 3, true),
+  ('Red de sucursales', 'devoluciones_red', 'Devoluciones', 'EVALUACION', 10, 95, 4, false),
+  ('Red de sucursales', 'delivery_red', 'Delivery', 'CSV', 5, 1, 5, true),
+  ('Red de sucursales', 'inventario_red', 'Inventario', 'EVALUACION', 15, 95, 6, false),
+  ('Red de sucursales', 'distribucion_carnes', 'Distribución de carnes', 'MANUAL', 10, 100, 7, false),
+  ('Red de sucursales', 'reporte_monitores', 'Reporte de monitores', 'MANUAL', 5, 100, 8, false)
+on conflict (departamento, clave) do nothing;
+
+-- EL PUNTO DE MÓDULO: la lista `modulos` (todas las evaluaciones de tienda
+-- que contestaron el módulo), con el MISMO `where ... is null` que usan los
+-- seeds de Inventario: se llena si la semilla no lo trajo y un repegado no
+-- pisa un puntero que alguien haya cambiado a mano.
+update public.cierre_indicador
+   set modulos = array['Operaciones de sucursal'], updated_at = now()
+ where departamento = 'Red de sucursales'
+   and clave = 'gestion_operativa'
+   and modulos is null;
+
+-- LOS TRES DE ÍTEM, con el texto EXACTO del catálogo (la RPC compara
+-- `m.nombre = … and i.texto = …`; un texto distinto y el punto queda en
+-- «Módulo o ítem no encontrado» para siempre).
+update public.cierre_indicador
+   set modulo = 'Movimientos del Inventario en sucursal',
+       item = 'Botes registrados',
+       updated_at = now()
+ where departamento = 'Red de sucursales' and clave = 'botes_red' and modulo is null;
+
+update public.cierre_indicador
+   set modulo = 'Movimientos del Inventario en sucursal',
+       item = 'Devoluciones',
+       updated_at = now()
+ where departamento = 'Red de sucursales' and clave = 'devoluciones_red' and modulo is null;
+
+update public.cierre_indicador
+   set modulo = 'Movimientos del Inventario en sucursal',
+       item = 'Muestra de conciliación del inventario "No Perecedero"',
+       updated_at = now()
+ where departamento = 'Red de sucursales' and clave = 'inventario_red' and modulo is null;
+
 -- LOS PROMEDIOS DEL PERÍODO: para cada indicador que tenga módulo e ítem
 -- cargados, por qué sucursal y en total.
 --

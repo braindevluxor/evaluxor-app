@@ -533,6 +533,129 @@ export function objetivosDeVentas(
   return evaluarObjetivos(filasDeObjetivos(actual, anterior, metas), ponderacion, excluidos)
 }
 
+/* --- METAS POR VENTAS (RED DE SUCURSALES) ---------------------------------- */
+
+/**
+ * El UMBRAL por tienda: una SUCURSAL CUMPLE si ≥70 % de sus departamentos
+ * llegó a su meta (regla del cierre de Red de sucursales).
+ */
+export const UMBRAL_DEPARTAMENTOS_POR_SUCURSAL = 70
+
+export interface ResultadoMetasSucursales {
+  /** % de SUCURSALES que llegaron al umbral; null = sin datos. */
+  porcentaje: number | null
+  /** Sucursales con al menos un departamento con meta. */
+  sucursales: number
+  /** De esas, las que cumplen el umbral. */
+  cumplen: number
+  /** Pares (sucursal, departamento) con meta > 0: los evaluables. */
+  departamentos: number
+  /** De esos, los que llegaron a su meta. */
+  departamentosCumplen: number
+  /** El aviso para `avisar()` y el pie del desglose. */
+  resumen: string
+}
+
+/**
+ * Un archivo de VENTAS o de METAS agrupado por (SUCURSAL, DEPARTAMENTO):
+ * la misma forma de `mapaDelCsv` con la columna de TIENDA además — el
+ * reporte de ventas es de detalle (artículo × localización) y el de metas
+ * trae una fila por sucursal y departamento, así que en los DOS se busca
+ * «Sucursal» o «Localización». Las filas del MISMO par se SUMAN (el
+ * detalle trae varios renglones por par).
+ */
+function mapaSucursalDepartamento(
+  texto: string,
+  columnasValor: readonly string[],
+  reporte: string
+): Map<string, { sucursal: string; departamento: string; valor: number }> {
+  const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
+  if (lineas.length === 0) throw new Error(`El archivo está vacío: exportá ${reporte}.`)
+  const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
+  const colDepto = cabecera.findIndex((h) => h.includes('Departamento'))
+  const colSucursal = cabecera.findIndex((h) => h.includes('Sucursal') || h.includes('Localizaci'))
+  const colValor = cabecera.findIndex((h) => columnasValor.some((n) => h.includes(n)))
+  if (colDepto === -1) throw new Error(`El archivo no tiene la columna «Departamento»: usá ${reporte}.`)
+  if (colSucursal === -1) {
+    throw new Error(
+      `El archivo no tiene la columna «Sucursal» ni «Localización»: sin la tienda no se puede calcular por sucursal (${reporte}).`
+    )
+  }
+  if (colValor === -1) {
+    const nombres = `«${columnasValor.join('», «')}»`
+    throw new Error(`El archivo no trae ninguna columna de valores (${nombres}): usá ${reporte}.`)
+  }
+  const acumulado = new Map<string, { sucursal: string; departamento: string; valor: number }>()
+  for (let i = 1; i < lineas.length; i++) {
+    const c = lineas[i].split(';')
+    if (c.length !== cabecera.length) continue
+    const sucursal = (c[colSucursal] ?? '').trim()
+    const departamento = (c[colDepto] ?? '').trim()
+    if (!sucursal || !departamento) continue
+    const valor = numeroDe(c[colValor] ?? '')
+    if (!Number.isFinite(valor)) continue
+    const llave = `${llaveDe(sucursal)}|${llaveDe(departamento)}`
+    const previo = acumulado.get(llave)
+    if (previo) previo.valor += valor
+    else acumulado.set(llave, { sucursal, departamento, valor })
+  }
+  return acumulado
+}
+
+/**
+ * METAS POR VENTAS (Red de sucursales) — LA REGLA POR TIENDA:
+ *
+ * 1. Un DEPARTAMENTO de una tienda cumple si sus ventas del mes llegan a
+ *    su meta (los pares sin meta > 0 no se evalúan).
+ * 2. Una SUCURSAL cumple si ≥70 % de sus departamentos cumplió.
+ * 3. El % del punto es el % de SUCURSALES que cumplen — y el punto es
+ *    PROPORCIONAL (aporta peso × %/100), así que 80 % aporta 80 % de 20.
+ *
+ * Los DOS archivos son los que YA subió Compras en «Objetivos en las
+ * ventas» (ventas-actual.csv y metas.csv): no se vuelve a subir nada.
+ * Sin tienda en el archivo o sin metas → `porcentaje` null con el resumen
+ * diciendo qué falta (el punto no se declara con datos incompletos).
+ */
+export function metasSucursalesDelCsv(
+  ventasTexto: string,
+  metasTexto: string,
+  umbral: number = UMBRAL_DEPARTAMENTOS_POR_SUCURSAL
+): ResultadoMetasSucursales {
+  const ventas = mapaSucursalDepartamento(
+    ventasTexto,
+    ['Ventas', 'Unidades', 'Monto'],
+    'el reporte de ventas por departamento'
+  )
+  const metas = mapaSucursalDepartamento(metasTexto, ['Meta', 'Objetivo'], 'el archivo de metas por departamento')
+
+  const porSucursal = new Map<string, { total: number; cumple: number }>()
+  let departamentos = 0
+  let departamentosCumplen = 0
+  for (const [llave, meta] of metas) {
+    // Sin meta > 0 no hay de dónde juzgar al departamento: queda fuera.
+    if (!(meta.valor > 0)) continue
+    const tienda = porSucursal.get(meta.sucursal) ?? { total: 0, cumple: 0 }
+    tienda.total++
+    departamentos++
+    // Sin ventas cargadas para ese par: 0 — no llegó a la meta.
+    if ((ventas.get(llave)?.valor ?? 0) >= meta.valor) {
+      tienda.cumple++
+      departamentosCumplen++
+    }
+    porSucursal.set(meta.sucursal, tienda)
+  }
+
+  const sucursales = porSucursal.size
+  const cumplen = [...porSucursal.values()].filter((t) => (t.cumple / t.total) * 100 >= umbral).length
+  const porcentaje = sucursales === 0 ? null : Math.round((cumplen / sucursales) * 10000) / 100
+  const resumen =
+    porcentaje === null
+      ? 'Los archivos de Compras no traen metas por tienda: importá ventas y metas en «Objetivos en las ventas» de Compras y volvé a cargar este cierre.'
+      : `Metas por tienda: ${cumplen} de ${sucursales} sucursales cumplen (≥${umbral} % de sus departamentos) · ${departamentosCumplen} de ${departamentos} departamentos en meta → ${porcentaje} %.`
+
+  return { porcentaje, sucursales, cumplen, departamentos, departamentosCumplen, resumen }
+}
+
 /* --- FRECUENCIA DE DESPACHO ------------------------------------------------ */
 
 /** Mínimo de despachos por proveedor y sucursal en el mes. */

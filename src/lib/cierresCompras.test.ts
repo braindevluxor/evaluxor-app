@@ -11,6 +11,7 @@ import {
   frecuenciaDespachoDelCsv,
   leerDespachosDelCsv,
   metasDelCsv,
+  metasSucursalesDelCsv,
   MINIMO_DESPACHOS,
   ocAbiertasDelMatriz,
   ocNoProgramadasDelMatriz,
@@ -246,6 +247,67 @@ describe('bandasDeConfig / ponderacionDeConfig', () => {
     expect(periodoAnterior('2026-07')).toBe('2026-06')
     expect(periodoAnterior('2026-01')).toBe('2025-12')
     expect(periodoAnterior('basura')).toBe('basura')
+  })
+})
+
+/* --- METAS POR VENTAS (RED DE SUCURSALES) ---------------------------------- */
+
+describe('metasSucursalesDelCsv · la regla por tienda', () => {
+  const ventas = [
+    'Departamento;Localización;Ventas',
+    'CARNICERIA;Acacias;120',
+    'LACTEOS;Acacias;90',
+    'CARNICERIA;Norte;120',
+    'LACTEOS;Norte;150',
+    'FRUVER;Norte;80',
+    'HIGIENE;Norte;110',
+    'CARNICERIA;Sur;120',
+    'LACTEOS;Sur;150',
+    'FRUVER;Sur;110',
+    'HIGIENE;Sur;80'
+  ].join('\n')
+  const metas = [
+    'Departamento;Sucursal;Meta',
+    'CARNICERIA;Acacias;100',
+    'LACTEOS;Acacias;100',
+    'CARNICERIA;Norte;100',
+    'LACTEOS;Norte;100',
+    'FRUVER;Norte;100',
+    'HIGIENE;Norte;100',
+    'CARNICERIA;Sur;100',
+    'LACTEOS;Sur;100',
+    'FRUVER;Sur;100',
+    'HIGIENE;Sur;100'
+  ].join('\n')
+
+  it('una tienda cumple con ≥70 % de sus departamentos y el % es de TIENDAS', () => {
+    const r = metasSucursalesDelCsv(ventas, metas)
+    // Acacias 1 de 2 (50 %) no llega; Norte 3 de 4 (75 %) y Sur 3 de 4 sí.
+    expect(r.sucursales).toBe(3)
+    expect(r.cumplen).toBe(2)
+    expect(r.porcentaje).toBe(66.67)
+    expect(r.departamentos).toBe(10)
+    expect(r.departamentosCumplen).toBe(7)
+    expect(r.resumen).toContain('2 de 3 sucursales')
+  })
+
+  it('el umbral es EXCLUSIVO desde 70 (70 exactos cumplen) y con 0 tiendas no hay número', () => {
+    // 2 de 4 departamentos = 50 %: con umbral 50 la tienda cumple.
+    const v = ['Departamento;Localización;Ventas', 'A;T1;110', 'B;T1;90', 'C;T1;110', 'D;T1;90'].join('\n')
+    const m = ['Departamento;Sucursal;Meta', 'A;T1;100', 'B;T1;100', 'C;T1;100', 'D;T1;100'].join('\n')
+    const r = metasSucursalesDelCsv(v, m, 50)
+    expect(r.cumplen).toBe(1)
+    expect(r.porcentaje).toBe(100)
+    // Sin filas de meta: no se inventa un cero.
+    const vacio = metasSucursalesDelCsv(v, 'Departamento;Sucursal;Meta')
+    expect(vacio.porcentaje).toBeNull()
+    expect(vacio.resumen).toContain('no traen metas por tienda')
+  })
+
+  it('un archivo sin columna de tienda no sirve y lo dice', () => {
+    expect(() =>
+      metasSucursalesDelCsv(ventas, 'Departamento;Meta\nCARNICERIA;100')
+    ).toThrow('no tiene la columna')
   })
 })
 

@@ -30,6 +30,7 @@ import {
   frecuenciaDespachoDelCsv,
   leerDespachosDelCsv,
   metasDelCsv,
+  metasSucursalesDelCsv,
   ocAbiertasDelMatriz,
   ocNoProgramadasDelMatriz,
   objetivosDeVentas,
@@ -100,6 +101,7 @@ import {
   subirImagenCierros,
   subirJsonCierros,
   verImagenCierros,
+  valorDeOtroCierre,
   type Cierre,
   type CierreIndicador,
   type PromedioAutomatico
@@ -138,6 +140,40 @@ function llaveBorrador(periodo: string, departamento: string): string {
 /** `3116.707` → `3.116,71`: las unidades en negativo, sin símbolo. */
 function nUnidades(n: number): string {
   return new Intl.NumberFormat('es-VE', { maximumFractionDigits: 2 }).format(n)
+}
+
+/**
+ * RED DE SUCURSALES · De DÓNDE SALE el número de los dos puntos que no se
+ * declaran ni se importan en este cierre: la pantalla los re-toma solos en
+ * cada carga (ver `cargar`) mientras el cierre esté abierto. El campo
+ * sigue siendo editable: es el respaldo cuando la fuente todavía no existe.
+ */
+const FUENTES_EXTERNAS: Record<string, string> = {
+  delivery_red: 'Sale del cierre de Mercadeo · Servicio de Delivery',
+  metas_ventas: 'Sale de las ventas y metas de Compras · ≥70 % de departamentos por tienda'
+}
+
+/**
+ * METAS POR VENTAS (Red de sucursales): la regla por TIENDA sobre los
+ * archivos que YA subió Compras — ventas-actual.csv y metas.csv de
+ * «Objetivos en las ventas»—. No se vuelve a subir nada acá. `null` =
+ * todavía no están los dos archivos en Compras (o no se pudieron leer).
+ */
+async function alcanceDeMetasDeCompras(periodo: string): Promise<number | null> {
+  const [ventas, metas] = await Promise.all([
+    leerCsvCierros(periodo, 'Compras', 'objetivos_ventas', 'ventas-actual.csv'),
+    leerCsvCierros(periodo, 'Compras', 'objetivos_ventas', 'metas.csv')
+  ])
+  if (!ventas || !metas) return null
+  try {
+    const [tVentas, tMetas] = await Promise.all([
+      textoDeCsv(new Uint8Array(await ventas.blob.arrayBuffer())),
+      textoDeCsv(new Uint8Array(await metas.blob.arrayBuffer()))
+    ])
+    return metasSucursalesDelCsv(tVentas, tMetas).porcentaje
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -889,6 +925,32 @@ export function CierresPage() {
         }
         if (aEscribir.length) await Promise.all(aEscribir)
       }
+
+      // RED DE SUCURSALES · LOS DOS PUNTOS QUE SU NÚMERO SALE DE AFUERA:
+      // DELIVERY (el % que declaró Mercadeo en «Servicio de Delivery») y
+      // METAS POR VENTAS (la regla por tienda sobre los archivos de
+      // Compras). Se toman solos en CADA carga —el MISMO patrón que los
+      // promedios—: el valor queda en `cierre_valor` para que la nota sepa
+      // con qué se cerró, y el campo sigue editable por si la fuente
+      // todavía no existe. Si la fuente no está, no se pone nada.
+      if (d === 'Red de sucursales') {
+        const externos: [CierreIndicador, Promise<number | null>][] = []
+        const delivery = inds.find((x) => x.clave === 'delivery_red')
+        if (delivery) externos.push([delivery, valorDeOtroCierre(p, 'Mercadeo', 'delivery')])
+        const metas = inds.find((x) => x.clave === 'metas_ventas')
+        if (metas) externos.push([metas, alcanceDeMetasDeCompras(p)])
+        const aEscribirExternos: Promise<void>[] = []
+        for (const [ind, promesa] of externos) {
+          const valor = await promesa.catch(() => null)
+          if (valor === null || crudo[ind.id] === String(valor)) continue
+          crudo[ind.id] = String(valor)
+          if (estado.cierre?.estado === 'ABIERTO') {
+            aEscribirExternos.push(guardarValor(estado.cierre.id, ind.id, valor).catch(() => undefined))
+          }
+        }
+        if (aEscribirExternos.length) await Promise.all(aEscribirExternos)
+      }
+
       setValores(crudo)
 
       // LAS CAPTURAS de Diseño y publicidad: con CERO el punto pasa, así
@@ -2071,6 +2133,15 @@ export function CierresPage() {
                     <tr key={i.id} className="border-t border-slate-100">
                       <td className="px-4 py-3">
                         <span className="block font-semibold text-slate-800">{nombreFila}</span>
+                        {/* RED DE SUCURSALES · Los DOS puntos cuyo número
+                            se toma de afuera: se dice de dónde sale, para
+                            que el campo tecleado se entienda como respaldo
+                            y no como la fuente. */}
+                        {FUENTES_EXTERNAS[i.clave] ? (
+                          <span className="block text-[11px] text-slate-400">
+                            {FUENTES_EXTERNAS[i.clave]}
+                          </span>
+                        ) : null}
                         {/* DEPLEGABLE del desglose: el mismo modelo del
                             «Detalles» de las conciliaciones — un botón en la
                             fila y la tabla debajo. Para TODO punto con
@@ -2359,14 +2430,28 @@ export function CierresPage() {
                             ) : null}
                           </div>
                         ) : (
-                          <Badge color={i.fuente === 'EVALUACION' ? 5 : i.fuente === 'MANUAL' ? 0 : 3}>
-                            {i.fuente === 'EVALUACION'
-                              ? 'Evaluación'
-                              : i.fuente === 'MANUAL'
-                                ? 'Declarado a mano'
-                                : i.fuente === 'API'
-                                  ? 'Consulta a API'
-                                  : 'Importación CSV'}
+                          <Badge
+                            color={
+                              i.clave === 'delivery_red' || i.clave === 'metas_ventas'
+                                ? 3
+                                : i.fuente === 'EVALUACION'
+                                  ? 5
+                                  : i.fuente === 'MANUAL'
+                                    ? 0
+                                    : 3
+                            }
+                          >
+                            {i.clave === 'delivery_red'
+                              ? 'Del cierre de Mercadeo'
+                              : i.clave === 'metas_ventas'
+                                ? 'Del cierre de Compras'
+                                : i.fuente === 'EVALUACION'
+                                  ? 'Evaluación'
+                                  : i.fuente === 'MANUAL'
+                                    ? 'Declarado a mano'
+                                    : i.fuente === 'API'
+                                      ? 'Consulta a API'
+                                      : 'Importación CSV'}
                           </Badge>
                         )}
                       </td>
