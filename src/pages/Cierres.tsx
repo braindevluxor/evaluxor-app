@@ -146,8 +146,11 @@ function nUnidades(n: number): string {
 /**
  * RED DE SUCURSALES · De DÓNDE SALE el número de los dos puntos que no se
  * declaran ni se importan en este cierre: la pantalla los re-toma solos en
- * cada carga (ver `cargar`) mientras el cierre esté abierto. El campo
- * sigue siendo editable: es el respaldo cuando la fuente todavía no existe.
+ * cada carga (ver `cargar`) mientras el cierre esté abierto. El % NO se
+ * edita a mano — se muestra como los automáticos, con esta fuente en el
+ * título—; si la fuente todavía no existe, el punto queda «Sin declarar»
+ * y se arregla ALLÁ (subiendo los archivos en Compras o declarando en
+ * Mercadeo), no acá.
  */
 const FUENTES_EXTERNAS: Record<string, string> = {
   delivery_red: 'Sale del cierre de Mercadeo · Servicio de Delivery',
@@ -942,8 +945,10 @@ export function CierresPage() {
       // METAS POR VENTAS (la regla por tienda sobre los archivos de
       // Compras). Se toman solos en CADA carga —el MISMO patrón que los
       // promedios—: el valor queda en `cierre_valor` para que la nota sepa
-      // con qué se cerró, y el campo sigue editable por si la fuente
-      // todavía no existe. Si la fuente no está, no se pone nada.
+      // con qué se cerró. El % NO se edita a mano en la fila (los dos
+      // quedan como los automáticos, con su fuente en el título): si la
+      // fuente no está, el punto queda «Sin declarar» y se arregla allá —
+      // subiendo los archivos en Compras o declarando en Mercadeo.
       if (d === 'Red de sucursales') {
         const aEscribirExternos: Promise<void>[] = []
 
@@ -2114,6 +2119,11 @@ export function CierresPage() {
                   // no la clave (Almacén y logistica tiene «Vigencia de los
                   // permisos» declarado a mano con la misma clave).
                   const esApi = i.fuente === 'API'
+                  // ¿Es uno de los dos puntos que su % SALE DE AFUERA
+                  // (Red de sucursales: Delivery de Mercadeo, Metas de
+                  // Compras)? Se muestra como un automático y NO lleva
+                  // campo editable: la fuente manda.
+                  const saleDeFuenteExterna = i.clave in FUENTES_EXTERNAS
                   // Y éstos se declaran con un FORMULARIO en la pantalla
                   // (Mercadeo): el % no se teclea, sale de los datos del
                   // panel — mes anterior contra mes actual, los SKU de
@@ -2606,12 +2616,13 @@ export function CierresPage() {
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {esAutomatico(i) || importable || esApi || esFormulario ? (
+                        {esAutomatico(i) || importable || esApi || esFormulario || saleDeFuenteExterna ? (
                           // SIN campo que tipear: el valor sale del promedio
                           // del período (automático), del resultado de la
-                          // importación (CSV/Excel), de la consulta a la API
-                          // o del FORMULARIO del punto — es el que lee la
-                          // nota y el que se congela al cerrar.
+                          // importación (CSV/Excel), de la consulta a la API,
+                          // del FORMULARIO del punto o —los dos de Red de
+                          // sucursales— de SU FUENTE externa: es el que lee
+                          // la nota y el que se congela al cerrar.
                           <span
                             className={cn(
                               'text-xs font-bold tabular-nums',
@@ -2620,6 +2631,12 @@ export function CierresPage() {
                             title={
                               esAutomatico(i)
                                 ? detalleAutomatico(i)
+                                : saleDeFuenteExterna
+                                  ? `${
+                                      i.clave === 'metas_ventas' && detalleMetas
+                                        ? detalleMetas
+                                        : FUENTES_EXTERNAS[i.clave]
+                                    } — no se edita a mano.`
                                 : esApi
                                   ? 'Se declara sólo al consultar la API: no se edita a mano.'
                                   : esFormulario

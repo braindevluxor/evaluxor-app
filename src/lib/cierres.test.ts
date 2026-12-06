@@ -694,6 +694,10 @@ describe('red de sucursales · dónde vive', () => {
     expect(pagina).toContain('FUENTES_EXTERNAS')
     expect(pagina).toContain('metasSucursalesDelCsv')
     expect(pagina).toContain('detalleMetas') // el detalle del cálculo en la fila
+    // Y el % NO lleva campo editable: los dos son como los automáticos,
+    // con su fuente en el título.
+    expect(pagina).toContain('saleDeFuenteExterna')
+    expect(pagina).toContain('i.clave in FUENTES_EXTERNAS')
     expect(datos).toContain('export async function valorDeOtroCierre')
     // Y la fuente se muestra en la fila (badge + aclaración debajo).
     expect(pagina).toContain("'Del cierre de Mercadeo'")
