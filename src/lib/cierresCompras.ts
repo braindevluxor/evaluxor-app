@@ -557,18 +557,17 @@ export interface ResultadoMetasSucursales {
 }
 
 /**
- * Un archivo de VENTAS o de METAS agrupado por (SUCURSAL, DEPARTAMENTO):
- * la misma forma de `mapaDelCsv` con la columna de TIENDA además — el
- * reporte de ventas es de detalle (artículo × localización) y el de metas
- * trae una fila por sucursal y departamento, así que en los DOS se busca
- * «Sucursal» o «Localización». Las filas del MISMO par se SUMAN (el
- * detalle trae varios renglones por par).
+ * Un archivo de VENTAS o de METAS reducido a sus pares (sucursal,
+ * departamento) SUMADOS: la misma forma de `mapaDelCsv` con la columna de
+ * TIENDA además — el reporte de ventas es de detalle (artículo ×
+ * localización) y el de metas trae una fila por sucursal y departamento,
+ * así que en los DOS se busca «Sucursal» o «Localización».
  */
 function mapaSucursalDepartamento(
   texto: string,
   columnasValor: readonly string[],
   reporte: string
-): Map<string, { sucursal: string; departamento: string; valor: number }> {
+): { sucursal: string; departamento: string; valor: number }[] {
   const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
   if (lineas.length === 0) throw new Error(`El archivo está vacío: exportá ${reporte}.`)
   const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
@@ -599,7 +598,7 @@ function mapaSucursalDepartamento(
     if (previo) previo.valor += valor
     else acumulado.set(llave, { sucursal, departamento, valor })
   }
-  return acumulado
+  return [...acumulado.values()]
 }
 
 /**
@@ -610,6 +609,11 @@ function mapaSucursalDepartamento(
  * 2. Una SUCURSAL cumple si ≥70 % de sus departamentos cumplió.
  * 3. El % del punto es el % de SUCURSALES que cumplen — y el punto es
  *    PROPORCIONAL (aporta peso × %/100), así que 80 % aporta 80 % de 20.
+ *
+ * El CRUCE ENTRE ARCHIVOS tolera la escritura distinta de la tienda
+ * (`001 Supermercados… (Acacias)` contra `ACACIAS`): primero el par exacto
+ * con la llave normalizada y después CONTENIDO MUTUO —el mismo criterio que
+ * `parDeOc` de las órdenes de compra—, ganando el nombre más largo.
  *
  * Los DOS archivos son los que YA subió Compras en «Objetivos en las
  * ventas» (ventas-actual.csv y metas.csv): no se vuelve a subir nada.
@@ -628,17 +632,39 @@ export function metasSucursalesDelCsv(
   )
   const metas = mapaSucursalDepartamento(metasTexto, ['Meta', 'Objetivo'], 'el archivo de metas por departamento')
 
+  // Índices de ventas: el par exacto y, por departamento, las tiendas para
+  // el cruce por contenido.
+  const ventasPorPar = new Map<string, number>()
+  const ventasPorDep = new Map<string, { suc: string; valor: number }[]>()
+  for (const f of ventas) {
+    const suc = llaveDe(f.sucursal)
+    ventasPorPar.set(`${suc}|${llaveDe(f.departamento)}`, f.valor)
+    const lista = ventasPorDep.get(llaveDe(f.departamento)) ?? []
+    lista.push({ suc, valor: f.valor })
+    ventasPorDep.set(llaveDe(f.departamento), lista)
+  }
+  /** Las ventas de un par; 0 = no llegó (o la tienda no figura). */
+  const ventasDe = (f: { sucursal: string; departamento: string }): number => {
+    const suc = llaveDe(f.sucursal)
+    const dep = llaveDe(f.departamento)
+    const exacto = ventasPorPar.get(`${suc}|${dep}`)
+    if (exacto !== undefined) return exacto
+    const candidatos = (ventasPorDep.get(dep) ?? [])
+      .filter((v) => v.suc.includes(suc) || suc.includes(v.suc))
+      .sort((a, b) => b.suc.length - a.suc.length)
+    return candidatos[0]?.valor ?? 0
+  }
+
   const porSucursal = new Map<string, { total: number; cumple: number }>()
   let departamentos = 0
   let departamentosCumplen = 0
-  for (const [llave, meta] of metas) {
+  for (const meta of metas) {
     // Sin meta > 0 no hay de dónde juzgar al departamento: queda fuera.
     if (!(meta.valor > 0)) continue
     const tienda = porSucursal.get(meta.sucursal) ?? { total: 0, cumple: 0 }
     tienda.total++
     departamentos++
-    // Sin ventas cargadas para ese par: 0 — no llegó a la meta.
-    if ((ventas.get(llave)?.valor ?? 0) >= meta.valor) {
+    if (ventasDe(meta) >= meta.valor) {
       tienda.cumple++
       departamentosCumplen++
     }
@@ -651,7 +677,7 @@ export function metasSucursalesDelCsv(
   const resumen =
     porcentaje === null
       ? 'Los archivos de Compras no traen metas por tienda: importá ventas y metas en «Objetivos en las ventas» de Compras y volvé a cargar este cierre.'
-      : `Metas por tienda: ${cumplen} de ${sucursales} sucursales cumplen (≥${umbral} % de sus departamentos) · ${departamentosCumplen} de ${departamentos} departamentos en meta → ${porcentaje} %.`
+      : `Metas por tienda: ${cumplen} de ${sucursales} sucursales cumplen (≥${umbral} % de sus departamentos) · ${departamentosCumplen} de ${departamentos} pares tienda-departamento llegaron a su meta → ${porcentaje} %.`
 
   return { porcentaje, sucursales, cumplen, departamentos, departamentosCumplen, resumen }
 }

@@ -309,6 +309,27 @@ describe('metasSucursalesDelCsv · la regla por tienda', () => {
       metasSucursalesDelCsv(ventas, 'Departamento;Meta\nCARNICERIA;100')
     ).toThrow('no tiene la columna')
   })
+
+  it('el cruce de tiendas tolera la escritura distinta entre archivos', () => {
+    // El reporte de ventas escribe la localización larga y el de metas la
+    // corta: el par EXACTO falla, manda el CONTENIDO MUTUO (igual que parDeOc).
+    const vLarga = [
+      'Departamento;Localización;Ventas',
+      'CARNICERIA;001 Supermercados Luxor C.A. (Acacias);150'
+    ].join('\n')
+    const mCorta = ['Departamento;Sucursal;Meta', 'CARNICERIA;ACACIAS;100'].join('\n')
+    const r = metasSucursalesDelCsv(vLarga, mCorta)
+    expect(r.porcentaje).toBe(100)
+    expect(r.departamentosCumplen).toBe(1)
+    // Con ventas DEBAJO de la meta, el mismo cruce sigue pareando (y no cumple).
+    const vBaja = [
+      'Departamento;Localización;Ventas',
+      'CARNICERIA;001 Supermercados Luxor C.A. (Acacias);80'
+    ].join('\n')
+    const r2 = metasSucursalesDelCsv(vBaja, mCorta)
+    expect(r2.porcentaje).toBe(0)
+    expect(r2.departamentosCumplen).toBe(0)
+  })
 })
 
 /* --- OBJETIVOS EN LAS VENTAS ----------------------------------------------- */

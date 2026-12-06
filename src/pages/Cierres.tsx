@@ -43,6 +43,7 @@ import {
   type BandaRentabilidad,
   type PonderacionVentas,
   type ResultadoFrecuencia,
+  type ResultadoMetasSucursales,
   type ResultadoObjetivos,
   type ResultadoOc,
   type ResultadoRentabilidad
@@ -158,8 +159,11 @@ const FUENTES_EXTERNAS: Record<string, string> = {
  * archivos que YA subió Compras — ventas-actual.csv y metas.csv de
  * «Objetivos en las ventas»—. No se vuelve a subir nada acá. `null` =
  * todavía no están los dos archivos en Compras (o no se pudieron leer).
+ * Devuelve el resultado COMPLETO: el resumen (sucursales cumplen X de Y,
+ * pares tienda-departamento) es lo que se muestra en la fila para que se
+ * vea el cálculo, no sólo el número.
  */
-async function alcanceDeMetasDeCompras(periodo: string): Promise<number | null> {
+async function resultadoMetasDeCompras(periodo: string): Promise<ResultadoMetasSucursales | null> {
   const [ventas, metas] = await Promise.all([
     leerCsvCierros(periodo, 'Compras', 'objetivos_ventas', 'ventas-actual.csv'),
     leerCsvCierros(periodo, 'Compras', 'objetivos_ventas', 'metas.csv')
@@ -170,7 +174,7 @@ async function alcanceDeMetasDeCompras(periodo: string): Promise<number | null> 
       textoDeCsv(new Uint8Array(await ventas.blob.arrayBuffer())),
       textoDeCsv(new Uint8Array(await metas.blob.arrayBuffer()))
     ])
-    return metasSucursalesDelCsv(tVentas, tMetas).porcentaje
+    return metasSucursalesDelCsv(tVentas, tMetas)
   } catch {
     return null
   }
@@ -539,6 +543,13 @@ export function CierresPage() {
    * botón de la cabecera (sólo con el cierre de Compras seleccionado).
    */
   const [distribucionComprador, setDistribucionComprador] = useState(false)
+  /**
+   * RED DE SUCURSALES · El DETALLE del cálculo de Metas por ventas
+   * («X de Y sucursales cumplen · N de M pares en meta»): se muestra en
+   * la fila del punto para que se vea que el número se calculó y con qué,
+   * y no sólo el resultado.
+   */
+  const [detalleMetas, setDetalleMetas] = useState<string | null>(null)
   /**
    * COMPRAS · Los COMPRADORES, para sugerirlos al asignar el comprador de
    * un departamento en «Distribución por comprador». LA FUENTE: los
@@ -934,21 +945,39 @@ export function CierresPage() {
       // con qué se cerró, y el campo sigue editable por si la fuente
       // todavía no existe. Si la fuente no está, no se pone nada.
       if (d === 'Red de sucursales') {
-        const externos: [CierreIndicador, Promise<number | null>][] = []
-        const delivery = inds.find((x) => x.clave === 'delivery_red')
-        if (delivery) externos.push([delivery, valorDeOtroCierre(p, 'Mercadeo', 'delivery')])
-        const metas = inds.find((x) => x.clave === 'metas_ventas')
-        if (metas) externos.push([metas, alcanceDeMetasDeCompras(p)])
         const aEscribirExternos: Promise<void>[] = []
-        for (const [ind, promesa] of externos) {
-          const valor = await promesa.catch(() => null)
-          if (valor === null || crudo[ind.id] === String(valor)) continue
-          crudo[ind.id] = String(valor)
-          if (estado.cierre?.estado === 'ABIERTO') {
-            aEscribirExternos.push(guardarValor(estado.cierre.id, ind.id, valor).catch(() => undefined))
+
+        const delivery = inds.find((x) => x.clave === 'delivery_red')
+        if (delivery) {
+          const valor = await valorDeOtroCierre(p, 'Mercadeo', 'delivery').catch(() => null)
+          if (valor !== null && crudo[delivery.id] !== String(valor)) {
+            crudo[delivery.id] = String(valor)
+            if (estado.cierre?.estado === 'ABIERTO') {
+              aEscribirExternos.push(guardarValor(estado.cierre.id, delivery.id, valor).catch(() => undefined))
+            }
           }
         }
+
+        const metas = inds.find((x) => x.clave === 'metas_ventas')
+        if (metas) {
+          const resultado = await resultadoMetasDeCompras(p).catch(() => null)
+          // El DETALLE va a la fila: con el número solo no se ve qué se
+          // calculó (¿0 % porque ninguna tienda llegó, o porque faltan datos?).
+          setDetalleMetas(resultado?.resumen ?? null)
+          const valor = resultado?.porcentaje ?? null
+          if (valor !== null && crudo[metas.id] !== String(valor)) {
+            crudo[metas.id] = String(valor)
+            if (estado.cierre?.estado === 'ABIERTO') {
+              aEscribirExternos.push(guardarValor(estado.cierre.id, metas.id, valor).catch(() => undefined))
+            }
+          }
+        } else {
+          setDetalleMetas(null)
+        }
+
         if (aEscribirExternos.length) await Promise.all(aEscribirExternos)
+      } else {
+        setDetalleMetas(null)
       }
 
       setValores(crudo)
@@ -2134,10 +2163,14 @@ export function CierresPage() {
                       <td className="px-4 py-3">
                         <span className="block font-semibold text-slate-800">{nombreFila}</span>
                         {/* RED DE SUCURSALES · Los DOS puntos cuyo número
-                            se toma de afuera: se dice de dónde sale, para
-                            que el campo tecleado se entienda como respaldo
-                            y no como la fuente. */}
-                        {FUENTES_EXTERNAS[i.clave] ? (
+                            se toma de afuera: se dice de dónde sale y —en
+                            Metas por ventas— el DETALLE del cálculo
+                            (sucursales cumplen X de Y), para que un 0 % se
+                            lea como «ninguna tienda llegó» y no como
+                            «no se calculó». */}
+                        {i.clave === 'metas_ventas' && detalleMetas ? (
+                          <span className="block text-[11px] text-slate-400">{detalleMetas}</span>
+                        ) : FUENTES_EXTERNAS[i.clave] ? (
                           <span className="block text-[11px] text-slate-400">
                             {FUENTES_EXTERNAS[i.clave]}
                           </span>

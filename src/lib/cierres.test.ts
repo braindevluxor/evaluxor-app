@@ -689,10 +689,11 @@ describe('red de sucursales · dónde vive', () => {
     // DELIVERY ← cierre de Mercadeo; METAS POR VENTAS ← los archivos de
     // Compras con la regla por tienda (ambos en `cargar`).
     expect(pagina).toContain('valorDeOtroCierre')
-    expect(pagina).toContain('alcanceDeMetasDeCompras')
+    expect(pagina).toContain('resultadoMetasDeCompras')
     expect(pagina).toContain("clave === 'delivery_red'")
     expect(pagina).toContain('FUENTES_EXTERNAS')
     expect(pagina).toContain('metasSucursalesDelCsv')
+    expect(pagina).toContain('detalleMetas') // el detalle del cálculo en la fila
     expect(datos).toContain('export async function valorDeOtroCierre')
     // Y la fuente se muestra en la fila (badge + aclaración debajo).
     expect(pagina).toContain("'Del cierre de Mercadeo'")
