@@ -577,11 +577,13 @@ export function CierresPage() {
   /**
    * COMPRAS · Los COMPRADORES, para sugerirlos al asignar el comprador de
    * un departamento en «Distribución por comprador». LA FUENTE: los
-   * ocupantes del bono del cargo «Comprador/a» (su cargo configurado en
-   * Bonos, con sus excluidos y excepciones) sobre la nómina espejo de la
-   * app. Si no hay permiso —RLS de bonos, sólo Líder y Gerente TH— o no
-   * existe el cargo, la lista queda vacía y el campo sigue funcionando
-   * como texto libre.
+   * OCUPANTES del bono del cargo «Comprador/a» —la nómina cruzada con ese
+   * cargo + los trabajadores que están ASIGNADOS A MANO al cargo (las
+   * excepciones de Bonos), con sus excluidos fuera—. Ojo con la clave: el
+   * `claveNormalizada('Comprador/a')` de Bonos es «compradora», así que se
+   * busca por el NOMBRE del cargo, no por una clave inventada. Si no hay
+   * permiso —RLS de bonos, sólo Líder y Gerente TH— o no existe el cargo,
+   * la lista queda vacía y el campo sigue funcionando como texto libre.
    */
   const [compradoresNomina, setCompradoresNomina] = useState<string[]>([])
 
@@ -595,14 +597,15 @@ export function CierresPage() {
       .then(([cargos, { filas }]) => {
         if (!vivo) return
         const cargo =
-          cargos.find((c) => c.clave === 'comprador' && c.departamento === 'Compras') ??
+          cargos.find((c) => c.activo && c.cargo === 'Comprador/a') ??
           cargos.find((c) => c.clave === 'comprador')
         if (!cargo) {
           setCompradoresNomina([])
           return
         }
         // Los EXCLUIDOS del cargo no se sugieren: si el bono no los cuenta,
-        // el cierre tampoco debería proponerlos.
+        // el cierre tampoco debería proponerlos. Los ASIGNADOS A MANO
+        // (excepciones) sí: son los ocupantes que el bono declara.
         const nombres = ocupantesDeCargo(cargo, nominaDeTabla(filas))
           .filter((o) => !o.excluido)
           .map((o) => o.nombre)

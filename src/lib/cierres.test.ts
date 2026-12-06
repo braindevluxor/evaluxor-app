@@ -691,6 +691,11 @@ describe('red de sucursales · dónde vive', () => {
     // Compras con la regla por tienda (ambos en `cargar`).
     expect(pagina).toContain('valorDeOtroCierre')
     expect(pagina).toContain('resultadoMetasDeCompras')
+    // La sugerencia de compradores viene del BONO: se busca por el NOMBRE
+    // del cargo (la clave real de Bonos es «compradora», no «comprador»)
+    // y se arman con `ocupantesDeCargo` — nómina + asignados a mano.
+    expect(pagina).toContain("c.cargo === 'Comprador/a'")
+    expect(pagina).toContain('ocupantesDeCargo')
     expect(pagina).toContain("clave === 'delivery_red'")
     expect(pagina).toContain('FUENTES_EXTERNAS')
     expect(pagina).toContain('metasSucursalesDelCsv')

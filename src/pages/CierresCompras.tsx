@@ -836,9 +836,10 @@ export function DistribucionPorComprador({
       )}
 
       <p className="text-[11px] leading-relaxed text-slate-500">
-        El campo <b>sugiere</b> a los ocupantes del bono del cargo «Comprador/a» (Config → Bonos) y
-        también acepta texto escrito a mano. Los chips de arriba dicen cuántos departamentos lleva cada
-        uno; «Sin asignar» en rojo es lo que falta antes de cerrar.
+        El campo <b>sugiere</b> a los ocupantes del bono del cargo «Comprador/a» —la nómina de ese cargo
+        más los trabajadores <b>asignados a mano</b> en Config → Bonos— y también acepta texto escrito
+        a mano. Los chips de arriba dicen cuántos departamentos lleva cada uno; «Sin asignar» en rojo es
+        lo que falta antes de cerrar.
       </p>
     </>
   )
