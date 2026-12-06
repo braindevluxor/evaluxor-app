@@ -1005,6 +1005,15 @@ export function periodoAnterior(periodo: string): string {
   return m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, '0')}`
 }
 
+/**
+ * El ORDEN de carga en una tanda masiva: «Frecuencia de despacho» ANTES
+ * que las dos de Órdenes de compra —el cruce de OC lee ese archivo del
+ * bucket—. Todo lo demás es indiferente (1), y Array.sort es estable.
+ */
+export function ordenDeImportacion(clave: string): number {
+  return clave === 'frecuencia_despacho' ? 0 : 1
+}
+
 /** La llave normalizada con la que se guardan las bandas en el `config`. */
 export { llaveDe as llaveDeDepartamento }
 

@@ -34,6 +34,7 @@ import {
   ocAbiertasDelMatriz,
   ocNoProgramadasDelMatriz,
   objetivosDeVentas,
+  ordenDeImportacion,
   ponderacionDeConfig,
   periodoAnterior,
   rentabilidadDelCsv,
@@ -476,6 +477,450 @@ function celdaModulo(pct: number | null | undefined) {
   )
 }
 
+/** Lo que salió de UN punto de la tanda masiva de importación. */
+interface ResultadoTanda {
+  departamento: string
+  punto: string
+  ok: boolean
+  aviso: string
+}
+
+/**
+ * LA CARGA MASIVA: TODAS las importaciones que faltan, de TODOS los
+ * cierres, en UNA ventana y UN solo botón — en vez de ir corte por corte
+ * y punto por punto.
+ *
+ * Cada fila es un slot con su archivo (los puntos que no se importan no
+ * aparecen). Objetivos en las ventas lleva sus TRES archivos y el de
+ * Órdenes de compra es UNO para los DOS puntos; «Frecuencia de despacho»
+ * se carga ANTES que las dos de OC porque su cruce la lee del bucket.
+ *
+ * Al importar se hace lo MISMO que hace la fila del cierre: misma cadena
+ * de parsers, el % queda en `cierre_valor` y el archivo en el bucket — y
+ * si el corte del destino todavía no existía, se ABRE (es lo que haría a
+ * mano; si ya está CERRADO no se toca nada y se avisa). Los API y los
+ * formularios NO entran acá: esos se declaran en su pantalla.
+ */
+function ImportacionMasiva({
+  open,
+  periodo,
+  departamentos,
+  onClose,
+  onListo
+}: {
+  open: boolean
+  periodo: string
+  departamentos: readonly string[]
+  onClose: () => void
+  /** Terminó la tanda: la pantalla recarga todo. */
+  onListo: () => void
+}) {
+  const [catalogos, setCatalogos] = useState<Record<string, CierreIndicador[]>>({})
+  const [cargando, setCargando] = useState(false)
+  /** Archivos elegidos, por `departamento|clave` (las OC usan `|oc`). */
+  const [archivos, setArchivos] = useState<Record<string, File | null>>({})
+  /** Los TRES archivos de Objetivos, por departamento. */
+  const [ventasElegidas, setVentasElegidas] = useState<
+    Record<string, { actual?: File; metas?: File; anterior?: File }>
+  >({})
+  /** El punto que se está importando (null = no hay tanda en curso). */
+  const [importando, setImportando] = useState<string | null>(null)
+  const [resultados, setResultados] = useState<ResultadoTanda[]>([])
+
+  // LOS CATÁLOGOS DE TODOS LOS CIERRES al abrir: son los que dicen qué
+  // puntos importables tiene cada departamento.
+  useEffect(() => {
+    if (!open) return
+    let vivo = true
+    setCargando(true)
+    setResultados([])
+    setArchivos({})
+    setVentasElegidas({})
+    void (async () => {
+      const mapa: Record<string, CierreIndicador[]> = {}
+      for (const d of departamentos) {
+        try {
+          mapa[d] = await listarIndicadores(d)
+        } catch {
+          mapa[d] = []
+        }
+      }
+      if (vivo) {
+        setCatalogos(mapa)
+        setCargando(false)
+      }
+    })()
+    return () => {
+      vivo = false
+    }
+  }, [open, departamentos])
+
+  /** Los puntos IMPORTABLES de un corte, en su orden (sin OC repetida). */
+  const importablesDe = (destino: string): CierreIndicador[] =>
+    (catalogos[destino] ?? []).filter(
+      (i) => (CLAVES_IMPORTABLES as readonly string[]).includes(i.clave) && i.clave !== 'oc_no_programadas'
+    )
+
+  /** La clave de SLOT de un punto: las dos de OC comparten UN archivo. */
+  const slotDe = (clave: string): string =>
+    clave === 'oc_abiertas' || clave === 'oc_no_programadas' ? 'oc' : clave
+
+  /** Lo que se puede importar ahora mismo (para el botón). */
+  const tandaActual = (): { puntos: { destino: string; ind: CierreIndicador; archivo: File }[]; objetivos: string[] } => {
+    const puntos: { destino: string; ind: CierreIndicador; archivo: File }[] = []
+    const objetivos: string[] = []
+    for (const destino of Object.keys(catalogos)) {
+      for (const ind of (catalogos[destino] ?? []).filter((i) => (CLAVES_IMPORTABLES as readonly string[]).includes(i.clave))) {
+        if (ind.clave === 'objetivos_ventas') {
+          const v = ventasElegidas[destino]
+          if (v?.actual && v?.metas) objetivos.push(destino)
+          continue
+        }
+        const archivo = archivos[`${destino}|${slotDe(ind.clave)}`]
+        if (archivo) puntos.push({ destino, ind, archivo })
+      }
+    }
+    // ORDEN: Frecuencia antes que las OC que la cruzan.
+    puntos.sort((a, b) => ordenDeImportacion(a.ind.clave) - ordenDeImportacion(b.ind.clave))
+    return { puntos, objetivos }
+  }
+
+  /** El cierre del destino: ABIERTO para poder declarar; se abre si falta. */
+  const cierreAbiertoDe = async (destino: string): Promise<Cierre> => {
+    const estado = await listarCierre(periodo, destino)
+    if (estado.cierre) {
+      if (estado.cierre.estado === 'CERRADO') {
+        throw new Error(`El cierre de ${destino} en ${etiquetaPeriodo(periodo)} ya está CERRADO: no se le carga nada.`)
+      }
+      return estado.cierre
+    }
+    return abrirCierre(periodo, destino)
+  }
+
+  /** UN archivo en UN punto: MISMA cadena de parsers que la fila del cierre. */
+  const importarUno = async (
+    destino: string,
+    ind: CierreIndicador,
+    archivo: File
+  ): Promise<{ ok: boolean; aviso: string }> => {
+    const cierre = await cierreAbiertoDe(destino)
+    let imp: Importado
+    if (esExcelClave(ind.clave)) {
+      const matriz = await leerMatrizXlsx(archivo)
+      if (ind.clave === 'delivery') {
+        const r = deliveryDelMatriz(matriz)
+        if (r.porcentaje === null) return { ok: false, aviso: r.resumen }
+        imp = { tipo: 'th', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
+      } else {
+        // ÓRDENES DE COMPRA: el cruce usa «Frecuencia de despacho» del
+        // MISMO destino (la tanda lo carga primero).
+        const desp = await leerCsvCierros(periodo, destino, 'frecuencia_despacho')
+        if (!desp) {
+          return {
+            ok: false,
+            aviso: 'Falta «Frecuencia de despacho» de este cierre: el cruce de OC la usa — cargala en la misma tanda.'
+          }
+        }
+        const texto = textoDeCsv(new Uint8Array(await desp.blob.arrayBuffer()))
+        const r =
+          ind.clave === 'oc_abiertas'
+            ? ocAbiertasDelMatriz(matriz, leerDespachosDelCsv(texto, periodo))
+            : ocNoProgramadasDelMatriz(matriz, leerDespachosDelCsv(texto, periodo))
+        if (r.porcentaje === null) return { ok: false, aviso: r.resumen }
+        imp = { tipo: 'oc', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
+      }
+    } else {
+      const texto = textoDeCsv(new Uint8Array(await archivo.arrayBuffer()))
+      const leido = importadoDeCsv(
+        ind.clave,
+        texto,
+        periodo,
+        { nombre: archivo.name, ruta: '', creado: hoyISO() },
+        ind.config
+      )
+      // CON BANDAS INCOMPLETAS Rentabilidad guarda el archivo sin declarar.
+      if (leido.r.porcentaje === null && leido.tipo !== 'rentabilidad') {
+        return { ok: false, aviso: avisoDeSinDatos(leido) }
+      }
+      imp = leido
+    }
+    if (imp.r.porcentaje !== null) await guardarValor(cierre.id, ind.id, imp.r.porcentaje)
+    try {
+      await subirCsvCierros(periodo, destino, ind.clave, archivo)
+    } catch {
+      // El % declarado no se pierde por el bucket: se avisa igual.
+      return {
+        ok: true,
+        aviso: 'El % quedó declarado, pero no se pudo guardar el archivo para descarga (bucket de Cierres).'
+      }
+    }
+    return { ok: true, aviso: imp.r.porcentaje === null ? avisoDeSinDatos(imp) : resumenDeImportacion(imp) }
+  }
+
+  /** OBJETIVOS EN LAS VENTAS del destino: los tres archivos y su herencia. */
+  const importarObjetivosDe = async (destino: string): Promise<{ ok: boolean; aviso: string }> => {
+    const ind = (catalogos[destino] ?? []).find((x) => x.clave === 'objetivos_ventas')
+    const elegidos = ventasElegidas[destino]
+    if (!ind || !elegidos?.actual || !elegidos?.metas) return { ok: false, aviso: 'Faltan los archivos de ventas.' }
+    const cierre = await cierreAbiertoDe(destino)
+    const textoActual = textoDeCsv(new Uint8Array(await elegidos.actual.arrayBuffer()))
+    const textoMetas = textoDeCsv(new Uint8Array(await elegidos.metas.arrayBuffer()))
+    let textoAnterior = elegidos.anterior
+      ? textoDeCsv(new Uint8Array(await elegidos.anterior.arrayBuffer()))
+      : null
+    if (!textoAnterior) {
+      // Herencia: la «ventas actual» del cierre previo ES el mes anterior.
+      const previo = await leerCsvCierros(
+        periodoAnterior(periodo),
+        destino,
+        'objetivos_ventas',
+        'ventas-actual.csv'
+      )
+      if (previo) textoAnterior = textoDeCsv(new Uint8Array(await previo.blob.arrayBuffer()))
+    }
+    if (!textoAnterior) {
+      return { ok: false, aviso: 'Falta la ventas del mes anterior: cargala en esta primera carga.' }
+    }
+    const r = objetivosDeVentas(
+      ventasDelCsv(textoActual),
+      ventasDelCsv(textoAnterior),
+      metasDelCsv(textoMetas),
+      ponderacionDeConfig(ind.config)
+    )
+    if (r.porcentaje === null) return { ok: false, aviso: r.resumen }
+    await guardarValor(cierre.id, ind.id, r.porcentaje)
+    // CON NOMBRE FIJO: así la restauración y el próximo cierre la encuentran.
+    const fijos: [File, string][] = [
+      [elegidos.actual, 'ventas-actual.csv'],
+      [elegidos.metas, 'metas.csv']
+    ]
+    if (elegidos.anterior) fijos.push([elegidos.anterior, 'ventas-anterior.csv'])
+    let guardados = true
+    for (const [f, nombre] of fijos) {
+      try {
+        await subirCsvCierros(periodo, destino, 'objetivos_ventas', new File([f], nombre, { type: 'text/csv' }))
+      } catch {
+        guardados = false
+      }
+    }
+    return {
+      ok: true,
+      aviso: guardados
+        ? r.resumen
+        : `${r.resumen} (el % quedó declarado, pero no se pudieron guardar los archivos.)`
+    }
+  }
+
+  /** LA TANDA: importa todo lo elegido y deja el resultado en la ventana. */
+  const importarTodo = async () => {
+    const { puntos, objetivos } = tandaActual()
+    if (puntos.length === 0 && objetivos.length === 0) return
+    setImportando('Preparando…')
+    const nuevos: ResultadoTanda[] = []
+    for (const p of puntos) {
+      setImportando(`${p.destino} · ${p.ind.nombre}`)
+      try {
+        const r = await importarUno(p.destino, p.ind, p.archivo)
+        nuevos.push({ departamento: p.destino, punto: p.ind.nombre, ...r })
+      } catch (e) {
+        nuevos.push({
+          departamento: p.destino,
+          punto: p.ind.nombre,
+          ok: false,
+          aviso: e instanceof Error ? e.message : 'No se pudo importar.'
+        })
+      }
+    }
+    for (const destino of objetivos) {
+      setImportando(`${destino} · Objetivos en las ventas`)
+      try {
+        const r = await importarObjetivosDe(destino)
+        nuevos.push({ departamento: destino, punto: 'Objetivos en las ventas', ...r })
+      } catch (e) {
+        nuevos.push({
+          departamento: destino,
+          punto: 'Objetivos en las ventas',
+          ok: false,
+          aviso: e instanceof Error ? e.message : 'No se pudieron leer los archivos de ventas.'
+        })
+      }
+    }
+    setResultados(nuevos)
+    setImportando(null)
+    // LA PANTALLA RECARGA: el corte actual se repinta con lo recién importado
+    // y los demás cargan al cambiar de corte.
+    onListo()
+  }
+
+  const { puntos, objetivos } = tandaActual()
+  const total = puntos.length + objetivos.length
+  const destinos = Object.keys(catalogos)
+
+  return (
+    <Modal
+      open={open}
+      onClose={() => {
+        if (!importando) onClose()
+      }}
+      wide
+      title="Importar todo el cierre de KPI"
+      footer={
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs text-slate-500">
+            {importando
+              ? `Importando ${importando}…`
+              : total > 0
+                ? `${total} punto${total === 1 ? '' : 's'} con archivo${total === 1 ? '' : 's'} listo${total === 1 ? '' : 's'}`
+                : 'Elegí los archivos de cada corte'}
+          </p>
+          <div className="flex gap-2">
+            <Button variant="secondary" onClick={onClose} disabled={!!importando}>
+              Cerrar
+            </Button>
+            <Button onClick={() => void importarTodo()} disabled={!!importando || total === 0}>
+              <Upload className="h-4 w-4" /> Importar {total || ''}
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        <p className="text-xs leading-relaxed text-slate-500">
+          Elegí los archivos que faltan —de <b>cualquier corte</b>— y se importan todos de una: cada % queda
+          declarado con su regla y el archivo se guarda como siempre. Un corte que todavía no existía se
+          <b> abre</b> al importar; uno <b>cerrado</b> no se toca. Los puntos de API y los formularios se
+          declaran en su propia pantalla.
+        </p>
+
+        {cargando ? (
+          <SkeletonFilas n={4} />
+        ) : destinos.length === 0 ? (
+          <p className="text-sm text-slate-500">No hay cierres cargados.</p>
+        ) : (
+          destinos.map((destino) => {
+            const puntosDestino = importablesDe(destino)
+            if (puntosDestino.length === 0) return null
+            return (
+              <section key={destino} className="space-y-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">{destino}</h4>
+                {puntosDestino.map((ind) =>
+                  ind.clave === 'objetivos_ventas' ? (
+                    <div key={ind.clave} className="space-y-2 rounded-xl border border-slate-200 p-3">
+                      <div>
+                        <p className="text-sm font-semibold text-slate-800">{ind.nombre}</p>
+                        <p className="text-[11px] text-slate-400">
+                          Tres archivos: ventas del mes actual y metas (el mes anterior se hereda del cierre previo).
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {(['actual', 'metas', 'anterior'] as const).map((parte) => {
+                          const etiquetas = {
+                            actual: 'Ventas del mes',
+                            metas: 'Metas',
+                            anterior: 'Mes anterior (opcional)'
+                          }
+                          const elegido = ventasElegidas[destino]?.[parte]
+                          return (
+                            <label
+                              key={parte}
+                              className={cn(
+                                'inline-flex max-w-[220px] cursor-pointer items-center gap-1 truncate rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors',
+                                elegido
+                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                                  : 'border-slate-300 bg-white text-slate-600 hover:border-primary hover:text-primary'
+                              )}
+                              title={elegido?.name ?? etiquetas[parte]}
+                            >
+                              <span className="truncate">{elegido ? elegido.name : etiquetas[parte]}</span>
+                              <input
+                                type="file"
+                                accept=".csv,text/csv"
+                                className="sr-only"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0]
+                                  e.target.value = ''
+                                  if (f) {
+                                    setVentasElegidas((v) => ({ ...v, [destino]: { ...v[destino], [parte]: f } }))
+                                  }
+                                }}
+                              />
+                            </label>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      key={ind.clave}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-800">{ind.nombre}</p>
+                        <p className="truncate text-[11px] text-slate-400">
+                          {tituloDeImportacion(ind.clave)}
+                          {ind.clave === 'oc_abiertas' ? ' — va para «OC abiertas» y «OC no programadas»' : ''}
+                        </p>
+                      </div>
+                      {(() => {
+                        const elegido = archivos[`${destino}|${slotDe(ind.clave)}`]
+                        return (
+                          <label
+                            className={cn(
+                              'inline-flex max-w-[240px] shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors',
+                              elegido
+                                ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                                : 'border-slate-300 bg-white text-slate-600 hover:border-primary hover:text-primary'
+                            )}
+                            title={elegido?.name ?? 'Elegir archivo'}
+                          >
+                            <span className="truncate">{elegido ? elegido.name : 'Elegir archivo'}</span>
+                            <input
+                              type="file"
+                              accept={esExcelClave(ind.clave) ? '.xlsx' : '.csv,text/csv'}
+                              className="sr-only"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0]
+                                e.target.value = ''
+                                if (f) {
+                                  setArchivos((a) => ({ ...a, [`${destino}|${slotDe(ind.clave)}`]: f }))
+                                }
+                              }}
+                            />
+                          </label>
+                        )
+                      })()}
+                    </div>
+                  )
+                )}
+              </section>
+            )
+          })
+        )}
+
+        {/* EL RESULTADO DE LA TANDA: qué entró y qué no, punto por punto. */}
+        {resultados.length > 0 ? (
+          <section className="space-y-1">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">Resultado de la tanda</h4>
+            <ul className="space-y-1">
+              {resultados.map((r, i) => (
+                <li key={`${r.departamento}-${r.punto}-${i}`} className="rounded-lg border border-slate-200 p-2">
+                  <p className={cn('text-xs font-bold', r.ok ? 'text-emerald-700' : 'text-red-600')}>
+                    {r.ok ? '✓' : '✗'} {r.departamento} · {r.punto}
+                  </p>
+                  <p className="text-[11px] text-slate-500">{r.aviso}</p>
+                </li>
+              ))}
+            </ul>
+            <p className="text-[11px] text-slate-400">
+              Los cortes importados quedan guardados: al cambiar de corte se restauran con sus desgloses.
+            </p>
+          </section>
+        ) : null}
+      </div>
+    </Modal>
+  )
+}
+
 /**
  * CIERRES DE INDICADORES
  * ----------------------
@@ -567,6 +1012,9 @@ export function CierresPage() {
    * botón de la cabecera (sólo con el cierre de Compras seleccionado).
    */
   const [distribucionComprador, setDistribucionComprador] = useState(false)
+  /** La ventana de CARGA MASIVA: todos los archivos que faltan, de todos
+   *  los cortes, en una sola tanda (ver `ImportacionMasiva`). */
+  const [importacionAbierta, setImportacionAbierta] = useState(false)
   /**
    * RED DE SUCURSALES · El DETALLE del cálculo de Metas por ventas
    * («X de Y sucursales cumplen · N de M pares en meta»): se muestra en
@@ -1975,6 +2423,16 @@ export function CierresPage() {
           </label>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* CARGA MASIVA: todos los archivos que faltan, de todos los
+                cortes, en UNA tanda — en vez de ir corte por corte. */}
+            <Button
+              variant="secondary"
+              className="h-9 px-3 text-xs"
+              onClick={() => setImportacionAbierta(true)}
+              title="Importar varios archivos de todos los cortes en una sola tanda"
+            >
+              <Upload className="h-4 w-4" /> Importar todo
+            </Button>
             {/* COMPRAS · La identificación de quién lleva cada departamento
                 vive en su modal (en vez de una columna por tabla): el
                 botón va en la cabecera, sólo con este corte seleccionado. */}
@@ -2027,6 +2485,16 @@ export function CierresPage() {
           onComprador={(dep, texto) => void guardarComprador(dep, texto)}
         />
       </Modal>
+
+      {/* LA CARGA MASIVA de todos los cortes: recarga el actual al terminar
+          y los demás se restauran al cambiar de corte. */}
+      <ImportacionMasiva
+        open={importacionAbierta}
+        periodo={periodo}
+        departamentos={departamentos}
+        onClose={() => setImportacionAbierta(false)}
+        onListo={() => void cargar(periodo, departamento)}
+      />
 
       {error ? (
         <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{error}</div>

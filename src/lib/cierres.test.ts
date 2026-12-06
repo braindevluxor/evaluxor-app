@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { alcanzaElPunto, notaDeCierre, type CierreIndicador } from './data/cierres'
 import { VISTAS_MENU, vistaDeRuta } from './data/accesos'
+import { ordenDeImportacion } from './cierresCompras'
 
 function fuente(rel: string): string {
   // Los finales se NORMALIZAN: con `core.autocrlf=true` el archivo llega
@@ -713,5 +714,31 @@ describe('red de sucursales · dónde vive', () => {
     // Y la fuente se muestra en la fila (badge + aclaración debajo).
     expect(pagina).toContain("'Del cierre de Mercadeo'")
     expect(pagina).toContain("'Del cierre de Compras'")
+  })
+})
+
+describe('carga masiva · dónde vive', () => {
+  it('la ventana importa TODOS los cortes en UNA tanda desde el botón de cabecera', () => {
+    expect(pagina).toContain('function ImportacionMasiva')
+    expect(pagina).toContain('title="Importar todo el cierre de KPI"')
+    // El botón vive en la cabecera y al terminar recarga el corte actual.
+    expect(pagina).toContain('/> Importar todo')
+    expect(pagina).toContain('onListo={() => void cargar(periodo, departamento)}')
+    // Objetivos lleva sus TRES archivos…
+    expect(pagina).toContain(`(['actual', 'metas', 'anterior'] as const)`)
+    // …y el de Órdenes de compra es UNO para los DOS puntos.
+    expect(pagina).toContain(`clave === 'oc_abiertas' || clave === 'oc_no_programadas' ? 'oc' : clave`)
+    // Un corte CERRADO no se toca y uno que no existía se abre.
+    expect(pagina).toContain('ya está CERRADO')
+    expect(pagina).toContain('return abrirCierre(periodo, destino)')
+    // Cada % queda en cierre_valor con la MISMA cadena de parsers de la fila.
+    expect(pagina).toContain('importadoDeCsv(')
+    expect(pagina).toContain('guardarValor(cierre.id, ind.id, imp.r.porcentaje)')
+  })
+
+  it('en la tanda la Frecuencia se carga ANTES que las OC que la cruzan', () => {
+    expect(ordenDeImportacion('frecuencia_despacho')).toBeLessThan(ordenDeImportacion('oc_abiertas'))
+    expect(ordenDeImportacion('frecuencia_despacho')).toBeLessThan(ordenDeImportacion('rentabilidad_deptos'))
+    expect(ordenDeImportacion('saldos_negativos')).toBe(ordenDeImportacion('delivery'))
   })
 })
