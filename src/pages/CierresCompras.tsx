@@ -13,7 +13,8 @@
  * persiste es la pantalla.
  */
 
-import type { ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { Badge, cn } from '../components/ui'
 import {
   DEPARTAMENTOS_FUERA_DE_LA_RENTABILIDAD,
@@ -103,6 +104,11 @@ function fechaCorta(iso: string): string {
 /** El % o «—» con la misma tipografía tabular de las otras tablas. */
 function pct(n: number | null): string {
   return n === null ? '—' : `${n}%`
+}
+
+/** `965683.04` → `965.683,04`: ventas y metas sin símbolo. */
+function num(n: number): string {
+  return new Intl.NumberFormat('es-VE', { maximumFractionDigits: 2 }).format(n)
 }
 
 /**
@@ -418,6 +424,8 @@ export function DetalleMetasPorTienda({
   r: ResultadoMetasSucursales
   creado: string
 }) {
+  /** La sucursal con su desglose de departamentos abierto (una a la vez). */
+  const [abierta, setAbierta] = useState<string | null>(null)
   const pctDe = (t: { cumple: number; departamentos: number }) =>
     t.departamentos === 0 ? '—' : `${Math.round((t.cumple / t.departamentos) * 10000) / 100}%`
   return (
@@ -455,27 +463,89 @@ export function DetalleMetasPorTienda({
               </td>
             </tr>
             {r.tiendas.map((t) => (
-              <tr key={t.sucursal} className="border-t border-slate-100">
-                <td className="py-1.5 pr-4 font-semibold text-slate-700">{t.sucursal}</td>
-                <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
-                  {t.cumple} de {t.departamentos}
-                </td>
-                <td
-                  className={cn(
-                    'py-1.5 pr-4 text-right font-bold tabular-nums',
-                    t.cumpleUmbral ? 'text-emerald-600' : 'text-red-600'
-                  )}
-                >
-                  {pctDe(t)}
-                </td>
-                <td className="py-1.5 text-right">
-                  {t.cumpleUmbral ? (
-                    <Badge color={2}>Cumple</Badge>
-                  ) : (
-                    <Badge color={4}>No cumple</Badge>
-                  )}
-                </td>
-              </tr>
+              <Fragment key={t.sucursal}>
+                <tr className="border-t border-slate-100">
+                  <td className="py-1.5 pr-4">
+                    <span className="font-semibold text-slate-700">{t.sucursal}</span>
+                    {/* EL DESPLEGABLE: cada sucursal abre SUS
+                        departamentos con su venta y su meta — el usuario
+                        necesita ver, tienda por tienda, cuál llegó y cuál
+                        no. El mismo modelo de «Detalles» del resto. */}
+                    <button
+                      type="button"
+                      onClick={() => setAbierta((a) => (a === t.sucursal ? null : t.sucursal))}
+                      aria-expanded={abierta === t.sucursal}
+                      aria-label={`Ver los departamentos de ${t.sucursal}`}
+                      title="Ver los departamentos de la sucursal"
+                      className="ml-2 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-primary-700 transition-colors hover:bg-primary-100"
+                    >
+                      <ChevronDown
+                        className={cn('h-3.5 w-3.5 transition-transform', abierta === t.sucursal && 'rotate-180')}
+                      />
+                      Departamentos
+                    </button>
+                  </td>
+                  <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                    {t.cumple} de {t.departamentos}
+                  </td>
+                  <td
+                    className={cn(
+                      'py-1.5 pr-4 text-right font-bold tabular-nums',
+                      t.cumpleUmbral ? 'text-emerald-600' : 'text-red-600'
+                    )}
+                  >
+                    {pctDe(t)}
+                  </td>
+                  <td className="py-1.5 text-right">
+                    {t.cumpleUmbral ? (
+                      <Badge color={2}>Cumple</Badge>
+                    ) : (
+                      <Badge color={4}>No cumple</Badge>
+                    )}
+                  </td>
+                </tr>
+                {abierta === t.sucursal ? (
+                  <tr className="border-t border-slate-100 bg-slate-50">
+                    <td colSpan={4} className="px-4 py-3">
+                      <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        Departamentos de {t.sucursal}
+                      </p>
+                      <table className="w-full min-w-[420px] text-xs">
+                        <thead>
+                          <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+                            <th className="py-1 pr-4">Departamento</th>
+                            <th className="py-1 pr-4 text-right">Ventas</th>
+                            <th className="py-1 pr-4 text-right">Meta</th>
+                            <th className="py-1 text-right">Llegó a la meta</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {t.detalle.map((d) => (
+                            <tr key={d.departamento} className="border-t border-slate-100">
+                              <td className="py-1.5 pr-4 font-semibold text-slate-700">
+                                {d.departamento}
+                              </td>
+                              <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                {num(d.ventas)}
+                              </td>
+                              <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                                {num(d.meta)}
+                              </td>
+                              <td className="py-1.5 text-right">
+                                {d.cumple ? (
+                                  <Badge color={2}>Cumple</Badge>
+                                ) : (
+                                  <Badge color={4}>No cumple</Badge>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </td>
+                  </tr>
+                ) : null}
+              </Fragment>
             ))}
           </tbody>
         </table>

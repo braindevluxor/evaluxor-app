@@ -289,11 +289,32 @@ describe('metasSucursalesDelCsv · la regla por tienda', () => {
     expect(r.departamentos).toBe(10)
     expect(r.departamentosCumplen).toBe(7)
     expect(r.resumen).toContain('2 de 3 sucursales')
-    // El DESGLOSE por tienda: las que cumplen primero, con su cuenta.
+    // El DESGLOSE por tienda: las que cumplen primero, con su cuenta y
+    // el detalle de departamentos que abre el desplegable.
     expect(r.tiendas).toHaveLength(3)
     expect(r.tiendas.map((t) => t.sucursal)).toEqual(['Norte', 'Sur', 'Acacias'])
-    expect(r.tiendas[0]).toEqual({ sucursal: 'Norte', departamentos: 4, cumple: 3, cumpleUmbral: true })
-    expect(r.tiendas[2]).toEqual({ sucursal: 'Acacias', departamentos: 2, cumple: 1, cumpleUmbral: false })
+    expect(r.tiendas[0]).toEqual({
+      sucursal: 'Norte',
+      departamentos: 4,
+      cumple: 3,
+      cumpleUmbral: true,
+      detalle: [
+        { departamento: 'CARNICERIA', ventas: 120, meta: 100, cumple: true },
+        { departamento: 'LACTEOS', ventas: 150, meta: 100, cumple: true },
+        { departamento: 'FRUVER', ventas: 80, meta: 100, cumple: false },
+        { departamento: 'HIGIENE', ventas: 110, meta: 100, cumple: true }
+      ]
+    })
+    expect(r.tiendas[2]).toEqual({
+      sucursal: 'Acacias',
+      departamentos: 2,
+      cumple: 1,
+      cumpleUmbral: false,
+      detalle: [
+        { departamento: 'CARNICERIA', ventas: 120, meta: 100, cumple: true },
+        { departamento: 'LACTEOS', ventas: 90, meta: 100, cumple: false }
+      ]
+    })
   })
 
   it('el umbral es EXCLUSIVO desde 70 (70 exactos cumplen) y con 0 tiendas no hay número', () => {
@@ -916,8 +937,11 @@ describe('cierres de Compras · dónde vive', () => {
     // LA VENTANA de distribución: la columna dejó de estar en las tablas y
     // vive en su modal, con el resumen por comprador y la tabla asignable.
     expect(paneles).toContain('export function DistribucionPorComprador')
-    // El desglose POR TIENDA de Metas por ventas (el panel del «Detalles»).
+    // El desglose POR TIENDA de Metas por ventas (el panel del «Detalles»),
+    // con el desplegable de departamentos de cada sucursal.
     expect(paneles).toContain('export function DetalleMetasPorTienda')
+    expect(paneles).toContain('Ver los departamentos de')
+    expect(paneles).toContain('aria-expanded={abierta === t.sucursal}')
     expect(paneles).toContain('<th className="py-1 pr-4">Comprador</th>')
     expect(paneles).toContain('aria-label={`Comprador de ${departamento}`}')
     expect(paneles).toContain('ID_NOMINA_COMPRADORES')

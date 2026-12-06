@@ -541,6 +541,15 @@ export function objetivosDeVentas(
  */
 export const UMBRAL_DEPARTAMENTOS_POR_SUCURSAL = 70
 
+/** Un departamento de una tienda, con su venta del mes y su meta. */
+export interface DeptoDeTienda {
+  departamento: string
+  ventas: number
+  meta: number
+  /** ¿Las ventas llegaron (o pasaron) la meta? */
+  cumple: boolean
+}
+
 /** La regla por tienda, fila por fila: qué tan cerca está cada sucursal. */
 export interface TiendaMetas {
   sucursal: string
@@ -550,6 +559,8 @@ export interface TiendaMetas {
   cumple: number
   /** ¿Junta el umbral (≥70 % de sus departamentos)? */
   cumpleUmbral: boolean
+  /** El DESGLOSE de la tienda: sus departamentos con venta y meta. */
+  detalle: DeptoDeTienda[]
 }
 
 export interface ResultadoMetasSucursales {
@@ -669,6 +680,7 @@ export function metasSucursalesDelCsv(
   }
 
   const porSucursal = new Map<string, { total: number; cumple: number }>()
+  const deptosPorTienda = new Map<string, DeptoDeTienda[]>()
   let departamentos = 0
   let departamentosCumplen = 0
   for (const meta of metas) {
@@ -677,11 +689,18 @@ export function metasSucursalesDelCsv(
     const tienda = porSucursal.get(meta.sucursal) ?? { total: 0, cumple: 0 }
     tienda.total++
     departamentos++
-    if (ventasDe(meta) >= meta.valor) {
+    const ventasPar = ventasDe(meta)
+    const cumple = ventasPar >= meta.valor
+    if (cumple) {
       tienda.cumple++
       departamentosCumplen++
     }
     porSucursal.set(meta.sucursal, tienda)
+    // El DESGLOSE de la tienda: cada departamento con su venta y su meta,
+    // para que el panel lo abra en un desplegable.
+    const filas = deptosPorTienda.get(meta.sucursal) ?? []
+    filas.push({ departamento: meta.departamento, ventas: ventasPar, meta: meta.valor, cumple })
+    deptosPorTienda.set(meta.sucursal, filas)
   }
 
   const sucursales = porSucursal.size
@@ -689,7 +708,8 @@ export function metasSucursalesDelCsv(
     sucursal,
     departamentos: t.total,
     cumple: t.cumple,
-    cumpleUmbral: (t.cumple / t.total) * 100 >= umbral
+    cumpleUmbral: (t.cumple / t.total) * 100 >= umbral,
+    detalle: deptosPorTienda.get(sucursal) ?? []
   }))
   // Las que cumplen primero y, dentro de cada grupo, de la que más llegó a
   // la que menos — el mismo orden «de la peor» de los otros desgloses.
