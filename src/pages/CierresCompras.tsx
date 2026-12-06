@@ -20,8 +20,10 @@ import {
   llaveDeDepartamento,
   MINIMO_DESPACHOS,
   resumenDeCompradores,
+  UMBRAL_DEPARTAMENTOS_POR_SUCURSAL,
   type FilaObjetivos,
   type ResultadoFrecuencia,
+  type ResultadoMetasSucursales,
   type ResultadoObjetivos,
   type ResultadoOc,
   type ResultadoRentabilidad
@@ -399,6 +401,91 @@ function FilaObjetivosRow({ f }: { f: FilaObjetivos }) {
         )}
       </td>
     </tr>
+  )
+}
+
+/**
+ * METAS POR VENTAS (Red de sucursales): el desglose POR TIENDA de la
+ * regla — cada sucursal con sus departamentos que llegaron a su meta y si
+ * junta el umbral (≥70 % de sus departamentos). Es el MISMO cálculo que
+ * da el % del punto, partido por tienda para ver quién jala y quién no.
+ * Las que cumplen primero; después, de la que más llegó a la que menos.
+ */
+export function DetalleMetasPorTienda({
+  r,
+  creado
+}: {
+  r: ResultadoMetasSucursales
+  creado: string
+}) {
+  const pctDe = (t: { cumple: number; departamentos: number }) =>
+    t.departamentos === 0 ? '—' : `${Math.round((t.cumple / t.departamentos) * 10000) / 100}%`
+  return (
+    <>
+      <Titulo creado={creado}>
+        Metas por tienda (≥{UMBRAL_DEPARTAMENTOS_POR_SUCURSAL} % de sus departamentos)
+      </Titulo>
+      <div className="-mx-1 overflow-x-auto px-1">
+        <table className="w-full min-w-[560px] text-xs">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+              <th className="py-1 pr-4">Sucursal</th>
+              <th className="py-1 pr-4 text-right">Departamentos en meta</th>
+              <th className="py-1 pr-4 text-right">Cumplimiento</th>
+              <th className="py-1 text-right">Resultado</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-b-2 border-slate-300">
+              <td className="py-1.5 pr-4 font-black text-slate-900">Total del período</td>
+              <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                {r.departamentosCumplen} de {r.departamentos}
+              </td>
+              <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                {r.porcentaje === null ? '—' : pct(r.porcentaje)}
+              </td>
+              <td className="py-1.5 text-right">
+                {r.porcentaje === null ? (
+                  <Badge color={0}>Sin datos</Badge>
+                ) : r.porcentaje > 0 ? (
+                  <Badge color={2}>Aprueba</Badge>
+                ) : (
+                  <Badge color={4}>No aprueba</Badge>
+                )}
+              </td>
+            </tr>
+            {r.tiendas.map((t) => (
+              <tr key={t.sucursal} className="border-t border-slate-100">
+                <td className="py-1.5 pr-4 font-semibold text-slate-700">{t.sucursal}</td>
+                <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
+                  {t.cumple} de {t.departamentos}
+                </td>
+                <td
+                  className={cn(
+                    'py-1.5 pr-4 text-right font-bold tabular-nums',
+                    t.cumpleUmbral ? 'text-emerald-600' : 'text-red-600'
+                  )}
+                >
+                  {pctDe(t)}
+                </td>
+                <td className="py-1.5 text-right">
+                  {t.cumpleUmbral ? (
+                    <Badge color={2}>Cumple</Badge>
+                  ) : (
+                    <Badge color={4}>No cumple</Badge>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+        Una tienda <b>cumple</b> si <b>≥{UMBRAL_DEPARTAMENTOS_POR_SUCURSAL} % de sus departamentos</b> llegó a
+        su meta. El punto es el <b>% de sucursales que cumplen</b> y paga <b>proporcional</b> (peso × %/100).
+        Las sucursales van de las que cumplen a las que menos llegaron.
+      </p>
+    </>
   )
 }
 

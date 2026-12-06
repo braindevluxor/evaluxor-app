@@ -698,6 +698,11 @@ describe('red de sucursales · dónde vive', () => {
     // con su fuente en el título.
     expect(pagina).toContain('saleDeFuenteExterna')
     expect(pagina).toContain('i.clave in FUENTES_EXTERNAS')
+    // La restauración materializa el DESGLOSE de los dos: la tabla por
+    // tienda de Metas y el Excel de Mercadeo reparseado para Delivery.
+    expect(pagina).toContain('mapa.metas_ventas')
+    expect(pagina).toContain('mapa.delivery_red')
+    expect(pagina).toContain('DetalleMetasPorTienda')
     expect(datos).toContain('export async function valorDeOtroCierre')
     // Y la fuente se muestra en la fila (badge + aclaración debajo).
     expect(pagina).toContain("'Del cierre de Mercadeo'")

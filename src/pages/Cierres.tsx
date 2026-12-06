@@ -109,6 +109,7 @@ import {
 } from '../lib/data/cierres'
 import {
   DetalleFrecuencia,
+  DetalleMetasPorTienda,
   DetalleObjetivos,
   DetalleOc,
   DetalleRentabilidad,
@@ -166,7 +167,15 @@ const FUENTES_EXTERNAS: Record<string, string> = {
  * pares tienda-departamento) es lo que se muestra en la fila para que se
  * vea el cálculo, no sólo el número.
  */
-async function resultadoMetasDeCompras(periodo: string): Promise<ResultadoMetasSucursales | null> {
+async function resultadoMetasDeCompras(
+  periodo: string
+): Promise<{ resultado: ResultadoMetasSucursales; creado: string } | null> {
+  // Caché por período: el resultado lo piden DOS efectos (el % en `cargar`
+  // y el desglose en la restauración) y el archivo de ventas pesa ~14 MB —
+  // se parsea una sola vez por carga de pantalla.
+  if (cacheMetas?.periodo === periodo) {
+    return { resultado: cacheMetas.resultado, creado: cacheMetas.creado }
+  }
   const [ventas, metas] = await Promise.all([
     leerCsvCierros(periodo, 'Compras', 'objetivos_ventas', 'ventas-actual.csv'),
     leerCsvCierros(periodo, 'Compras', 'objetivos_ventas', 'metas.csv')
@@ -177,11 +186,17 @@ async function resultadoMetasDeCompras(periodo: string): Promise<ResultadoMetasS
       textoDeCsv(new Uint8Array(await ventas.blob.arrayBuffer())),
       textoDeCsv(new Uint8Array(await metas.blob.arrayBuffer()))
     ])
-    return metasSucursalesDelCsv(tVentas, tMetas)
+    const resultado = metasSucursalesDelCsv(tVentas, tMetas)
+    const creado = fechaLocalDe(ventas.creado)
+    cacheMetas = { periodo, resultado, creado }
+    return { resultado, creado }
   } catch {
     return null
   }
 }
+
+/** La última corrida de `resultadoMetasDeCompras` (ver ahí: ~14 MB). */
+let cacheMetas: { periodo: string; resultado: ResultadoMetasSucursales; creado: string } | null = null
 
 /**
  * Los puntos que se declaran IMPORTANDO UN ARCHIVO (y no tecleando):
@@ -337,6 +352,10 @@ type Importado =
   | { tipo: 'objetivos'; r: ResultadoObjetivos; nombre: string; ruta: string; creado: string }
   | { tipo: 'frecuencia'; r: ResultadoFrecuencia; nombre: string; ruta: string; creado: string }
   | { tipo: 'oc'; r: ResultadoOc; nombre: string; ruta: string; creado: string }
+  // RED DE SUCURSALES · Metas por ventas: el resultado de la regla por
+  // tienda sobre los archivos de Compras — el panel lo arma la misma
+  // función que da el %, así que lo que se muestra es lo que se declara.
+  | { tipo: 'metas'; r: ResultadoMetasSucursales; nombre: string; ruta: string; creado: string }
 
 /**
  * El resultado de importar o restaurar un CSV de cierre: la MISMA cadena de
@@ -392,6 +411,7 @@ function avisoDeSinDatos(imp: Importado): string {
   if (imp.tipo === 'objetivos') return imp.r.resumen
   if (imp.tipo === 'frecuencia') return imp.r.resumen
   if (imp.tipo === 'oc') return imp.r.resumen
+  if (imp.tipo === 'metas') return imp.r.resumen
   if (imp.tipo === 'devoluciones') return 'El archivo no trae devoluciones: no hay de dónde calcular el punto.'
   if (imp.tipo === 'transferencias') return 'El archivo no trae transferencias: no hay de dónde calcular el punto.'
   if (imp.tipo === 'rotacion') return 'El archivo no trae stock con fecha de última recepción: no hay de dónde calcular el punto.'
@@ -407,6 +427,7 @@ function resumenDeImportacion(imp: Importado): string {
   if (imp.tipo === 'objetivos') return imp.r.resumen
   if (imp.tipo === 'frecuencia') return imp.r.resumen
   if (imp.tipo === 'oc') return imp.r.resumen
+  if (imp.tipo === 'metas') return imp.r.resumen
   if (imp.tipo === 'saldos') {
     const d = imp.r.rezagados === 0 ? 'ninguno con más de 3 días' : `${imp.r.rezagados} con más de 3 días`
     return `CSV importado: ${imp.r.negativos} negativos · ${imp.r.conFecha} con fecha (${imp.r.sinFecha} sin fecha, fuera del cálculo) · ${d} → ${imp.r.porcentaje} %.`
@@ -827,6 +848,43 @@ export function CierresPage() {
         }
       }
       await Promise.all([...CLAVES_IMPORTABLES, ...CLAVES_API, ...CLAVES_CON_EVIDENCIA].map(restaurar))
+
+      // RED DE SUCURSALES · Los DOS puntos cuyo % sale de afuera también
+      // traen SU DESGLOSE, materializado acá para que su botón «Detalles»
+      // exista como en los demás: la tabla por tienda de Metas (el MISMO
+      // cálculo que da el %) y el Excel que importó Mercadeo para Delivery,
+      // reparseado desde SU carpeta. Sin fuente no hay panel.
+      if (departamento === 'Red de sucursales') {
+        const meta = await resultadoMetasDeCompras(periodo).catch(() => null)
+        if (meta) {
+          mapa.metas_ventas = {
+            tipo: 'metas',
+            r: meta.resultado,
+            nombre: 'ventas-actual.csv',
+            ruta: '',
+            creado: meta.creado
+          }
+        }
+        try {
+          const del = await leerCsvCierros(periodo, 'Mercadeo', 'delivery')
+          if (del && /\.xlsx$/i.test(del.nombre)) {
+            const r = deliveryDelMatriz(await leerMatrizXlsx(del.blob))
+            if (r.porcentaje !== null) {
+              mapa.delivery_red = {
+                tipo: 'th',
+                r,
+                nombre: del.nombre,
+                ruta: del.ruta,
+                creado: fechaLocalDe(del.creado)
+              }
+            }
+          }
+        } catch {
+          // Archivo ilegible o carpeta vacía: Delivery queda con su
+          // aclaración de fuente y sin panel (no se inventa un desglose).
+        }
+      }
+
       if (vivo) {
         setImportes(mapa)
         // LOS FORMULARIOS se vuelven a llenar con lo que se declaró: deja
@@ -965,11 +1023,11 @@ export function CierresPage() {
 
         const metas = inds.find((x) => x.clave === 'metas_ventas')
         if (metas) {
-          const resultado = await resultadoMetasDeCompras(p).catch(() => null)
+          const meta = await resultadoMetasDeCompras(p).catch(() => null)
           // El DETALLE va a la fila: con el número solo no se ve qué se
           // calculó (¿0 % porque ninguna tienda llegó, o porque faltan datos?).
-          setDetalleMetas(resultado?.resumen ?? null)
-          const valor = resultado?.porcentaje ?? null
+          setDetalleMetas(meta?.resultado.resumen ?? null)
+          const valor = meta?.resultado.porcentaje ?? null
           if (valor !== null && crudo[metas.id] !== String(valor)) {
             crudo[metas.id] = String(valor)
             if (estado.cierre?.estado === 'ABIERTO') {
@@ -2462,6 +2520,11 @@ export function CierresPage() {
                                     <b className="font-bold text-slate-700">{imp.r.incumplidas.length}</b> de{' '}
                                     {imp.r.oc} órdenes incumplen · {fechaCorta(imp.creado)}
                                   </>
+                                ) : imp.tipo === 'metas' ? (
+                                  <>
+                                    <b className="font-bold text-slate-700">{imp.r.cumplen}</b> de{' '}
+                                    {imp.r.sucursales} tiendas cumplen · {fechaCorta(imp.creado)}
+                                  </>
                                 ) : (
                                   <>
                                     <b className="font-bold text-slate-700">{imp.r.faltas}</b> de{' '}
@@ -2854,7 +2917,8 @@ export function CierresPage() {
                             {imp.tipo === 'rentabilidad' ||
                             imp.tipo === 'objetivos' ||
                             imp.tipo === 'frecuencia' ||
-                            imp.tipo === 'oc' ? null : (
+                            imp.tipo === 'oc' ||
+                            imp.tipo === 'metas' ? null : (
                               <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                                 {imp.tipo === 'saldos' || imp.tipo === 'rotacion'
                                   ? `Desglose por localización · ${fechaCorta(imp.creado)}`
@@ -2886,6 +2950,8 @@ export function CierresPage() {
                                 creado={fechaCorta(imp.creado)}
                                 regla={i.clave === 'oc_abiertas' ? 'abiertas' : 'no_programadas'}
                               />
+                            ) : imp.tipo === 'metas' ? (
+                              <DetalleMetasPorTienda r={imp.r} creado={fechaCorta(imp.creado)} />
                             ) : imp.tipo === 'saldos' ? (
                               <>
                             <div className="-mx-1 overflow-x-auto px-1">

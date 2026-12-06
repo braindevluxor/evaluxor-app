@@ -541,6 +541,17 @@ export function objetivosDeVentas(
  */
 export const UMBRAL_DEPARTAMENTOS_POR_SUCURSAL = 70
 
+/** La regla por tienda, fila por fila: qué tan cerca está cada sucursal. */
+export interface TiendaMetas {
+  sucursal: string
+  /** Departamentos de la tienda con meta > 0 (los evaluables). */
+  departamentos: number
+  /** De esos, los que llegaron a su meta. */
+  cumple: number
+  /** ¿Junta el umbral (≥70 % de sus departamentos)? */
+  cumpleUmbral: boolean
+}
+
 export interface ResultadoMetasSucursales {
   /** % de SUCURSALES que llegaron al umbral; null = sin datos. */
   porcentaje: number | null
@@ -552,6 +563,8 @@ export interface ResultadoMetasSucursales {
   departamentos: number
   /** De esos, los que llegaron a su meta. */
   departamentosCumplen: number
+  /** Una fila por tienda: las que cumplen primero y después por % desc. */
+  tiendas: TiendaMetas[]
   /** El aviso para `avisar()` y el pie del desglose. */
   resumen: string
 }
@@ -672,14 +685,28 @@ export function metasSucursalesDelCsv(
   }
 
   const sucursales = porSucursal.size
-  const cumplen = [...porSucursal.values()].filter((t) => (t.cumple / t.total) * 100 >= umbral).length
+  const tiendas: TiendaMetas[] = [...porSucursal.entries()].map(([sucursal, t]) => ({
+    sucursal,
+    departamentos: t.total,
+    cumple: t.cumple,
+    cumpleUmbral: (t.cumple / t.total) * 100 >= umbral
+  }))
+  // Las que cumplen primero y, dentro de cada grupo, de la que más llegó a
+  // la que menos — el mismo orden «de la peor» de los otros desgloses.
+  tiendas.sort(
+    (a, b) =>
+      Number(b.cumpleUmbral) - Number(a.cumpleUmbral) ||
+      b.cumple / b.departamentos - a.cumple / a.departamentos ||
+      a.sucursal.localeCompare(b.sucursal, 'es')
+  )
+  const cumplen = tiendas.filter((t) => t.cumpleUmbral).length
   const porcentaje = sucursales === 0 ? null : Math.round((cumplen / sucursales) * 10000) / 100
   const resumen =
     porcentaje === null
       ? 'Los archivos de Compras no traen metas por tienda: importá ventas y metas en «Objetivos en las ventas» de Compras y volvé a cargar este cierre.'
       : `Metas por tienda: ${cumplen} de ${sucursales} sucursales cumplen (≥${umbral} % de sus departamentos) · ${departamentosCumplen} de ${departamentos} pares tienda-departamento llegaron a su meta → ${porcentaje} %.`
 
-  return { porcentaje, sucursales, cumplen, departamentos, departamentosCumplen, resumen }
+  return { porcentaje, sucursales, cumplen, departamentos, departamentosCumplen, tiendas, resumen }
 }
 
 /* --- FRECUENCIA DE DESPACHO ------------------------------------------------ */
