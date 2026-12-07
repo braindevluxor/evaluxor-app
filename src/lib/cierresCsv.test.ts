@@ -8,7 +8,8 @@ import {
   rotacionDelCsv,
   saldosNegativosDelCsv,
   textoDeCsv,
-  transferenciasAbiertasDelCsv
+  transferenciasAbiertasDelCsv,
+  unirPartes
 } from './cierresCsv'
 
 /**
@@ -299,6 +300,39 @@ describe('textoDeCsv y finDePeriodo', () => {
     expect(finDePeriodo('2026-02')).toBe('2026-02-28')
     expect(finDePeriodo('2028-02')).toBe('2028-02-29') // bisiesto
     expect(() => finDePeriodo('noviembre')).toThrow(/Período inválido/)
+  })
+})
+
+describe('unirPartes · el reporte que sale en VARIOS archivos', () => {
+  /** La cabecera REAL del reporte de disponibilidad (las 4 columnas que se usan). */
+  const cabecera = 'Localización;SKU;Cantidad en Mano;Ult. Cant. Recibida'
+  const parte1 = [cabecera, 'Acacias;1;-5;01/11/2026', 'Acacias;2;-7;02/11/2026'].join('\n')
+  const parte2 = [cabecera, 'Bosque;3;-1;03/11/2026'].join('\n')
+
+  it('une las partes con UNA sola cabecera y TODAS las filas', () => {
+    const lineas = unirPartes([parte1, parte2]).split('\n')
+    expect(lineas.filter((l) => l.startsWith('Localización'))).toHaveLength(1) // cabecera única
+    expect(lineas).toHaveLength(4)
+    expect(lineas[3]).toBe('Bosque;3;-1;03/11/2026')
+  })
+
+  it('una sola parte pasa tal cual, y las vacías se saltean', () => {
+    expect(unirPartes([parte1])).toBe(parte1)
+    expect(unirPartes([parte1, '', parte2])).toBe(unirPartes([parte1, parte2]))
+  })
+
+  it('corta si no son partes del mismo reporte', () => {
+    expect(() => unirPartes([parte1, 'Otra;Cabecera\na;b'])).toThrow(/partes del mismo reporte/)
+  })
+
+  it('el punto de saldos se calcula sobre TODAS las partes juntas', () => {
+    const r = saldosNegativosDelCsv(unirPartes([parte1, parte2]), '2026-11-10')
+    // Los 3 negativos (de las DOS partes), los 3 con fecha y los 3
+    // rezagados (última recepción antes del 07/11): 0 %.
+    expect(r.negativos).toBe(3)
+    expect(r.conFecha).toBe(3)
+    expect(r.rezagados).toBe(3)
+    expect(r.porcentaje).toBe(0)
   })
 })
 

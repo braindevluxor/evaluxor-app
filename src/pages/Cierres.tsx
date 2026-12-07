@@ -16,6 +16,7 @@ import {
   saldosNegativosDelCsv,
   textoDeCsv,
   transferenciasAbiertasDelCsv,
+  unirPartes,
   type ResultadoCronograma,
   type ResultadoDevoluciones25,
   type ResultadoRotacion,
@@ -287,11 +288,20 @@ const FAMILIAS_DE_ARCHIVO: {
   reporte: string
   /** Las claves de los puntos que leen ESE archivo. */
   claves: readonly string[]
+  /**
+   * ¿Se puede subir en VARIAS PARTES? El sistema parte los reportes
+   * grandes y acá se unen (cabecera única) antes de parsear — el archivo
+   * que queda guardado es el COMBINADO, para que la descarga posterior
+   * traiga lo mismo que se importó.
+   */
+  partes?: boolean
 }[] = [
   {
     id: 'disponibilidad',
     reporte: 'Reporte de disponibilidad de inventario',
-    claves: ['saldos_negativos', 'rotacion_importados', 'rotacion_centro']
+    claves: ['saldos_negativos', 'rotacion_importados', 'rotacion_centro'],
+    // Es el que sale en varios archivos: miles de filas por almacén.
+    partes: true
   },
   {
     id: 'devoluciones',
@@ -314,6 +324,36 @@ const FAMILIAS_DE_ARCHIVO: {
 /** La familia a la que pertenece una clave (null = es un archivo suelto). */
 function familiaDe(clave: string): (typeof FAMILIAS_DE_ARCHIVO)[number] | null {
   return FAMILIAS_DE_ARCHIVO.find((f) => f.claves.includes(clave)) ?? null
+}
+
+/**
+ * ¿Este punto se puede subir EN VARIAS PARTES? La misma regla para el
+ * botón de la fila y para el slot de la carga masiva: los claves de una
+ * familia que declare `partes` (hoy, el reporte de disponibilidad).
+ */
+function aceptaPartes(claveOId: string): boolean {
+  return FAMILIAS_DE_ARCHIVO.some(
+    (f) => f.partes && (f.id === claveOId || f.claves.includes(claveOId))
+  )
+}
+
+/**
+ * VARIAS PARTES de un mismo reporte → UN solo `File`.
+ *
+ * Cada parte se decodifica con el MISMO respaldo de siempre (UTF-8 o
+ * Windows-1252) y `unirPartes` las junta con una sola cabecera. El nombre
+ * deja ver cuántas entraron —es el que se guarda y se descarga después—.
+ */
+async function combinarPartes(archivos: readonly File[]): Promise<File> {
+  if (archivos.length === 1) return archivos[0]
+  const textos = await Promise.all(
+    archivos.map(async (f) => textoDeCsv(new Uint8Array(await f.arrayBuffer())))
+  )
+  const base = archivos[0].name.replace(/\.csv$/i, '')
+  const combinado = unirPartes(textos)
+  return new File([combinado], `${base} (${archivos.length} partes).csv`, {
+    type: 'text/csv'
+  })
 }
 
 /**
@@ -430,7 +470,10 @@ function tituloDeImportacion(clave: string): string {
     case 'devoluciones_centro':
       return 'Importar el reporte de Devoluciones al proveedor (Centro de Distribución)'
     case 'rotacion_centro':
-      return 'Importar el Reporte de disponibilidad de inventario (Centro de Distribución)'
+      return 'Importar el Reporte de disponibilidad de inventario (Centro de Distribución, 1 o varias partes)'
+    case 'saldos_negativos':
+    case 'rotacion_importados':
+      return 'Importar el Reporte de disponibilidad de inventario (1 o varias partes)'
     case 'cronograma_despachos':
       return 'Importar el CSV de Pedidos y despachos desde almacén'
     case 'rentabilidad_deptos':
@@ -1079,7 +1122,7 @@ function ImportacionMasiva({
                     <p className="text-sm font-semibold text-slate-800">{slot.titulo}</p>
                     <p className="text-[11px] text-slate-400">
                       {slot.esFamilia
-                        ? `Un archivo para ${slot.puntos.length} puntos de ${cortes.length} ${cortes.length === 1 ? 'corte' : 'cortes'}: cada uno con su criterio.`
+                        ? `${aceptaPartes(slot.id) ? 'Una o varias partes del mismo reporte' : 'Un archivo'} para ${slot.puntos.length} puntos de ${cortes.length} ${cortes.length === 1 ? 'corte' : 'cortes'}: cada uno con su criterio.`
                         : tituloDeImportacion(slot.puntos[0].ind.clave)}
                     </p>
                     {/* CÓMO OBTENER EL REPORTE: la descripción que cargó el
@@ -1107,15 +1150,27 @@ function ImportacionMasiva({
                         .join(' · ') || 'Elegir archivo')
                     }
                   >
-                    <span className="truncate">{elegido ? elegido.name : 'Elegir archivo'}</span>
+                    <span className="truncate">
+                      {elegido
+                        ? elegido.name
+                        : aceptaPartes(slot.id)
+                          ? 'Elegir archivo(s)'
+                          : 'Elegir archivo'}
+                    </span>
                     <input
                       type="file"
                       accept={slot.excel ? '.xlsx' : '.csv,text/csv'}
+                      multiple={aceptaPartes(slot.id)}
                       className="sr-only"
                       onChange={(e) => {
-                        const f = e.target.files?.[0]
+                        const elegidos = Array.from(e.target.files ?? [])
                         e.target.value = ''
-                        if (f) setArchivos((a) => ({ ...a, [slot.id]: f }))
+                        if (elegidos.length === 0) return
+                        // VARIAS PARTES: se unen acá mismo (cabecera única)
+                        // y el slot guarda UN archivo combinado.
+                        void combinarPartes(elegidos).then((f) =>
+                          setArchivos((a) => ({ ...a, [slot.id]: f }))
+                        )
                       }}
                     />
                   </label>
@@ -1897,11 +1952,17 @@ export function CierresPage() {
    * DELIVERY: el mismo `.xlsx` sirve a Mercadeo y a Red de sucursales.
    */
   const importarCsv = async (indicador: CierreIndicador, e: ChangeEvent<HTMLInputElement>) => {
-    const archivo = e.target.files?.[0]
+    const elegidos = Array.from(e.target.files ?? [])
     e.target.value = '' // así se puede reimportar el mismo archivo
-    if (!archivo) return
+    if (elegidos.length === 0) return
     try {
       let imp: Importado
+      // EL ARCHIVO QUE SE PARSEA Y SE GUARDA: con varias partes, el
+      // combinado (una sola cabecera) — así la descarga posterior trae lo
+      // mismo que se importó; con una, el original tal cual.
+      const archivo = esExcelClave(indicador.clave)
+        ? elegidos[0]
+        : await combinarPartes(elegidos)
       if (esExcelClave(indicador.clave)) {
         const matriz = await leerMatrizXlsx(archivo)
         if (indicador.clave === 'delivery' || indicador.clave === 'delivery_red') {
@@ -3216,10 +3277,15 @@ export function CierresPage() {
                                   }
                                 >
                                   <Upload className="h-3 w-3" aria-hidden />
-                                  {esExcelClave(i.clave) ? 'Importar Excel' : 'Importar CSV'}
+                                  {esExcelClave(i.clave)
+                                    ? 'Importar Excel'
+                                    : aceptaPartes(i.clave)
+                                      ? 'Importar CSV (1 o más)'
+                                      : 'Importar CSV'}
                                   <input
                                     type="file"
                                     accept={esExcelClave(i.clave) ? '.xlsx' : '.csv,text/csv'}
+                                    multiple={aceptaPartes(i.clave)}
                                     className="sr-only"
                                     aria-label={`Importar el archivo de ${i.nombre}`}
                                     onChange={(e) => void importarCsv(i, e)}

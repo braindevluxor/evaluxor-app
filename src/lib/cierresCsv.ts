@@ -101,6 +101,42 @@ export function textoDeCsv(bytes: Uint8Array): string {
   }
 }
 
+/**
+ * Une VARIAS PARTES del MISMO reporte en UN solo texto.
+ *
+ * El *Reporte de disponibilidad de inventario* es tan grande que a veces
+ * sale del sistema en VARIOS archivos —la misma exportación, partida—, y
+ * acá se arman en uno: cada parte trae SU cabecera, que queda UNA sola
+ * arriba con TODAS las filas de todas las partes, en el orden en que se
+ * eligieron.
+ *
+ * Si una parte trae otra cabecera no es del mismo reporte: se corta acá
+ * (mezclar columnas daría un % que parece bien y no lo es).
+ */
+export function unirPartes(textos: readonly string[]): string {
+  if (textos.length === 0) return ''
+  if (textos.length === 1) return textos[0]
+
+  const llave = (cabecera: string) => cabecera.toLowerCase().replace(/\s+/g, '')
+  let general = ''
+  const filas: string[] = []
+  for (const [i, texto] of textos.entries()) {
+    const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
+    if (lineas.length === 0) continue
+    const cabecera = lineas[0]
+    if (!general) {
+      general = cabecera
+    } else if (llave(cabecera) !== llave(general)) {
+      throw new Error(
+        `Los archivos no son partes del mismo reporte: la parte ${i + 1} trae «${cabecera}» y la primera «${general}».`
+      )
+    }
+    filas.push(...lineas.slice(1))
+  }
+  if (!general) throw new Error('Los archivos elegidos están vacíos.')
+  return [general, ...filas].join('\n')
+}
+
 /** `2026-11` → `2026-11-30`: el ÚLTIMO DÍA del período del cierre. */
 export function finDePeriodo(periodo: string): string {
   const [a, m] = periodo.split('-').map(Number)

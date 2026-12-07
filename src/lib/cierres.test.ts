@@ -764,7 +764,14 @@ describe('carga masiva · dónde vive', () => {
     // …el slot se arma con la familia, no con una clave a mano…
     expect(pagina).toContain('const familia = familiaDe(ind.clave)')
     expect(pagina).toContain('esFamilia: !!familia')
-    expect(pagina).toContain('Un archivo para')
+    // …y el de disponibilidad se sube en VARIAS PARTES (el reporte sale
+    // del sistema partido): el slot y el botón de la fila lo permiten y
+    // las partes se unen con UNA cabecera antes de parsear.
+    expect(pagina).toContain('Una o varias partes del mismo reporte')
+    expect(pagina).toContain('multiple={aceptaPartes(slot.id)}')
+    expect(pagina).toContain('multiple={aceptaPartes(i.clave)}')
+    expect(pagina).toContain('async function combinarPartes')
+    expect(pagina).toContain('unirPartes(textos)')
     // …y cada punto lista SU criterio, para que se vea por qué un mismo CSV
     // da tres números distintos.
     expect(pagina).toContain('function criterioDe(clave: string)')
