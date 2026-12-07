@@ -1,0 +1,255 @@
+import { describe, expect, it } from 'vitest'
+import type { jsPDF } from 'jspdf'
+import { notaDeCierre, type CierreIndicador } from '../data/cierres'
+import { buildCierreKpi, filasDeCierre, type CierreKpiDatos } from './cierreKpi'
+
+/**
+ * EL CIERRE DE KPI EN PAPEL.
+ *
+ * Dos niveles, como en el resto de los PDF del repo: las FILAS se prueban
+ * como dato (qué imprime cada columna) y el documento como TEXTO (lo que
+ * dice), leyendo el archivo crudo con los paréntesis que jsPDF escapa.
+ *
+ * Lo importante acá es la CONSISTENCIA: el papel tiene que dar la misma nota
+ * que `notaDeCierre`, o el resultado final no sirve para firmar.
+ */
+
+function texto(pdf: jsPDF): string {
+  return pdf.output().replace(/\\\(/g, '(').replace(/\\\)/g, ')')
+}
+
+/** Un indicador completo, con lo que haga falta encima. */
+function ind(parcial: Partial<CierreIndicador> & { id: string; clave: string; nombre: string }): CierreIndicador {
+  return {
+    departamento: 'Inventario',
+    fuente: 'CSV',
+    modulo: null,
+    item: null,
+    modulos: null,
+    peso: 25,
+    objetivo: 95,
+    banda_min: null,
+    banda_max: null,
+    sku_departamento: null,
+    proporcional: false,
+    config: null,
+    crecimiento_min: null,
+    orden: 1,
+    activo: true,
+    ...parcial
+  }
+}
+
+const CONCILIACION = ind({ id: 'i1', clave: 'conciliacion', nombre: 'Conciliación del inventario' })
+const SALDOS = ind({ id: 'i2', clave: 'saldos', nombre: 'Saldos negativos', peso: 15, objetivo: 100 })
+const BOTES = ind({ id: 'i3', clave: 'botes', nombre: 'Gestión de botes', peso: 60, orden: 2 })
+
+function datos(parcial: Partial<CierreKpiDatos> = {}): CierreKpiDatos {
+  return {
+    departamento: 'Inventario',
+    periodo: '2026-11',
+    estado: 'ABIERTO',
+    nota: notaDeCierre([CONCILIACION, SALDOS, BOTES], { i1: 100, i2: 100, i3: 95 }),
+    notaCerrada: null,
+    cerradoEn: null,
+    indicadores: [CONCILIACION, SALDOS, BOTES],
+    valores: { i1: '100', i2: '100', i3: '95' },
+    ...parcial
+  }
+}
+
+describe('filasDeCierre · la tabla que se imprime', () => {
+  it('una fila por punto, con su fuente, peso, objetivo, % y resultado', () => {
+    const filas = filasDeCierre([CONCILIACION, SALDOS, BOTES], { i1: '100', i2: '80', i3: '' })
+    expect(filas).toEqual([
+      {
+        punto: 'Conciliación del inventario',
+        fuente: 'Importación CSV',
+        peso: 25,
+        objetivo: '95%',
+        declarado: 100,
+        resultado: 'Aprobado'
+      },
+      // 80 < 100: no aprueba, y con el campo vacío es «Sin declarar» y no 0.
+      { punto: 'Saldos negativos', fuente: 'Importación CSV', peso: 15, objetivo: '100%', declarado: 80, resultado: 'No aprueba' },
+      { punto: 'Gestión de botes', fuente: 'Importación CSV', peso: 60, objetivo: '95%', declarado: null, resultado: 'Sin declarar' }
+    ])
+  })
+
+  it('la columna «Objetivo o banda» es la MISMA que pinta la pantalla', () => {
+    const conBanda = ind({ id: 'r', clave: 'rentabilidad', nombre: 'Rentabilidad', banda_min: 31, banda_max: 34 })
+    const conCrecimiento = ind({
+      id: 'c',
+      clave: 'redes_cuentas',
+      nombre: 'Redes sociales',
+      fuente: 'FORMULARIO',
+      crecimiento_min: 5
+    })
+    const queNoBaje = ind({
+      id: 'q',
+      clave: 'recaudacion_objetivo',
+      nombre: 'Recaudación',
+      fuente: 'FORMULARIO',
+      crecimiento_min: 0
+    })
+    const conTolerancia = ind({
+      id: 't',
+      clave: 'rotacion_personal',
+      nombre: 'Rotación de personal',
+      fuente: 'API',
+      config: { tolerancia: 3 }
+    })
+    const filas = filasDeCierre([conBanda, conCrecimiento, queNoBaje, conTolerancia], {})
+    expect(filas.map((f) => f.objetivo)).toEqual([
+      '31–34%',
+      '+5 % crec.',
+      'Que no baje',
+      '95% (tol 3%)'
+    ])
+  })
+
+  it('las columnas de la fuente dicen de DÓNDE sale el número', () => {
+    const filas = filasDeCierre(
+      [
+        ind({ id: 'a', clave: 'x', nombre: 'X', fuente: 'EVALUACION' }),
+        ind({ id: 'b', clave: 'y', nombre: 'Y', fuente: 'API' }),
+        ind({ id: 'c', clave: 'z', nombre: 'Z', fuente: 'MANUAL' }),
+        ind({ id: 'd', clave: 'w', nombre: 'W', fuente: 'EXCEL' }),
+        ind({ id: 'e', clave: 'v', nombre: 'V', fuente: 'FORMULARIO' }),
+        ind({ id: 'f', clave: 'delivery_red', nombre: 'Delivery', fuente: 'CSV' }),
+        ind({ id: 'g', clave: 'metas_ventas', nombre: 'Metas por ventas', fuente: 'CSV' })
+      ],
+      {}
+    )
+    expect(filas.map((f) => f.fuente)).toEqual([
+      'Evaluación',
+      'Consulta a API',
+      'Declarado a mano',
+      'Importación Excel',
+      'Formulario',
+      'Del cierre de Mercadeo',
+      'Del cierre de Compras'
+    ])
+  })
+
+  it('un grupo de formularios es UNA fila: suma de pesos y promedio de %', () => {
+    // Los cinco de «Redes sociales», como los pinta la pantalla.
+    const redes = ['redes_cuentas', 'redes_interacciones', 'redes_likes', 'redes_seguidores', 'redes_juega_gana'].map(
+      (clave, k) =>
+        ind({
+          id: `r${k}`,
+          clave,
+          nombre: `Redes sociales · ${clave}`,
+          fuente: 'FORMULARIO',
+          peso: 4,
+          crecimiento_min: 5
+        })
+    )
+    const valores = Object.fromEntries(redes.map((r, k) => [r.id, k === 4 ? '80' : '100']))
+
+    const filas = filasDeCierre(redes, valores)
+    expect(filas).toHaveLength(1)
+    expect(filas[0].punto).toBe('Redes sociales')
+    expect(filas[0].peso).toBe(20)
+    // Promedio de cuatro 100 y un 80 = 96.
+    expect(filas[0].declarado).toBe(96)
+    // Todos aprueban (96 >= 100? no) — el grupo aprueba sólo si aprueban TODOS.
+    expect(filas[0].resultado).toBe('No aprueba')
+
+    // Y si el último llega, el grupo entero aprueba.
+    const todos = filasDeCierre(redes, Object.fromEntries(redes.map((r) => [r.id, '100'])))
+    expect(todos[0].resultado).toBe('Aprobado')
+  })
+
+  it('un grupo con un miembro SIN DECLARAR queda sin declarar, no promediado', () => {
+    const acuerdos = ['acuerdos_negociacion', 'acuerdos_recaudacion'].map((clave, k) =>
+      ind({ id: `a${k}`, clave, nombre: `Acuerdos · ${clave}`, fuente: 'FORMULARIO', peso: 3, crecimiento_min: 5 })
+    )
+    const filas = filasDeCierre(acuerdos, { a0: '100' })
+    expect(filas).toHaveLength(1)
+    expect(filas[0].declarado).toBeNull()
+    expect(filas[0].resultado).toBe('Sin declarar')
+  })
+
+  it('los indicadores inactivos no imprimen ni pesan', () => {
+    const inactivo = ind({ id: 'i9', clave: 'x', nombre: 'Borrado', activo: false })
+    expect(filasDeCierre([CONCILIACION, inactivo], { i1: '100' })).toHaveLength(1)
+  })
+
+  it('la suma de los pesos de las filas APROBADAS es la nota de la pantalla', () => {
+    // Sin puntos proporcionales la nota ES la suma de los pesos aprobados:
+    // si el papel y `notaDeCierre` discrepan, el resultado no sirve.
+    const indicadores = [CONCILIACION, SALDOS, BOTES]
+    const valores = { i1: '100', i2: '70', i3: '95' }
+    const filas = filasDeCierre(indicadores, valores)
+    const sumaAprobadas = filas.filter((f) => f.resultado === 'Aprobado').reduce((s, f) => s + f.peso, 0)
+    expect(sumaAprobadas).toBe(notaDeCierre(indicadores, { i1: 100, i2: 70, i3: 95 }).nota)
+    expect(sumaAprobadas).toBe(85)
+  })
+})
+
+describe('buildCierreKpi · el papel', () => {
+  it('dice qué corte es, con la nota y las columnas de cada KPI', () => {
+    const t = texto(buildCierreKpi(datos()))
+    expect(t).toContain('Cierre de KPI - Inventario')
+    expect(t).toContain('Noviembre 2026')
+    expect(t).toContain('Punto')
+    expect(t).toContain('Fuente')
+    expect(t).toContain('Peso')
+    expect(t).toContain('Objetivo o banda')
+    expect(t).toContain('% declarado')
+    expect(t).toContain('Resultado')
+    expect(t).toContain('Conciliaci')
+    expect(t).toContain('Aprobado')
+    expect(t).toContain('Firmas')
+  })
+
+  it('con el corte ABIERTO se marca como borrador: no promete una nota final', () => {
+    const t = texto(buildCierreKpi(datos()))
+    expect(t).toContain('ABIERTO (borrador, sin cerrar)')
+    expect(t).toContain('se congela al cerrar')
+    // La nota en vivo sí aparece, pero como lo que vale hoy.
+    expect(t).toContain('Resumen')
+  })
+
+  it('con el corte CERRADO imprime la nota con la que cerró, no la recalculada', () => {
+    const t = texto(
+      buildCierreKpi(
+        datos({
+          estado: 'CERRADO',
+          notaCerrada: 73.5,
+          cerradoEn: '2026-12-07T10:00:00+00:00',
+          // La pantalla calcularía otra cosa: manda la que cerró.
+          nota: notaDeCierre([CONCILIACION, SALDOS, BOTES], { i1: 100, i2: 100, i3: 100 })
+        })
+      )
+    )
+    expect(t).toContain('CERRADO el 07/12/2026')
+    expect(t).toContain('73,5')
+    // El párrafo de arriba, que sólo aparece con el corte cerrado (jsPDF
+    // parte el renglón, así que se afirma al inicio y no a la frase entera).
+    expect(t).toContain('Resultado final del corte de indicadores')
+    expect(t).not.toContain('borrador')
+  })
+
+  it('una nota que no suma 100 se avisa en el papel', () => {
+    const roto = [CONCILIACION, SALDOS]
+    const t = texto(
+      buildCierreKpi(
+        datos({
+          indicadores: roto,
+          valores: { i1: '100', i2: '100' },
+          nota: notaDeCierre(roto, { i1: 100, i2: 100 })
+        })
+      )
+    )
+    expect(t).toContain('Los pesos suman 40 y no 100')
+  })
+
+  it('sin puntos cargados el papel lo dice en vez de salir vacío', () => {
+    const t = texto(
+      buildCierreKpi(datos({ indicadores: [], valores: {}, nota: notaDeCierre([], {}) }))
+    )
+    expect(t).toContain('no tiene puntos cargados')
+  })
+})

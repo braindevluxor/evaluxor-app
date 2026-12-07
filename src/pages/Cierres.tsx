@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { CalendarCheck, ChevronDown, Download, Lock, Pencil, Upload, Users } from 'lucide-react'
+import { CalendarCheck, ChevronDown, Download, Lock, Pencil, Printer, Upload, Users } from 'lucide-react'
 import { PortalCabecera } from '../components/PortalCabecera'
 import { avisar } from '../lib/aviso'
 import { useAuth } from '../context/AuthContext'
@@ -51,6 +51,7 @@ import {
   type ResultadoRentabilidad
 } from '../lib/cierresCompras'
 import { leerMatrizXlsx } from '../lib/xlsxLectura'
+import { descargarCierreKpi } from '../lib/pdf/cierreKpi'
 import {
   ausentismoDeLaApi,
   permisosDeLaApi,
@@ -95,6 +96,7 @@ import {
   guardarPesoObjetivo,
   guardarValor,
   leerCsvCierros,
+  leerPorcentaje,
   listarCierre,
   listarDepartamentosCierre,
   listarImagenesCierros,
@@ -121,15 +123,6 @@ import {
 } from './CierresCompras'
 import { Badge, Button, Confirmar, EmptyState, Modal, Select, SkeletonFilas, cn } from '../components/ui'
 import { FormularioCierre, type CamposGrupo } from '../components/FormularioCierre'
-
-/** El porcentaje escrito en un campo: 0 a 100 o vacío. */
-function leerPorcentaje(texto: string): number | null {
-  const t = texto.trim().replace(',', '.')
-  if (t === '') return null
-  const n = Number(t)
-  if (!Number.isFinite(n) || n < 0 || n > 100) return null
-  return Math.round(n * 100) / 100
-}
 
 /** `2026-12-01T14:30:00+00:00` → `2026-12-01` (fecha LOCAL); vacío o inválido → hoy. */
 function fechaLocalDe(iso: string): string {
@@ -1815,6 +1808,27 @@ export function CierresPage() {
   const cerrado = cierre?.estado === 'CERRADO'
 
   /**
+   * EL PAPEL del corte: la tabla de la pantalla con cada columna como KPI,
+   * más la nota. Si el corte está cerrado imprime la nota con la que cerró
+   * (la que escribió la base en los pagos); si no, la que calcula la
+   * pantalla, marcada como borrador — el papel nunca promete una nota que
+   * todavía no existe.
+   */
+  function imprimirResultado() {
+    if (!cierre) return
+    descargarCierreKpi({
+      departamento,
+      periodo,
+      estado: cierre.estado,
+      nota,
+      notaCerrada: cierre.nota,
+      cerradoEn: cierre.cerrado_en,
+      indicadores,
+      valores
+    })
+  }
+
+  /**
    * La clave del punto de CAPTURAS del grupo abierto, si el que está
    * abierto es el de imágenes. Vacío = no hay formulario de capturas en
    * pantalla (los otros grupos no suben archivos).
@@ -2749,6 +2763,20 @@ export function CierresPage() {
             ) : null}
             {cierre ? (
               <>
+                {/* EL PAPEL: la tabla del corte con cada columna como KPI y
+                    la nota. Con el corte abierto sale marcado como borrador. */}
+                <Button
+                  variant="secondary"
+                  className="h-9 px-3 text-xs"
+                  onClick={() => imprimirResultado()}
+                  title={
+                    cerrado
+                      ? 'Descargar el resultado final del corte en PDF'
+                      : 'Descargar el borrador del corte en PDF (todavía sin cerrar)'
+                  }
+                >
+                  <Printer className="h-4 w-4" /> Imprimir resultado
+                </Button>
                 <Badge color={cerrado ? 2 : 1}>{cerrado ? 'Cerrado' : 'Abierto'}</Badge>
                 {cerrado && cierre.cerrado_en ? (
                   <span className="hidden text-xs text-slate-500 lg:inline">

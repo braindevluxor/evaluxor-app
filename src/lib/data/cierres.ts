@@ -21,9 +21,10 @@ export interface CierreIndicador {
   clave: string
   nombre: string
   /** De dónde sale el número: una evaluación del período, una importación
-   *  de CSV, una consulta a una API, un FORMULARIO de la pantalla (los de
+   *  de CSV o de un Excel (los dos puntos de Órdenes de compra y Delivery),
+   *  una consulta a una API, un FORMULARIO de la pantalla (los de
    *  Mercadeo) o tecleado a mano (los puntos con banda, como Rentabilidad). */
-  fuente: 'EVALUACION' | 'CSV' | 'MANUAL' | 'API' | 'FORMULARIO'
+  fuente: 'EVALUACION' | 'CSV' | 'MANUAL' | 'EXCEL' | 'API' | 'FORMULARIO'
   /**
    * ORIGEN AUTOMÁTICO: con `modulo` + `item` cargados, el % de este punto NO
    * se declara a mano — sale del promedio de la conciliación de ese ítem en
@@ -202,6 +203,22 @@ export function alcanzaElPunto(
   const { banda_min: min, banda_max: max } = indicador
   if (min === null || max === null) return porcentaje >= indicador.objetivo
   return porcentaje >= min && porcentaje <= max
+}
+
+/**
+ * El porcentaje escrito en un campo: 0 a 100 o vacío.
+ *
+ * Va con `notaDeCierre` porque es la OTRA mitad de la misma cuenta: ella
+ * recibe números y ésta convierte lo que se teclea (o lo que dejó una
+ * importación) en ese número. Vacío o inválido = null, que en la nota cuenta
+ * como «sin declarar» y no como un cero que desaprobaría por accidente.
+ */
+export function leerPorcentaje(texto: string): number | null {
+  const t = texto.trim().replace(',', '.')
+  if (t === '') return null
+  const n = Number(t)
+  if (!Number.isFinite(n) || n < 0 || n > 100) return null
+  return Math.round(n * 100) / 100
 }
 
 export function notaDeCierre(
