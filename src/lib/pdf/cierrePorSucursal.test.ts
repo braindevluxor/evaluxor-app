@@ -195,3 +195,116 @@ describe('matrizPorSucursal · una fila por tienda, una columna por indicador', 
     expect(m.filas[0].celdas).toEqual([{ texto: '96', ok: true }])
   })
 })
+
+describe('cruce de nombres · las fuentes traen la misma tienda con distinto formato', () => {
+  /** Los OFICIALES, tal como están en el catálogo de la base. */
+  const CATALOGO = [
+    'Circulo Militar',
+    'El Bosque',
+    'El Castaño',
+    'Euromaxx Villas de Aragua',
+    'IPSFA Barquisimeto',
+    'IPSFA Maracay',
+    'La Mora',
+    'Las Acacias'
+  ]
+
+  it('los nombres recortados de metas caen en la fila del OFICIAL, con su nombre', () => {
+    const m = matrizPorSucursal({
+      indicadores: [METAS],
+      valores: { m1: '50' },
+      promedios: {},
+      // Así vienen en el CSV de metas: en mayúsculas y sin artículo.
+      metas: metasTiendas([
+        { sucursal: 'ACACIAS', departamentos: 4, cumple: 3, cumpleUmbral: true },
+        { sucursal: 'BOSQUE', departamentos: 4, cumple: 3, cumpleUmbral: true },
+        { sucursal: 'CASTAÑO', departamentos: 4, cumple: 3, cumpleUmbral: true },
+        { sucursal: 'CIRCULO MILITAR', departamentos: 4, cumple: 3, cumpleUmbral: true },
+        { sucursal: 'EUROMAXX', departamentos: 4, cumple: 3, cumpleUmbral: true },
+        { sucursal: 'VILLAS DE ARAGUA', departamentos: 4, cumple: 3, cumpleUmbral: false },
+        { sucursal: 'LA MORA', departamentos: 4, cumple: 3, cumpleUmbral: true }
+      ]),
+      delivery: null,
+      sucursales: CATALOGO
+    })
+
+    // UNA FILA POR OFICIAL (el catálogo completo), con el nombre del
+    // catálogo — ni «ACACIAS» ni «Las Acacias» sueltas.
+    expect(m.filas.map((f) => f.sucursal)).toEqual([
+      'Circulo Militar',
+      'El Bosque',
+      'El Castaño',
+      'Euromaxx Villas de Aragua',
+      'IPSFA Barquisimeto',
+      'IPSFA Maracay',
+      'La Mora',
+      'Las Acacias'
+    ])
+    // …y sus datos cayeron en la fila OFICIAL.
+    const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas[0]]))
+    expect(por.get('Las Acacias')).toEqual({ texto: '75', ok: true })
+    expect(por.get('El Bosque')).toEqual({ texto: '75', ok: true })
+    expect(por.get('El Castaño')).toEqual({ texto: '75', ok: true })
+    expect(por.get('Circulo Militar')).toEqual({ texto: '75', ok: true })
+    // EUROMAXX y VILLAS DE ARAGUA son la MISMA tienda del catálogo: gana
+    // la última fila cargada de esa tienda.
+    expect(por.get('Euromaxx Villas de Aragua')).toEqual({ texto: '75', ok: false })
+    expect(por.get('La Mora')).toEqual({ texto: '75', ok: true })
+    // Los dos IPSFA no traen metas en este archivo: quedan en «—», que es
+    // lo esperado — lo que NO pasa es que se abran filas de más.
+    expect(por.get('IPSFA Barquisimeto')?.texto).toBe('—')
+    expect(por.get('IPSFA Maracay')?.texto).toBe('—')
+    expect(m.filas.filter((f) => f.celdas[0].texto === '—')).toHaveLength(2)
+  })
+
+  it('los alias resuelven lo que era ambiguo para el cruce', () => {
+    const m = matrizPorSucursal({
+      indicadores: [METAS],
+      valores: { m1: '50' },
+      promedios: {},
+      metas: metasTiendas([
+        // El CSV de metas trae «IPSFA» a secas y «BARQUISIMETO»; el
+        // Excel de delivery trae «BQTO». Los tres son Barquisimeto o
+        // Maracay según el alias decidido a mano.
+        { sucursal: 'IPSFA', departamentos: 4, cumple: 3, cumpleUmbral: true },
+        { sucursal: 'BARQUISIMETO', departamentos: 4, cumple: 3, cumpleUmbral: true },
+        { sucursal: 'BQTO', departamentos: 4, cumple: 3, cumpleUmbral: false }
+      ]),
+      delivery: null,
+      sucursales: CATALOGO
+    })
+    expect(m.filas.map((f) => f.sucursal)).toEqual([
+      'Circulo Militar',
+      'El Bosque',
+      'El Castaño',
+      'Euromaxx Villas de Aragua',
+      'IPSFA Barquisimeto',
+      'IPSFA Maracay',
+      'La Mora',
+      'Las Acacias'
+    ])
+    const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas[0]]))
+    // «IPSFA» es Maracay (alias) y «BARQUISIMETO»/«BQTO» son Barquisimeto
+    // (alias el uno, contenido el otro)…
+    expect(por.get('IPSFA Maracay')).toEqual({ texto: '75', ok: true })
+    expect(por.get('IPSFA Barquisimeto')).toEqual({ texto: '75', ok: false })
+    // …y ninguna fila se abrió de más.
+    expect(m.filas).toHaveLength(8)
+  })
+
+  it('la puntuación del export no abre filas nuevas', () => {
+    const m = matrizPorSucursal({
+      indicadores: [METAS],
+      valores: { m1: '50' },
+      promedios: {},
+      metas: metasTiendas([
+        { sucursal: 'La Mora.', departamentos: 4, cumple: 3, cumpleUmbral: true },
+        { sucursal: '  El  Bosque ', departamentos: 4, cumple: 3, cumpleUmbral: true }
+      ]),
+      delivery: null,
+      sucursales: ['La Mora', 'El Bosque']
+    })
+    expect(m.filas.map((f) => f.sucursal)).toEqual(['El Bosque', 'La Mora'])
+    expect(m.filas.every((f) => f.celdas[0].texto === '75')).toBe(true)
+  })
+})
