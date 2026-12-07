@@ -38,6 +38,7 @@ import {
   ponderacionDeConfig,
   periodoAnterior,
   rentabilidadDelCsv,
+  rentabilidadDeImportadosDelCsv,
   unirDepartamentos,
   ventasDelCsv,
   llaveDeDepartamento,
@@ -200,6 +201,16 @@ async function resultadoMetasDeCompras(
 let cacheMetas: { periodo: string; resultado: ResultadoMetasSucursales; creado: string } | null = null
 
 /**
+ * TIRA LA CACHÉ de Metas por ventas: se llama DESPUÉS de subir ventas o
+ * metas nuevas, para que el próximo cálculo (el de la fila de Compras, el
+ * de Red de sucursales o el de la tanda masiva) lea los archivos recién
+ * subidos y no los del mismo período de antes.
+ */
+function invalidarCacheMetas(): void {
+  cacheMetas = null
+}
+
+/**
  * Los puntos que se declaran IMPORTANDO UN ARCHIVO (y no tecleando):
  * casi todos CSV; Delivery y los dos de Órdenes de compra traen un
  * `.xlsx` (se leen con `leerMatrizXlsx`). Los tres que eran Excel de
@@ -229,8 +240,12 @@ const CLAVES_IMPORTABLES = [
   'oc_no_programadas',
   // MERCADEO: Delivery, con un Excel de una fila por sucursal (META y lo
   // entregado del mes). Los otros nueve puntos se declaran con un
-  // formulario, no importando (ver `GRUPOS_FORMULARIO`).
-  'delivery'
+  // formulario, no importando (ver `GRUPOS_FORMULARIO`). IMPORTADOS: la
+  // rentabilidad, que antes se tecleaba a mano. Ojo: `delivery_red` NO está
+  // acá —su fila sigue rotulada «Del cierre de Mercadeo»—, pero sí en su
+  // familia, así que la carga masiva lo declara con el MISMO Excel.
+  'delivery',
+  'rentabilidad'
 ] as const
 
 /**
@@ -248,11 +263,116 @@ const CLAVES_IMPORTABLES = [
 const CLAVES_API = ['permisos_vigencia', 'rotacion_personal', 'ausentismo', 'cobertura_plantilla'] as const
 
 /** Los puntos cuyo archivo es un `.xlsx` (Delivery y las dos de OC). */
-const CLAVES_EXCEL = ['delivery', 'oc_abiertas', 'oc_no_programadas'] as const
+const CLAVES_EXCEL = ['delivery', 'delivery_red', 'oc_abiertas', 'oc_no_programadas'] as const
+
 
 /** ¿Este punto se importa de un Excel y no de un CSV? */
 function esExcelClave(clave: string): boolean {
   return (CLAVES_EXCEL as readonly string[]).includes(clave)
+}
+
+/**
+ * LAS FAMILIAS DE ARCHIVO: UN reporte de origen que alimenta VARIOS puntos
+ * de VARIOS cortes, cada uno con SU criterio. Es la misma exportación con
+ * filtros distintos — el mismo CSV de disponibilidad juzga Saldos en
+ * Inventario (negativos con más de 3 días), Rotación en Importados (tope 30
+ * días) y Rotación del Centro en Almacén (sólo CD, tope 14 días, sin tres
+ * departamentos); el de Devoluciones, lo mismo con y sin filtro de Centro;
+ * un Excel de Delivery va a Mercadeo y a Red de sucursales; y el de
+ * rentabilidad lo leen Compras (todas las filas contra SUS bandas) e
+ * Importados (sólo la suya, contra la banda del punto).
+ *
+ * En la carga masiva cada familia es UN SLOT con UN archivo: se elige una vez
+ * y se importa a todos sus puntos, cada uno con su parser.
+ */
+const FAMILIAS_DE_ARCHIVO: {
+  /** La llave del slot en `archivos`. */
+  id: string
+  /** Cómo se llama el archivo de origen (el título del slot). */
+  reporte: string
+  /** Las claves de los puntos que leen ESE archivo. */
+  claves: readonly string[]
+}[] = [
+  {
+    id: 'disponibilidad',
+    reporte: 'Reporte de disponibilidad de inventario',
+    claves: ['saldos_negativos', 'rotacion_importados', 'rotacion_centro']
+  },
+  {
+    id: 'devoluciones',
+    reporte: 'Reporte de Devoluciones al proveedor',
+    claves: ['devoluciones_25_dias', 'devoluciones_centro', 'devoluciones_centro_depto']
+  },
+  { id: 'delivery', reporte: 'Excel de Delivery del mes', claves: ['delivery', 'delivery_red'] },
+  {
+    id: 'rentabilidad',
+    reporte: 'Reporte de rentabilidad por departamento',
+    claves: ['rentabilidad_deptos', 'rentabilidad']
+  },
+  {
+    id: 'oc',
+    reporte: 'Excel de Órdenes de compra',
+    claves: ['oc_abiertas', 'oc_no_programadas']
+  }
+]
+
+/** La familia a la que pertenece una clave (null = es un archivo suelto). */
+function familiaDe(clave: string): (typeof FAMILIAS_DE_ARCHIVO)[number] | null {
+  return FAMILIAS_DE_ARCHIVO.find((f) => f.claves.includes(clave)) ?? null
+}
+
+/**
+ * TODAS las claves de las familias: van a la tanda masiva Y a la
+ * restauración al abrir (los puntos que comparten archivo se restauran
+ * desde SU carpeta; si falta, el resto del flujo los cubre).
+ */
+const CLAVES_FAMILIAS: string[] = FAMILIAS_DE_ARCHIVO.flatMap((f) => [...f.claves])
+
+/**
+ * ¿Este punto entra en un SLOT de la carga masiva? Los de `CLAVES_IMPORTABLES`
+ * y también los de una familia —`delivery_red` no se importa fila por fila
+ * (su badge dice «Del cierre de Mercadeo»), pero SÍ va en la tanda con el
+ * mismo Excel que Mercadeo.
+ */
+function entraEnLaTanda(clave: string): boolean {
+  return (CLAVES_IMPORTABLES as readonly string[]).includes(clave) || familiaDe(clave) !== null
+}
+
+/**
+ * EL CRITERIO PROPIO de cada punto: qué juzga, del archivo que comparte con
+ * los demás. Es lo que se lista en la carga masiva bajo el nombre del
+ * archivo, para que se vea por qué un mismo CSV da tres números distintos.
+ */
+function criterioDe(clave: string): string {
+  switch (clave) {
+    case 'saldos_negativos':
+      return 'Saldos negativos con más de 3 días sin procesar'
+    case 'rotacion_importados':
+      return 'Tope 30 días desde la última recepción (90 en Centro)'
+    case 'rotacion_centro':
+      return 'Sólo Centro de Distribución · tope 14 días · sin IMPORTADOS, SERVICIOS GENERALES ni MERCADEO'
+    case 'devoluciones_25_dias':
+      return 'Todas las localizaciones · ninguna devolución con más de 25 días'
+    case 'devoluciones_centro':
+      return 'Sólo Centro de Distribución · ninguna con más de 25 días'
+    case 'devoluciones_centro_depto':
+      return 'Sólo Centro · agrupado por departamento · ninguna con más de 25 días'
+    case 'delivery':
+      return 'Una fila por sucursal: META y entregado del mes'
+    case 'delivery_red':
+      return 'Mismo Excel que Mercadeo, con la regla del cierre de Red de sucursales'
+    case 'rentabilidad_deptos':
+      return 'Todas las filas, cada una contra SU banda (se define en el desglose)'
+    case 'rentabilidad':
+      return 'Sólo la fila IMPORTADOS · contra la banda del punto'
+    case 'oc_abiertas':
+    case 'oc_no_programadas':
+      return 'Se cruza con «Frecuencia de despacho» del mismo cierre'
+    case 'objetivos_ventas':
+      return 'Crecimiento y alcance de metas — con sus TRES archivos'
+    default:
+      return tituloDeImportacion(clave)
+  }
 }
 
 /** La clave del punto → el recurso que se le pide a `/api/th-evaluaciones`. */
@@ -318,12 +438,14 @@ function tituloDeImportacion(clave: string): string {
       return 'Importar el Reporte de disponibilidad de inventario (Centro de Distribución)'
     case 'cronograma_despachos':
       return 'Importar el CSV de Pedidos y despachos desde almacén'
-    case 'delivery':
-      return 'Importar el Excel de Delivery del mes (una fila por sucursal: META y entregado)'
     case 'rentabilidad_deptos':
+    case 'rentabilidad':
       return 'Importar el CSV de rentabilidad por departamento'
     case 'objetivos_ventas':
       return 'Importar las ventas y las metas del mes'
+    case 'delivery':
+    case 'delivery_red':
+      return 'Importar el Excel de Delivery del mes (una fila por sucursal: META y entregado)'
     case 'devoluciones_centro_depto':
       return 'Importar el reporte de Devoluciones al proveedor (Centro, por departamento)'
     case 'frecuencia_despacho':
@@ -364,17 +486,20 @@ type Importado =
  * que antes estaba duplicada —de ahí salió el bug de `presupuesto`, que
  * sólo existía en la importación.
  *
- * `config` sólo lo usa Rentabilidad de Compras (su banda por departamento);
- * el resto de los puntos andan sin él. Devuelve el resultado AUNQUE el % salga
- * null: el que importa avisa con `avisoDeSinDatos` y el que restaura
- * simplemente lo salta.
+ * Va el INDICADOR ENTERO (y no sólo su `config`): además de las bandas por
+ * departamento de Rentabilidad de Compras, la rentabilidad de IMPORTADOS
+ * juzga contra la banda del PUNTO (`banda_min`/`banda_max`), que viaja en el
+ * mismo registro. El resto de los puntos andan sin él.
+ *
+ * Devuelve el resultado AUNQUE el % salga null: el que importa avisa con
+ * `avisoDeSinDatos` y el que restaura simplemente lo salta.
  */
 function importadoDeCsv(
   clave: string,
   texto: string,
   periodo: string,
   archivo: { nombre: string; ruta: string; creado: string },
-  config?: Record<string, unknown> | null
+  indicador?: CierreIndicador | null
 ): Importado {
   const corte = finDePeriodo(periodo)
   const { nombre, ruta, creado } = archivo
@@ -394,7 +519,20 @@ function importadoDeCsv(
   if (clave === 'rentabilidad_deptos')
     return {
       tipo: 'rentabilidad',
-      r: rentabilidadDelCsv(texto, bandasDeConfig(config ?? null)),
+      r: rentabilidadDelCsv(texto, bandasDeConfig(indicador?.config ?? null)),
+      nombre,
+      ruta,
+      creado
+    }
+  // RENTABILIDAD DE IMPORTADOS: el MISMO reporte, SÓLO la fila de IMPORTADOS
+  // contra la banda del punto (no contra las bandas por departamento).
+  if (clave === 'rentabilidad')
+    return {
+      tipo: 'rentabilidad',
+      r: rentabilidadDeImportadosDelCsv(texto, {
+        min: indicador?.banda_min ?? null,
+        max: indicador?.banda_max ?? null
+      }),
       nombre,
       ruta,
       creado
@@ -486,6 +624,24 @@ interface ResultadoTanda {
 }
 
 /**
+ * UN SLOT de la ventana de carga masiva: UN ARCHIVO DE ORIGEN con todos los
+ * puntos que lo leen. Los de una familia (mismo reporte, criterios
+ * distintos) comparten slot y UNA sola elección de archivo; los sueltos van
+ * con uno por punto.
+ */
+interface SlotImportacion {
+  /** La llave en `archivos` (o el slot de Objetivos). */
+  id: string
+  /** El nombre del archivo de origen. */
+  titulo: string
+  /** ¿Agrupa varios puntos de un mismo reporte? */
+  esFamilia: boolean
+  /** ¿Se sube `.xlsx` en vez de `.csv`? */
+  excel: boolean
+  puntos: { destino: string; ind: CierreIndicador }[]
+}
+
+/**
  * LA CARGA MASIVA: TODAS las importaciones que faltan, de TODOS los
  * cierres, en UNA ventana y UN solo botón — en vez de ir corte por corte
  * y punto por punto.
@@ -517,7 +673,7 @@ function ImportacionMasiva({
 }) {
   const [catalogos, setCatalogos] = useState<Record<string, CierreIndicador[]>>({})
   const [cargando, setCargando] = useState(false)
-  /** Archivos elegidos, por `departamento|clave` (las OC usan `|oc`). */
+  /** Archivos elegidos, por el ID del slot (una familia = un archivo). */
   const [archivos, setArchivos] = useState<Record<string, File | null>>({})
   /** Los TRES archivos de Objetivos, por departamento. */
   const [ventasElegidas, setVentasElegidas] = useState<
@@ -555,30 +711,49 @@ function ImportacionMasiva({
     }
   }, [open, departamentos])
 
-  /** Los puntos IMPORTABLES de un corte, en su orden (sin OC repetida). */
-  const importablesDe = (destino: string): CierreIndicador[] =>
-    (catalogos[destino] ?? []).filter(
-      (i) => (CLAVES_IMPORTABLES as readonly string[]).includes(i.clave) && i.clave !== 'oc_no_programadas'
-    )
-
-  /** La clave de SLOT de un punto: las dos de OC comparten UN archivo. */
-  const slotDe = (clave: string): string =>
-    clave === 'oc_abiertas' || clave === 'oc_no_programadas' ? 'oc' : clave
+  /**
+   * LOS SLOTS DE LA VENTANA: UN ARCHIVO DE ORIGEN con TODOS sus puntos.
+   *
+   * Los que comparten reporte (las familias de `FAMILIAS_DE_ARCHIVO`) van en
+   * UN solo slot con UN solo archivo, y al importar cada punto usa SU
+   * criterio. Los archivos sueltos quedan con su slot de siempre.
+   */
+  const slots = ((): SlotImportacion[] => {
+    const porSlot = new Map<string, SlotImportacion>()
+    for (const destino of Object.keys(catalogos)) {
+      for (const ind of catalogos[destino] ?? []) {
+        if (!entraEnLaTanda(ind.clave)) continue
+        const familia = familiaDe(ind.clave)
+        const id = familia ? familia.id : `${destino}|${ind.clave}`
+        const slot: SlotImportacion = porSlot.get(id) ?? {
+          id,
+          titulo: familia ? familia.reporte : ind.nombre,
+          esFamilia: !!familia,
+          excel: esExcelClave(ind.clave),
+          puntos: []
+        }
+        slot.puntos.push({ destino, ind })
+        porSlot.set(id, slot)
+      }
+    }
+    return [...porSlot.values()]
+  })()
 
   /** Lo que se puede importar ahora mismo (para el botón). */
   const tandaActual = (): { puntos: { destino: string; ind: CierreIndicador; archivo: File }[]; objetivos: string[] } => {
     const puntos: { destino: string; ind: CierreIndicador; archivo: File }[] = []
     const objetivos: string[] = []
-    for (const destino of Object.keys(catalogos)) {
-      for (const ind of (catalogos[destino] ?? []).filter((i) => (CLAVES_IMPORTABLES as readonly string[]).includes(i.clave))) {
-        if (ind.clave === 'objetivos_ventas') {
-          const v = ventasElegidas[destino]
-          if (v?.actual && v?.metas) objetivos.push(destino)
-          continue
-        }
-        const archivo = archivos[`${destino}|${slotDe(ind.clave)}`]
-        if (archivo) puntos.push({ destino, ind, archivo })
+    for (const slot of slots) {
+      // OBJETIVOS: tres archivos propios, no un slot común.
+      const obj = slot.puntos.find((p) => p.ind.clave === 'objetivos_ventas')
+      if (obj) {
+        const v = ventasElegidas[obj.destino]
+        if (v?.actual && v?.metas) objetivos.push(obj.destino)
+        continue
       }
+      const archivo = archivos[slot.id]
+      if (!archivo) continue
+      for (const p of slot.puntos) puntos.push({ ...p, archivo })
     }
     // ORDEN: Frecuencia antes que las OC que la cruzan.
     puntos.sort((a, b) => ordenDeImportacion(a.ind.clave) - ordenDeImportacion(b.ind.clave))
@@ -607,7 +782,8 @@ function ImportacionMasiva({
     let imp: Importado
     if (esExcelClave(ind.clave)) {
       const matriz = await leerMatrizXlsx(archivo)
-      if (ind.clave === 'delivery') {
+      if (ind.clave === 'delivery' || ind.clave === 'delivery_red') {
+        // DELIVERY: el mismo Excel de Mercadeo y de Red de sucursales.
         const r = deliveryDelMatriz(matriz)
         if (r.porcentaje === null) return { ok: false, aviso: r.resumen }
         imp = { tipo: 'th', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
@@ -636,7 +812,7 @@ function ImportacionMasiva({
         texto,
         periodo,
         { nombre: archivo.name, ruta: '', creado: hoyISO() },
-        ind.config
+        ind
       )
       // CON BANDAS INCOMPLETAS Rentabilidad guarda el archivo sin declarar.
       if (leido.r.porcentaje === null && leido.tipo !== 'rentabilidad') {
@@ -703,11 +879,55 @@ function ImportacionMasiva({
         guardados = false
       }
     }
+    // VENTAS NUEVAS: la caché de Metas por ventas ya no sirve.
+    invalidarCacheMetas()
+    // RED DE SUCURSALES · METAS POR VENTAS: lee ESTOS mismos archivos con
+    // SU criterio (≥70 % de departamentos por tienda), así que se declara
+    // en la MISMA tanda y el corte de Red no queda «Sin declarar» hasta que
+    // alguien lo abra — el mismo trato que Delivery. Sólo si los archivos
+    // entraron al bucket: si no, se leerían los VIEJOS y se declararía un
+    // número que no corresponde.
+    const extra = guardados ? ((await declararMetasDeRed())?.aviso ?? '') : ''
     return {
       ok: true,
-      aviso: guardados
-        ? r.resumen
-        : `${r.resumen} (el % quedó declarado, pero no se pudieron guardar los archivos.)`
+      aviso:
+        (guardados ? r.resumen : `${r.resumen} (el % quedó declarado, pero no se pudieron guardar los archivos.)`) +
+        (extra ? ` ${extra}` : '')
+    }
+  }
+
+  /**
+   * RED DE SUCURSALES · METAS POR VENTAS: el punto de Red cuyo % sale de
+   * los archivos de Compras. Se declara acá para que la tanda deje los DOS
+   * cortes al día; si Red todavía no tiene cierre se ABRE (como el resto de
+   * la tanda) y si no hay nada que calcular se avisa sin romper.
+   */
+  const declararMetasDeRed = async (): Promise<{ ok: boolean; aviso: string } | null> => {
+    const ind = (catalogos['Red de sucursales'] ?? []).find((x) => x.clave === 'metas_ventas')
+    if (!ind) return null
+    const meta = await resultadoMetasDeCompras(periodo).catch(() => null)
+    if (!meta) {
+      return {
+        ok: false,
+        aviso: 'Metas por ventas (Red de sucursales): no se pudieron leer los archivos de Compras.'
+      }
+    }
+    const porcentaje = meta.resultado.porcentaje
+    if (porcentaje === null) {
+      return { ok: false, aviso: `Metas por ventas (Red de sucursales): ${meta.resultado.resumen}` }
+    }
+    try {
+      const cierre = await cierreAbiertoDe('Red de sucursales')
+      await guardarValor(cierre.id, ind.id, porcentaje)
+      return {
+        ok: true,
+        aviso: `Metas por ventas (Red de sucursales) → ${porcentaje} %: ${meta.resultado.resumen}`
+      }
+    } catch (e) {
+      return {
+        ok: false,
+        aviso: e instanceof Error ? e.message : 'Metas por ventas: no se pudo declarar en Red de sucursales.'
+      }
     }
   }
 
@@ -754,7 +974,6 @@ function ImportacionMasiva({
 
   const { puntos, objetivos } = tandaActual()
   const total = puntos.length + objetivos.length
-  const destinos = Object.keys(catalogos)
 
   return (
     <Modal
@@ -787,111 +1006,123 @@ function ImportacionMasiva({
       <div className="space-y-4">
         <p className="text-xs leading-relaxed text-slate-500">
           Elegí los archivos que faltan —de <b>cualquier corte</b>— y se importan todos de una: cada % queda
-          declarado con su regla y el archivo se guarda como siempre. Un corte que todavía no existía se
-          <b> abre</b> al importar; uno <b>cerrado</b> no se toca. Los puntos de API y los formularios se
-          declaran en su propia pantalla.
+          declarado con su regla y el archivo se guarda como siempre. <b>Los que salen del mismo reporte van en
+          un solo slot</b>: el archivo se elige una vez y se aplica a cada punto con <b>su criterio</b> (el
+          listado de abajo lo dice). Un corte que todavía no existía se <b> abre</b> al importar; uno{' '}
+          <b>cerrado</b> no se toca. Los puntos de API y los formularios se declaran en su propia pantalla.
         </p>
 
         {cargando ? (
           <SkeletonFilas n={4} />
-        ) : destinos.length === 0 ? (
+        ) : slots.length === 0 ? (
           <p className="text-sm text-slate-500">No hay cierres cargados.</p>
         ) : (
-          destinos.map((destino) => {
-            const puntosDestino = importablesDe(destino)
-            if (puntosDestino.length === 0) return null
+          slots.map((slot) => {
+            const obj = slot.puntos.find((p) => p.ind.clave === 'objetivos_ventas')
+            if (obj) {
+              const destino = obj.destino
+              return (
+                <section key={slot.id} className="space-y-2">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">{destino}</h4>
+                    <p className="text-sm font-semibold text-slate-800">{obj.ind.nombre}</p>
+                    <p className="text-[11px] text-slate-400">
+                      Tres archivos: ventas del mes actual y metas (el mes anterior se hereda del cierre previo).
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {(['actual', 'metas', 'anterior'] as const).map((parte) => {
+                      const etiquetas = {
+                        actual: 'Ventas del mes',
+                        metas: 'Metas',
+                        anterior: 'Mes anterior (opcional)'
+                      }
+                      const elegido = ventasElegidas[destino]?.[parte]
+                      return (
+                        <label
+                          key={parte}
+                          className={cn(
+                            'inline-flex max-w-[220px] cursor-pointer items-center gap-1 truncate rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors',
+                            elegido
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                              : 'border-slate-300 bg-white text-slate-600 hover:border-primary hover:text-primary'
+                          )}
+                          title={elegido?.name ?? etiquetas[parte]}
+                        >
+                          <span className="truncate">{elegido ? elegido.name : etiquetas[parte]}</span>
+                          <input
+                            type="file"
+                            accept=".csv,text/csv"
+                            className="sr-only"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0]
+                              e.target.value = ''
+                              if (f) {
+                                setVentasElegidas((v) => ({ ...v, [destino]: { ...v[destino], [parte]: f } }))
+                              }
+                            }}
+                          />
+                        </label>
+                      )
+                    })}
+                  </div>
+                </section>
+              )
+            }
+
+            const elegido = archivos[slot.id]
+            const cortes = [...new Set(slot.puntos.map((p) => p.destino))]
             return (
-              <section key={destino} className="space-y-2">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">{destino}</h4>
-                {puntosDestino.map((ind) =>
-                  ind.clave === 'objetivos_ventas' ? (
-                    <div key={ind.clave} className="space-y-2 rounded-xl border border-slate-200 p-3">
-                      <div>
-                        <p className="text-sm font-semibold text-slate-800">{ind.nombre}</p>
-                        <p className="text-[11px] text-slate-400">
-                          Tres archivos: ventas del mes actual y metas (el mes anterior se hereda del cierre previo).
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {(['actual', 'metas', 'anterior'] as const).map((parte) => {
-                          const etiquetas = {
-                            actual: 'Ventas del mes',
-                            metas: 'Metas',
-                            anterior: 'Mes anterior (opcional)'
-                          }
-                          const elegido = ventasElegidas[destino]?.[parte]
-                          return (
-                            <label
-                              key={parte}
-                              className={cn(
-                                'inline-flex max-w-[220px] cursor-pointer items-center gap-1 truncate rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors',
-                                elegido
-                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                                  : 'border-slate-300 bg-white text-slate-600 hover:border-primary hover:text-primary'
-                              )}
-                              title={elegido?.name ?? etiquetas[parte]}
-                            >
-                              <span className="truncate">{elegido ? elegido.name : etiquetas[parte]}</span>
-                              <input
-                                type="file"
-                                accept=".csv,text/csv"
-                                className="sr-only"
-                                onChange={(e) => {
-                                  const f = e.target.files?.[0]
-                                  e.target.value = ''
-                                  if (f) {
-                                    setVentasElegidas((v) => ({ ...v, [destino]: { ...v[destino], [parte]: f } }))
-                                  }
-                                }}
-                              />
-                            </label>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ) : (
-                    <div
-                      key={ind.clave}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-800">{ind.nombre}</p>
-                        <p className="truncate text-[11px] text-slate-400">
-                          {tituloDeImportacion(ind.clave)}
-                          {ind.clave === 'oc_abiertas' ? ' — va para «OC abiertas» y «OC no programadas»' : ''}
-                        </p>
-                      </div>
-                      {(() => {
-                        const elegido = archivos[`${destino}|${slotDe(ind.clave)}`]
-                        return (
-                          <label
-                            className={cn(
-                              'inline-flex max-w-[240px] shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors',
-                              elegido
-                                ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                                : 'border-slate-300 bg-white text-slate-600 hover:border-primary hover:text-primary'
-                            )}
-                            title={elegido?.name ?? 'Elegir archivo'}
-                          >
-                            <span className="truncate">{elegido ? elegido.name : 'Elegir archivo'}</span>
-                            <input
-                              type="file"
-                              accept={esExcelClave(ind.clave) ? '.xlsx' : '.csv,text/csv'}
-                              className="sr-only"
-                              onChange={(e) => {
-                                const f = e.target.files?.[0]
-                                e.target.value = ''
-                                if (f) {
-                                  setArchivos((a) => ({ ...a, [`${destino}|${slotDe(ind.clave)}`]: f }))
-                                }
-                              }}
-                            />
-                          </label>
-                        )
-                      })()}
-                    </div>
-                  )
-                )}
+              <section key={slot.id} className="rounded-xl border border-slate-200 p-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-800">{slot.titulo}</p>
+                    <p className="text-[11px] text-slate-400">
+                      {slot.esFamilia
+                        ? `Un archivo para ${slot.puntos.length} puntos de ${cortes.length} ${cortes.length === 1 ? 'corte' : 'cortes'}: cada uno con su criterio.`
+                        : tituloDeImportacion(slot.puntos[0].ind.clave)}
+                    </p>
+                  </div>
+                  <label
+                    className={cn(
+                      'inline-flex max-w-[240px] shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors',
+                      elegido
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                        : 'border-slate-300 bg-white text-slate-600 hover:border-primary hover:text-primary'
+                    )}
+                    title={elegido?.name ?? 'Elegir archivo'}
+                  >
+                    <span className="truncate">{elegido ? elegido.name : 'Elegir archivo'}</span>
+                    <input
+                      type="file"
+                      accept={slot.excel ? '.xlsx' : '.csv,text/csv'}
+                      className="sr-only"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0]
+                        e.target.value = ''
+                        if (f) setArchivos((a) => ({ ...a, [slot.id]: f }))
+                      }}
+                    />
+                  </label>
+                </div>
+                {/* LOS PUNTOS DEL SLOT con SU criterio: por qué el mismo
+                    archivo da un número distinto en cada corte. Sólo para las
+                    familias —los sueltos ya lo dicen en su subtítulo. */}
+                {slot.esFamilia ? (
+                  <ul className="mt-2 space-y-1 border-t border-slate-100 pt-2">
+                    {slot.puntos.map((p) => (
+                      <li
+                        key={`${p.destino}|${p.ind.clave}`}
+                        className="flex flex-wrap gap-x-2 text-[11px] leading-tight"
+                      >
+                        <span className="font-semibold text-slate-600">
+                          {p.destino} · {p.ind.nombre}
+                        </span>
+                        <span className="text-slate-400">{criterioDe(p.ind.clave)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
               </section>
             )
           })
@@ -1216,7 +1447,7 @@ export function CierresPage() {
             await restaurarObjetivos()
             return
           }
-          if (clave === 'delivery') {
+          if (clave === 'delivery' || clave === 'delivery_red') {
             const archivo = await leerCsvCierros(periodo, departamento, clave)
             if (!archivo || !/\.xlsx$/i.test(archivo.nombre)) return
             const r = deliveryDelMatriz(await leerMatrizXlsx(archivo.blob))
@@ -1254,7 +1485,6 @@ export function CierresPage() {
             }
             return
           }
-
           const archivo = await leerCsvCierros(periodo, departamento, clave)
           if (!archivo) return
           const creado = fechaLocalDe(archivo.creado)
@@ -1286,7 +1516,7 @@ export function CierresPage() {
               nombre: archivo.nombre,
               ruta: archivo.ruta,
               creado
-            }, configDe(clave))
+            }, indicadorDe(clave))
             // Rentabilidad se restaura AUNQUE falten bandas: la tabla es el
             // espacio donde se definen, así que tiene que estar visible.
             if (leido.r.porcentaje === null && leido.tipo !== 'rentabilidad') return
@@ -1298,7 +1528,11 @@ export function CierresPage() {
           // independiente y se vuelve a importar a mano si hace falta.
         }
       }
-      await Promise.all([...CLAVES_IMPORTABLES, ...CLAVES_API, ...CLAVES_CON_EVIDENCIA].map(restaurar))
+      await Promise.all(
+        [...new Set([...CLAVES_IMPORTABLES, ...CLAVES_FAMILIAS, ...CLAVES_API, ...CLAVES_CON_EVIDENCIA])].map(
+          restaurar
+        )
+      )
 
       // RED DE SUCURSALES · Los DOS puntos cuyo % sale de afuera también
       // traen SU DESGLOSE, materializado acá para que su botón «Detalles»
@@ -1317,16 +1551,21 @@ export function CierresPage() {
           }
         }
         try {
-          const del = await leerCsvCierros(periodo, 'Mercadeo', 'delivery')
-          if (del && /\.xlsx$/i.test(del.nombre)) {
-            const r = deliveryDelMatriz(await leerMatrizXlsx(del.blob))
-            if (r.porcentaje !== null) {
-              mapa.delivery_red = {
-                tipo: 'th',
-                r,
-                nombre: del.nombre,
-                ruta: del.ruta,
-                creado: fechaLocalDe(del.creado)
+          // DELIVERY: si este cierre ya tiene SU Excel (la carga masiva lo
+          // sube a las DOS carpetas), manda ése; si no, se reparsea el que
+          // importó Mercadeo — es el mismo archivo.
+          if (!mapa.delivery_red) {
+            const del = await leerCsvCierros(periodo, 'Mercadeo', 'delivery')
+            if (del && /\.xlsx$/i.test(del.nombre)) {
+              const r = deliveryDelMatriz(await leerMatrizXlsx(del.blob))
+              if (r.porcentaje !== null) {
+                mapa.delivery_red = {
+                  tipo: 'th',
+                  r,
+                  nombre: del.nombre,
+                  ruta: del.ruta,
+                  creado: fechaLocalDe(del.creado)
+                }
               }
             }
           }
@@ -1605,7 +1844,10 @@ export function CierresPage() {
    * `frecuencia_despacho` (si no está, se avisa el orden de carga).
    * Rentabilidad se importa CON sus bandas actuales —si no hay ninguna
    * completa, el archivo se guarda igual para poder definirlas en el
-   * desplegable, pero no se declara nada.
+   * desplegable, pero no se declara nada. LO MISMO con la de IMPORTADOS,
+   * que juzga contra la banda del PUNTO (31–34).
+   *
+   * DELIVERY: el mismo `.xlsx` sirve a Mercadeo y a Red de sucursales.
    */
   const importarCsv = async (indicador: CierreIndicador, e: ChangeEvent<HTMLInputElement>) => {
     const archivo = e.target.files?.[0]
@@ -1615,7 +1857,7 @@ export function CierresPage() {
       let imp: Importado
       if (esExcelClave(indicador.clave)) {
         const matriz = await leerMatrizXlsx(archivo)
-        if (indicador.clave === 'delivery') {
+        if (indicador.clave === 'delivery' || indicador.clave === 'delivery_red') {
           // DELIVERY: una fila por sucursal, sin ningún otro cruce.
           const r = deliveryDelMatriz(matriz)
           if (r.porcentaje === null) {
@@ -1654,7 +1896,7 @@ export function CierresPage() {
           texto,
           periodo,
           { nombre: archivo.name, ruta: '', creado: hoyISO() },
-          indicador.config
+          indicador
         )
         // CON BANDAS INCOMPLETAS Rentabilidad no declara, pero el archivo se
         // guarda: la tabla del desglose es donde se definen las bandas.
@@ -1779,6 +2021,9 @@ export function CierresPage() {
           'aviso'
         )
       }
+      // VENTAS NUEVAS: la caché de Metas por ventas (la que usa Red de
+      // sucursales) ya no sirve — se vuelve a leer el archivo subido.
+      invalidarCacheMetas()
       setImportes((m) => ({ ...m, [indicador.clave]: imp }))
       avisar(r.resumen)
     } catch (err) {

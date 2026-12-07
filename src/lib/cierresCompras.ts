@@ -118,6 +118,53 @@ function fueraDeLaRentabilidad(departamento: string): boolean {
 }
 
 /**
+ * TODAS las filas del CSV de rentabilidad por departamento, en el orden del
+ * archivo. Es el parseo COMÚN de los dos puntos que leen este mismo reporte:
+ * Compras (todas, menos las de fuera) e Importados (SÓLO la suya) — cada
+ * uno con su criterio, sobre el mismo archivo.
+ *
+ * Columnas: «Departamento» y «% Utilidad» — el reporte suele traer TAMBIÉN
+ * la Utilidad en $, y la que se usa es la PORCENTAJE (si hay las dos, gana
+ * la que trae el %). El valor puede venir con el símbolo pegado (`8,5%`).
+ *
+ * Se saltean los renglones incompletos (una línea partida por un campo
+ * multilínea no es un departamento) y los sin departamento.
+ */
+function filasDeRentabilidad(texto: string): {
+  filas: { departamento: string; utilidad: number | null }[]
+} {
+  const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
+  if (lineas.length === 0) {
+    throw new Error('El archivo está vacío: exportá el reporte de rentabilidad por departamento.')
+  }
+  const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
+  const colDepto = cabecera.findIndex((h) => h.includes('Departamento'))
+  const normalizada = cabecera.map((h) => h.toLowerCase().replace(/\s+/g, ''))
+  const colPct = normalizada.findIndex((h) => h.includes('%utilidad') || h.includes('utilidad%'))
+  const colUtilidad = colPct !== -1 ? colPct : normalizada.findIndex((h) => h.includes('utilidad'))
+  if (colDepto === -1 || colUtilidad === -1) {
+    const falta = colDepto === -1 ? 'Departamento' : '% Utilidad'
+    throw new Error(
+      `El archivo no tiene la columna «${falta}»: usá el reporte de rentabilidad por departamento.`
+    )
+  }
+
+  const filas: { departamento: string; utilidad: number | null }[] = []
+  for (let i = 1; i < lineas.length; i++) {
+    const c = lineas[i].split(';')
+    if (c.length !== cabecera.length) continue
+    const departamento = (c[colDepto] ?? '').trim()
+    if (!departamento) continue
+    const utilidad = numeroDe((c[colUtilidad] ?? '').replace(/%/g, ''))
+    filas.push({ departamento, utilidad: Number.isFinite(utilidad) ? utilidad : null })
+  }
+  if (filas.length === 0) {
+    throw new Error('El archivo no trae departamentos: exportá el reporte de rentabilidad por departamento.')
+  }
+  return { filas }
+}
+
+/**
  * EL PUNTO, del CSV de rentabilidad por departamento (`;`, coma decimal).
  *
  * LA REGLA: cada departamento tiene una BANDA de utilidad (mín–máx) que se
@@ -133,42 +180,12 @@ export function rentabilidadDelCsv(
   texto: string,
   bandas: Record<string, BandaRentabilidad>
 ): ResultadoRentabilidad {
-  const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
-  if (lineas.length === 0) {
-    throw new Error('El archivo está vacío: exportá el reporte de rentabilidad por departamento.')
-  }
-  const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
-  const colDepto = cabecera.findIndex((h) => h.includes('Departamento'))
-  // LA COLUMNA ES «% Utilidad»: el reporte suele traer TAMBIÉN la Utilidad
-  // en $, y la que se compara contra la banda es la PORCENTAJE. Si hay las
-  // dos, gana la que trae el %.
-  const normalizada = cabecera.map((h) => h.toLowerCase().replace(/\s+/g, ''))
-  const colPct = normalizada.findIndex((h) => h.includes('%utilidad') || h.includes('utilidad%'))
-  const colUtilidad = colPct !== -1 ? colPct : normalizada.findIndex((h) => h.includes('utilidad'))
-  if (colDepto === -1 || colUtilidad === -1) {
-    const falta = colDepto === -1 ? 'Departamento' : '% Utilidad'
-    throw new Error(
-      `El archivo no tiene la columna «${falta}»: usá el reporte de rentabilidad por departamento.`
-    )
-  }
-
-  const filas: { departamento: string; utilidad: number | null }[] = []
-  let excluidos = 0
-  for (let i = 1; i < lineas.length; i++) {
-    const c = lineas[i].split(';')
-    if (c.length !== cabecera.length) continue
-    const departamento = (c[colDepto] ?? '').trim()
-    if (!departamento) continue
-    // FUERA DEL CÁLCULO: PRODUCCIÓN, SERVICIOS GENERALes e IMPORTADOS
-    // tampoco se muestran — el de IMPORTADOS se usa en SU cierre.
-    if (fueraDeLaRentabilidad(departamento)) {
-      excluidos++
-      continue
-    }
-    // El valor puede venir con el símbolo pegado (`8,5%`): se limpia antes.
-    const utilidad = numeroDe((c[colUtilidad] ?? '').replace(/%/g, ''))
-    filas.push({ departamento, utilidad: Number.isFinite(utilidad) ? utilidad : null })
-  }
+  const todas = filasDeRentabilidad(texto).filas
+  // FUERA DEL CÁLCULO: PRODUCCIÓN, SERVICIOS GENERALes, IMPORTADOS y
+  // MERCADEO tampoco se muestran — la fila de IMPORTADOS, en cambio, es
+  // justo la que usa SU cierre (ver `rentabilidadDeImportadosDelCsv`).
+  const filas = todas.filter((f) => !fueraDeLaRentabilidad(f.departamento))
+  const excluidos = todas.length - filas.length
   if (filas.length === 0) {
     throw new Error(
       excluidos > 0
@@ -177,6 +194,54 @@ export function rentabilidadDelCsv(
     )
   }
   return evaluarRentabilidad(filas, bandas, excluidos)
+}
+
+/**
+ * IMPORTADOS · el MISMO reporte de rentabilidad, con SU criterio: se juzga
+ * SÓLO la fila de IMPORTADOS contra LA BANDA DEL PUNTO (`banda_min` /
+ * `banda_max` del indicador, 31–34 en la semilla).
+ *
+ * EL % QUE DECLARA ES LA UTILIDAD DE ESA FILA (no una fracción): es
+ * exactamente el número que se tecleaba a mano — el punto aprueba cuando
+ * cae dentro de su banda (`alcanzaElPunto`), igual que antes.
+ *
+ * SIN BANDA COMPLETA no hay número (`porcentaje` en null): con la banda a
+ * medias el punto se compararía contra el objetivo y aprobaría cualquier
+ * utilidad, así que el archivo se guarda igual para poder definirla en la
+ * tabla — el mismo patrón que Rentabilidad de Compras.
+ */
+export function rentabilidadDeImportadosDelCsv(
+  texto: string,
+  banda: BandaRentabilidad
+): ResultadoRentabilidad {
+  const todas = filasDeRentabilidad(texto).filas
+  const fila = todas.find((f) => llaveDe(f.departamento) === 'importados')
+  if (!fila) {
+    throw new Error(
+      `El archivo no trae la fila IMPORTADOS: usá el reporte de rentabilidad por departamento.`
+    )
+  }
+  const utilidad = fila.utilidad
+  const completa = banda.min !== null && banda.max !== null
+  const evaluable = completa && utilidad !== null
+  const cumple = evaluable && utilidad! >= banda.min! && utilidad! <= banda.max!
+  const resumen = !completa
+    ? 'CSV de rentabilidad: falta la banda del punto (mín–máx en «Pesos y objetivos»): el archivo queda guardado y el % se declara al completarla.'
+    : utilidad === null
+      ? 'CSV de rentabilidad: la fila IMPORTADOS no trae utilidad numérica: no hay de dónde calcular el punto.'
+      : `CSV de rentabilidad: IMPORTADOS ${utilidad} % · banda ${banda.min}–${banda.max} → ${
+          cumple ? 'dentro de su banda' : 'FUERA de su banda'
+        }.`
+  return {
+    filas: [{ departamento: fila.departamento, utilidad, banda: completa ? banda : null, cumple }],
+    departamentos: 1,
+    excluidos: 0,
+    evaluables: evaluable ? 1 : 0,
+    cumplen: cumple ? 1 : 0,
+    // LA UTILIDAD, no la fracción: es el % que declara el punto.
+    porcentaje: evaluable ? utilidad : null,
+    resumen
+  }
 }
 
 /**

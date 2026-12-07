@@ -556,7 +556,7 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain("CLAVES_EXCEL = ['delivery'")
     // El cierre del array, con `\r?\n` porque el archivo puede venir en CRLF
     // (autocrlf de Windows) y un `toContain` con `\n` sólo no encontraría.
-    expect(pagina).toMatch(/'delivery'\r?\n\] as const/)
+    expect(pagina).toMatch(/'rentabilidad'\r?\n\] as const/)
     expect(pagina).toContain('deliveryDelMatriz(matriz)')
     expect(pagina).toContain('deliveryDelMatriz(await leerMatrizXlsx(archivo.blob))')
     expect(pagina).toContain('El punto es <b>promediado</b>')
@@ -580,9 +580,11 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('subirJsonCierros')
     expect(pagina).toContain('JSON.stringify(datos)')
     // La restauración recorre TODOS los puntos con resultado (importables,
-    // API Y los de formulario) y decide el parser por la EXTENSIÓN del
-    // archivo en el bucket.
-    expect(pagina).toContain('[...CLAVES_IMPORTABLES, ...CLAVES_API, ...CLAVES_CON_EVIDENCIA]')
+    // los de familia —que van a la tanda—, API Y los de formulario) y decide
+    // el parser por la EXTENSIÓN del archivo en el bucket.
+    expect(pagina).toContain(
+      '[...new Set([...CLAVES_IMPORTABLES, ...CLAVES_FAMILIAS, ...CLAVES_API, ...CLAVES_CON_EVIDENCIA])]'
+    )
     // Un `.json` es la respuesta de la API guardada al declarar: el parser
     // lo elige la CLAVE (permisos, rotación, ausentismo o cobertura).
     expect(pagina).toContain('parsearApi(clave, JSON.parse(')
@@ -726,8 +728,10 @@ describe('carga masiva · dónde vive', () => {
     expect(pagina).toContain('onListo={() => void cargar(periodo, departamento)}')
     // Objetivos lleva sus TRES archivos…
     expect(pagina).toContain(`(['actual', 'metas', 'anterior'] as const)`)
-    // …y el de Órdenes de compra es UNO para los DOS puntos.
-    expect(pagina).toContain(`clave === 'oc_abiertas' || clave === 'oc_no_programadas' ? 'oc' : clave`)
+    // …y el de Órdenes de compra es UNO para los DOS puntos: lo agrupa la
+    // familia de archivo, no una clave especial a mano.
+    expect(pagina).toContain(`claves: ['oc_abiertas', 'oc_no_programadas']`)
+    expect(pagina).toContain('familiaDe(ind.clave)')
     // Un corte CERRADO no se toca y uno que no existía se abre.
     expect(pagina).toContain('ya está CERRADO')
     expect(pagina).toContain('return abrirCierre(periodo, destino)')
@@ -740,5 +744,58 @@ describe('carga masiva · dónde vive', () => {
     expect(ordenDeImportacion('frecuencia_despacho')).toBeLessThan(ordenDeImportacion('oc_abiertas'))
     expect(ordenDeImportacion('frecuencia_despacho')).toBeLessThan(ordenDeImportacion('rentabilidad_deptos'))
     expect(ordenDeImportacion('saldos_negativos')).toBe(ordenDeImportacion('delivery'))
+  })
+
+  it('los archivos que son el mismo van en UN slot por familia, cada punto con SU criterio', () => {
+    // LAS CUATRO FAMILIAS que pidió el usuario: rotación/saldos, devoluciones
+    // con más de N días, delivery y rentabilidad — más las dos de OC, que ya
+    // compartían archivo.
+    expect(pagina).toContain(`id: 'disponibilidad'`)
+    expect(pagina).toContain(`id: 'devoluciones'`)
+    expect(pagina).toContain(`id: 'delivery'`)
+    expect(pagina).toContain(`id: 'rentabilidad'`)
+    // Cada familia agrupa SUS claves…
+    expect(pagina).toContain(`claves: ['saldos_negativos', 'rotacion_importados', 'rotacion_centro']`)
+    expect(pagina).toContain(
+      `claves: ['devoluciones_25_dias', 'devoluciones_centro', 'devoluciones_centro_depto']`
+    )
+    expect(pagina).toContain(`claves: ['delivery', 'delivery_red']`)
+    expect(pagina).toContain(`claves: ['rentabilidad_deptos', 'rentabilidad']`)
+    // …el slot se arma con la familia, no con una clave a mano…
+    expect(pagina).toContain('const familia = familiaDe(ind.clave)')
+    expect(pagina).toContain('esFamilia: !!familia')
+    expect(pagina).toContain('Un archivo para')
+    // …y cada punto lista SU criterio, para que se vea por qué un mismo CSV
+    // da tres números distintos.
+    expect(pagina).toContain('function criterioDe(clave: string)')
+    expect(pagina).toContain('Tope 30 días desde la última recepción')
+    expect(pagina).toContain('Sólo la fila IMPORTADOS')
+    // `delivery_red` entra a la tanda por la familia, aunque su fila siga
+    // rotulada y sin botón (no está en CLAVES_IMPORTABLES).
+    expect(pagina).toContain('|| familiaDe(clave) !== null')
+  })
+
+  it('la rentabilidad de IMPORTADOS se importa del mismo CSV, con SU banda', () => {
+    const compras = fuente('./cierresCompras.ts')
+    expect(compras).toContain('export function rentabilidadDeImportadosDelCsv')
+    // El importado recibe el INDICADOR entero: la banda del punto viaja en
+    // banda_min/banda_max, no en el config por departamento.
+    expect(pagina).toContain('indicador?: CierreIndicador | null')
+    expect(pagina).toContain('rentabilidadDeImportadosDelCsv(texto, {')
+    // Y el mismo CSV de Compras lo lee: es la fila IMPORTADOS la que juzga.
+    expect(pagina).toContain(`if (clave === 'rentabilidad')`)
+  })
+
+  it('la tanda deja al día a Red de sucursales: Delivery y Metas por ventas', () => {
+    // Los DOS puntos de Red cuyo % sale de afuera se declaran en la MISMA
+    // tanda, así el corte no queda «Sin declarar» hasta que alguien lo abra.
+    expect(pagina).toContain(`claves: ['delivery', 'delivery_red']`)
+    expect(pagina).toContain('await declararMetasDeRed()')
+    expect(pagina).toContain('Metas por ventas (Red de sucursales)')
+    // Y al subir ventas NUEVAS se tira la caché de Metas (~14 MB): si no,
+    // Red seguiría con el resultado del mismo período de antes.
+    expect(pagina).toContain('function invalidarCacheMetas(): void')
+    expect(pagina).toContain('invalidarCacheMetas()')
+    expect(pagina.match(/invalidarCacheMetas\(\)/g)!.length).toBeGreaterThanOrEqual(2)
   })
 })

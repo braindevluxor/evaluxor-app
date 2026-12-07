@@ -19,6 +19,7 @@ import {
   periodoAnterior,
   ponderacionDeConfig,
   rentabilidadDelCsv,
+  rentabilidadDeImportadosDelCsv,
   resumenDeCompradores,
   unirDepartamentos,
   ventasDelCsv
@@ -160,6 +161,85 @@ describe('rentabilidadDelCsv', () => {
     const conBanda = evaluarRentabilidad(sinBanda.filas, { CARNICERIA: { min: 5, max: 10 } })
     expect(conBanda.porcentaje).toBe(100)
     expect(conBanda.filas[0].cumple).toBe(true)
+  })
+})
+
+/* --- RENTABILIDAD DE IMPORTADOS -------------------------------------------- */
+
+describe('rentabilidadDeImportadosDelCsv', () => {
+  const CABECERA = 'Departamento;% Utilidad;Ventas'
+  const fila = (d: string, u: string) => `${d};${u};100`
+  const banda = { min: 31, max: 34 }
+
+  it('declara la UTILIDAD de la fila IMPORTADOS — no una fracción', () => {
+    // El mismo CSV que Compras: acá se juzga SÓLO la fila IMPORTADOS contra
+    // la banda del punto (31–34), y el % que se tecleaba a mano era la
+    // utilidad tal cual.
+    const texto = [
+      CABECERA,
+      fila('CARNICERIA', '8,5'),
+      fila('26 - IMPORTADOS', '32,5'),
+      fila('MERCADEO', '99')
+    ].join('\n')
+    const r = rentabilidadDeImportadosDelCsv(texto, banda)
+    expect(r.porcentaje).toBe(32.5)
+    expect(r.departamentos).toBe(1)
+    expect(r.filas).toHaveLength(1)
+    expect(r.filas[0].departamento).toBe('26 - IMPORTADOS')
+    expect(r.filas[0].cumple).toBe(true)
+    expect(r.resumen).toContain('IMPORTADOS 32.5 %')
+    expect(r.resumen).toContain('dentro de su banda')
+  })
+
+  it('fuera de la banda el punto no aprueba, pero el % sigue siendo la utilidad', () => {
+    const r = rentabilidadDeImportadosDelCsv([CABECERA, fila('IMPORTADOS', '40')].join('\n'), banda)
+    // El % declarado es 40: `alcanzaElPunto` con banda 31–34 lo rechaza.
+    expect(r.porcentaje).toBe(40)
+    expect(r.cumplen).toBe(0)
+    expect(r.resumen).toContain('FUERA de su banda')
+  })
+
+  it('los límites de la banda son INCLUSIVE', () => {
+    const dentro = rentabilidadDeImportadosDelCsv([CABECERA, fila('IMPORTADOS', '34')].join('\n'), banda)
+    expect(dentro.cumplen).toBe(1)
+    const borde = rentabilidadDeImportadosDelCsv([CABECERA, fila('IMPORTADOS', '31')].join('\n'), banda)
+    expect(borde.cumplen).toBe(1)
+    const afuera = rentabilidadDeImportadosDelCsv([CABECERA, fila('IMPORTADOS', '30,9')].join('\n'), banda)
+    expect(afuera.cumplen).toBe(0)
+  })
+
+  it('SIN BANDA COMPLETA no hay número: el archivo queda para definirla', () => {
+    const texto = [CABECERA, fila('IMPORTADOS', '32,5')].join('\n')
+    const r = rentabilidadDeImportadosDelCsv(texto, { min: 31, max: null })
+    expect(r.porcentaje).toBeNull()
+    expect(r.evaluables).toBe(0)
+    expect(r.resumen).toContain('falta la banda del punto')
+    expect(r.resumen).toContain('«Pesos y objetivos»')
+  })
+
+  it('la utilidad que no es número deja el punto sin calcular', () => {
+    const r = rentabilidadDeImportadosDelCsv([CABECERA, fila('IMPORTADOS', 'n/d')].join('\n'), banda)
+    expect(r.porcentaje).toBeNull()
+    expect(r.resumen).toContain('no trae utilidad numérica')
+  })
+
+  it('si el reporte no trae la fila IMPORTADOS, falla con mensaje claro', () => {
+    const texto = [CABECERA, fila('CARNICERIA', '8,5')].join('\n')
+    expect(() => rentabilidadDeImportadosDelCsv(texto, banda)).toThrow(/no trae la fila IMPORTADOS/)
+    expect(() => rentabilidadDeImportadosDelCsv('', banda)).toThrow(/vacío/)
+  })
+
+  it('NO mezcla el criterio de Compras: el otro punto sigue excluyendo IMPORTADOS', () => {
+    // El mismo archivo leído por los DOS puntos: Compras saca un % sobre
+    // sus departamentos (sin IMPORTADOS), Importados declara SU utilidad.
+    const texto = [CABECERA, fila('CARNICERIA', '8,5'), fila('IMPORTADOS', '32,5')].join('\n')
+    const compras = rentabilidadDelCsv(texto, { CARNICERIA: { min: 5, max: 10 } })
+    expect(compras.departamentos).toBe(1)
+    expect(compras.excluidos).toBe(1)
+    expect(compras.porcentaje).toBe(100)
+    const importados = rentabilidadDeImportadosDelCsv(texto, banda)
+    expect(importados.porcentaje).toBe(32.5)
+    expect(importados.excluidos).toBe(0)
   })
 })
 

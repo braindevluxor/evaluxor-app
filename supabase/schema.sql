@@ -6478,10 +6478,13 @@ update public.cierre_indicador
    and clave = 'conciliacion_importados'
    and fuente = 'CSV';
 
--- RENTABILIDAD NO SE IMPORTA: se declara a mano el % del mes y aprueba si
--- cae DENTRO DE LA BANDA del departamento (los dos extremos se cargan desde
--- «Pesos y objetivos»). El `where` sólo lo toca si todavía está en CSV, así
--- que la corrida no pisa lo que ya se haya cambiado a mano.
+-- RENTABILIDAD DE IMPORTADOS: el % SALE DEL MISMO reporte que Compras —la
+-- fila IMPORTADOS, juzgada contra la BANDA DEL PUNTO (31–34 de partida) en
+-- vez de contra las bandas por departamento—. Sigue en fuente MANUAL para
+-- que la pantalla siga dejando editar esa banda en «Pesos y objetivos»
+-- (`i.fuente === 'MANUAL'` es la llave de esos campos); el import se ofrece
+-- igual que el resto (está en `CLAVES_IMPORTABLES`). El `where` sólo lo
+-- toca si todavía está en CSV, así que la corrida es idempotente.
 update public.cierre_indicador
    set fuente = 'MANUAL',
        updated_at = now()
