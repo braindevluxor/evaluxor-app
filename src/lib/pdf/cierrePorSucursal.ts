@@ -41,7 +41,7 @@ import { canonica, llaveSucursal as llaveNombre } from '../sucursalesNombres'
  */
 
 /** ¿De qué fuente sale la columna? Define de dónde se lee la celda. */
-export type FuenteColumna = 'evaluacion' | 'metas' | 'delivery' | 'manual'
+export type FuenteColumna = 'evaluacion' | 'metas' | 'delivery' | 'departamento' | 'manual'
 
 /** Una columna de la tabla: un indicador del corte. */
 export interface ColumnaPorSucursal {
@@ -210,7 +210,19 @@ function colorDeCelda(celda: CeldaPorSucursal): RGB {
 export function pintarPaginaPorSucursal(
   pdf: jsPDF,
   matriz: MatrizPorSucursal,
-  datos: { departamento: string; periodo: string; cerradoEn: string | null; hoy: string }
+  datos: {
+    departamento: string
+    periodo: string
+    cerradoEn: string | null
+    hoy: string
+    /**
+     * Cómo se llama la cara: «Por sucursal» (Red de sucursales) o
+     * «Por comprador» (Compras). Va en el título de la banda.
+     */
+    rotulo?: string
+    /** Las notas al pie; si no vienen, van las de la tabla por tienda. */
+    notas?: readonly string[]
+  }
 ): void {
   pdf.addPage('a4', 'landscape')
   // El ancho y el alto se releen DESPUÉS del addPage: antes siguen siendo
@@ -224,7 +236,7 @@ export function pintarPaginaPorSucursal(
 
   geo.y = pintarBanda(
     pdf,
-    `Cierre de KPI - ${datos.departamento} - Por sucursal`,
+    `Cierre de KPI - ${datos.departamento} - ${datos.rotulo ?? 'Por sucursal'}`,
     `${etiquetaPeriodo(datos.periodo)}${datos.cerradoEn ? ` - CERRADO el ${datos.cerradoEn}` : ''} - emitido ${datos.hoy}`,
     geo
   )
@@ -273,7 +285,7 @@ export function pintarPaginaPorSucursal(
   pdf.setFont('helvetica', 'normal')
   pdf.setFontSize(7.5)
   pdf.setTextColor(...GRIS)
-  const notas = [
+  const notas = datos.notas ?? [
     'Cada indicador en su columna: verde cumple, rojo no cumple y «—» es sin dato para esa tienda en este período.',
     matriz.sinDesglose > 0
       ? `${matriz.sinDesglose} indicador(es) se declaran a mano sin desglose por sucursal (Distribución de carnes y Reporte de monitores).`

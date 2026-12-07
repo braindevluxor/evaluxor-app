@@ -118,6 +118,7 @@ import {
 } from '../lib/data/cierres'
 import { sucursalesPublicas } from '../lib/data/menuSucursal'
 import { matrizPorSucursal } from '../lib/pdf/cierrePorSucursal'
+import { matrizPorComprador, type DepartamentoComprador } from '../lib/pdf/cierrePorComprador'
 import {
   DetalleComparativa,
   DetalleFrecuencia,
@@ -1943,17 +1944,63 @@ export function CierresPage() {
   const cerrado = cierre?.estado === 'CERRADO'
 
   /**
+   * Los departamentos de UN punto importado, con su número y si cumple:
+   * es lo que la tabla POR COMPRADOR agrupa. Cada tipo trae lo suyo —los
+   * puntos que no tienen departamento (Frecuencia, OC, lo manual) no
+   * dejan nada acá y su columna queda en «—».
+   */
+  function departamentosDe(clave: string): DepartamentoComprador[] {
+    const imp = importes[clave]
+    if (!imp) return []
+    const indicador = indicadores.find((i) => i.clave === clave)
+    if (imp.tipo === 'rentabilidad') {
+      // Cada departamento contra SU banda: `cumple` ya viene juzgado.
+      return imp.r.filas.map((f) => ({
+        departamento: f.departamento,
+        valor: f.utilidad,
+        cumple: f.cumple
+      }))
+    }
+    if (imp.tipo === 'objetivos') {
+      // Binario por la subregla de METAS (el punto combina además el
+      // crecimiento, que es un promedio entre departamentos).
+      return imp.r.filas.map((f) => ({
+        departamento: f.departamento,
+        valor: null,
+        cumple: f.alcanza === true
+      }))
+    }
+    if (imp.tipo === 'devoluciones') {
+      // Sin devoluciones vencidas (> 25 días) el departamento cumple.
+      return imp.r.sucursales.map((s) => ({
+        departamento: s.sucursal,
+        valor: null,
+        cumple: s.vencidas === 0
+      }))
+    }
+    if (imp.tipo === 'comparativa') {
+      // CON NÚMERO: su % total, juzgado con la MISMA regla del punto.
+      return imp.r.filas.map((f) => ({
+        departamento: f.departamento,
+        valor: f.totalPorcentual,
+        cumple:
+          f.totalPorcentual !== null && !!indicador && alcanzaElPunto(indicador, f.totalPorcentual)
+      }))
+    }
+    return []
+  }
+
+  /**
    * EL PAPEL del corte: la tabla de la pantalla con cada columna como KPI,
    * más la nota. Si el corte está cerrado imprime la nota con la que cerró
    * (la que escribió la base en los pagos); si no, la que calcula la
    * pantalla, marcada como borrador — el papel nunca promete una nota que
    * todavía no existe.
    *
-   * LA SEGUNDA PÁGINA (horizontal) es la tabla POR SUCURSAL: una fila por
-   * tienda y una columna por indicador. Se arma acá con los datos que el
-   * loader trajo —promedios, metas, delivery y catálogo— y sólo se manda
-   * si hay ALGUNA columna con desglose: en un cierre sin datos por tienda
-   * el papel sale como siempre, en vez de una hoja llena de «—».
+   * LA SEGUNDA PÁGINA (horizontal) es la tabla POR SUCURSAL (Red) o POR
+   * COMPRADOR (Compras): se arma acá con los datos que el loader trajo
+   * y sólo se manda si hay ALGUNA columna con desglose — en un cierre sin
+   * datos el papel sale como siempre, en vez de una hoja llena de «—».
    */
   function imprimirResultado() {
     if (!cierre) return
@@ -1966,6 +2013,24 @@ export function CierresPage() {
       sucursales: sucursalesCatalogo
     })
     const conDesglose = matriz.columnas.some((c) => c.fuente !== 'manual')
+
+    // COMPRAS · LA OTRA CARA: la tabla POR COMPRADOR, con los MISMOS
+    // resultados que ya se importaron y el mapa de «Distribución por
+    // comprador». En los demás departamentos sale vacía y no se pinta.
+    const porComprador = matrizPorComprador({
+      indicadores,
+      valores,
+      compradores,
+      porIndicador: {
+        rentabilidad_deptos: departamentosDe('rentabilidad_deptos'),
+        objetivos_ventas: departamentosDe('objetivos_ventas'),
+        devoluciones_centro_depto: departamentosDe('devoluciones_centro_depto'),
+        comparativa_precios: departamentosDe('comparativa_precios')
+      }
+    })
+    const conComprador =
+      porComprador.filas.length > 0 && porComprador.columnas.some((c) => c.fuente !== 'manual')
+
     descargarCierreKpi({
       departamento,
       periodo,
@@ -1975,7 +2040,8 @@ export function CierresPage() {
       cerradoEn: cierre.cerrado_en,
       indicadores,
       valores,
-      ...(conDesglose ? { porSucursal: matriz } : {})
+      ...(conDesglose ? { porSucursal: matriz } : {}),
+      ...(conComprador ? { porComprador } : {})
     })
   }
 

@@ -18,6 +18,7 @@ import {
   type Geometria
 } from './composicion'
 import { AMBAR, GRIS, ROJO, VERDE, type RGB } from './graficos'
+import { notasPorComprador, type MatrizPorComprador } from './cierrePorComprador'
 import { pintarPaginaPorSucursal, type MatrizPorSucursal } from './cierrePorSucursal'
 import { ponerLogoAlPie, xTextoDelPie } from './marcaPie'
 
@@ -57,12 +58,13 @@ export interface CierreKpiDatos {
   /** El % de cada punto, como lo guarda la pantalla (texto crudo). */
   valores: Record<string, string>
   /**
-   * LA PÁGINA POR SUCURSAL (opcional): una fila por tienda y una columna
-   * por indicador — se pinta en horizontal después del consolidado. Va
-   * armada por la pantalla con `matrizPorSucursal`; sin datos, el papel
-   * sale como siempre.
+   * LA SEGUNDA CARA (opcional): la tabla POR SUCURSAL (Red) o POR
+   * COMPRADOR (Compras) — se pinta en horizontal después del consolidado.
+   * Va armada por la pantalla con `matrizPorSucursal` /
+   * `matrizPorComprador`; sin datos, el papel sale como siempre.
    */
   porSucursal?: MatrizPorSucursal
+  porComprador?: MatrizPorComprador
 }
 
 /** Una fila impresa: un punto (o un grupo de formularios) con sus KPI. */
@@ -378,13 +380,23 @@ export function buildCierreKpi(datos: CierreKpiDatos): jsPDF {
     { size: 9, color: GRIS }
   )
 
-  /* --- LA SEGUNDA CARA: la misma tabla, POR SUCURSAL (horizontal) --- */
+  /* --- LA SEGUNDA CARA: la misma tabla, POR SUCURSAL o POR COMPRADOR --- */
   if (datos.porSucursal && datos.porSucursal.filas.length > 0) {
     pintarPaginaPorSucursal(pdf, datos.porSucursal, {
       departamento: datos.departamento,
       periodo: datos.periodo,
       cerradoEn: cerrado ? fechaCorta(datos.cerradoEn) : null,
       hoy: hoy()
+    })
+  }
+  if (datos.porComprador && datos.porComprador.filas.length > 0) {
+    pintarPaginaPorSucursal(pdf, datos.porComprador, {
+      departamento: datos.departamento,
+      periodo: datos.periodo,
+      cerradoEn: cerrado ? fechaCorta(datos.cerradoEn) : null,
+      hoy: hoy(),
+      rotulo: 'Por comprador',
+      notas: notasPorComprador(datos.porComprador)
     })
   }
 

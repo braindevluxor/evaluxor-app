@@ -890,3 +890,28 @@ describe('comparativa de precios · se importa del cuadro del Dpto. de Precios',
     expect(sql).toContain("fuente = 'CSV', updated_at = now()")
   })
 })
+
+describe('cierre de Compras · la cara POR COMPRADOR', () => {
+  it('la pantalla arma la tabla con los datos ya importados y el papel la pinta', () => {
+    // La pantalla: por CLAVE, extrae los departamentos del importado con su
+    // número y su «cumple», y arma la matriz con el mapa de compradores.
+    expect(pagina).toContain('function departamentosDe(clave: string)')
+    expect(pagina).toContain('matrizPorComprador({')
+    expect(pagina).toContain("rentabilidad_deptos: departamentosDe('rentabilidad_deptos')")
+    expect(pagina).toContain('...(conComprador ? { porComprador } : {})')
+    // La regla de Comparativa usa el MISMO juez que el punto.
+    expect(pagina).toContain('alcanzaElPunto(indicador, f.totalPorcentual)')
+
+    // El papel: la segunda cara con su título y sus notas.
+    const pdf = fuente('./pdf/cierreKpi.ts')
+    expect(pdf).toContain("rotulo: 'Por comprador'")
+    expect(pdf).toContain('notasPorComprador(datos.porComprador)')
+
+    // Y la regla de cada columna vive en el módulo.
+    const tabla = fuente('./pdf/cierrePorComprador.ts')
+    expect(tabla).toContain("rentabilidad_deptos: 'promedio'")
+    expect(tabla).toContain("comparativa_precios: 'promedio'")
+    expect(tabla).toContain("objetivos_ventas: 'cumplen'")
+    expect(tabla).toContain("devoluciones_centro_depto: 'cumplen'")
+  })
+})

@@ -3,6 +3,7 @@ import type { jsPDF } from 'jspdf'
 import { notaDeCierre, type CierreIndicador } from '../data/cierres'
 import { buildCierreKpi, filasDeCierre, type CierreKpiDatos } from './cierreKpi'
 import type { MatrizPorSucursal } from './cierrePorSucursal'
+import type { MatrizPorComprador } from './cierrePorComprador'
 
 /**
  * EL CIERRE DE KPI EN PAPEL.
@@ -287,6 +288,37 @@ describe('buildCierreKpi · el papel', () => {
 
   it('con la matriz vacía no se pinta la hoja de más', () => {
     const pdf = buildCierreKpi(datos({ porSucursal: { ...MATRIZ, filas: [] } }))
+    expect(pdf.getNumberOfPages()).toBe(1)
+  })
+
+  /** La tabla de Compras, armada a mano (el armado se prueba aparte). */
+  const MATRIZ_COMPRADOR: MatrizPorComprador = {
+    columnas: [
+      { clave: 'rentabilidad_deptos', nombre: 'Rentabilidad', fuente: 'departamento', declarado: 80 },
+      { clave: 'frecuencia_despacho', nombre: 'Frecuencia de despachos', fuente: 'manual', declarado: null }
+    ],
+    filas: [
+      { sucursal: 'Ana Pérez', celdas: [{ texto: '30%', ok: true }, { texto: '—', ok: null }] },
+      { sucursal: 'Sin asignar', celdas: [{ texto: '10%', ok: false }, { texto: '—', ok: null }] }
+    ],
+    sinDesglose: 1
+  }
+
+  it('con porComprador, el documento agrega la cara de COMPRAS', () => {
+    const pdf = buildCierreKpi(datos({ porComprador: MATRIZ_COMPRADOR }))
+    expect(pdf.getNumberOfPages()).toBe(2)
+    const t = texto(pdf)
+    expect(t).toContain('Por comprador')
+    expect(t).toContain('Ana P')
+    expect(t).toContain('Sin asignar')
+    // La fila de total, con el % declarado del punto.
+    expect(t).toContain('80%')
+    // Las notas explican qué es el promedio y qué el % de departamentos.
+    expect(t).toContain('PROMEDIO')
+  })
+
+  it('porComprador sin filas no abre la hoja', () => {
+    const pdf = buildCierreKpi(datos({ porComprador: { ...MATRIZ_COMPRADOR, filas: [] } }))
     expect(pdf.getNumberOfPages()).toBe(1)
   })
 })
