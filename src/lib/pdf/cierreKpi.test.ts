@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { jsPDF } from 'jspdf'
 import { notaDeCierre, type CierreIndicador } from '../data/cierres'
 import { buildCierreKpi, filasDeCierre, type CierreKpiDatos } from './cierreKpi'
+import type { MatrizPorSucursal } from './cierrePorSucursal'
 
 /**
  * EL CIERRE DE KPI EN PAPEL.
@@ -251,5 +252,41 @@ describe('buildCierreKpi · el papel', () => {
       buildCierreKpi(datos({ indicadores: [], valores: {}, nota: notaDeCierre([], {}) }))
     )
     expect(t).toContain('no tiene puntos cargados')
+  })
+
+  /** La matriz por sucursal, armada a mano (el armado se prueba aparte). */
+  const MATRIZ: MatrizPorSucursal = {
+    columnas: [
+      { clave: 'gestion_operativa', nombre: 'Gestión operativa', fuente: 'evaluacion', declarado: 92 },
+      { clave: 'distribucion_carnes', nombre: 'Distribución de carnes', fuente: 'manual', declarado: 80 }
+    ],
+    filas: [
+      { sucursal: 'Acacias', celdas: [{ texto: '96', ok: true }, { texto: '—', ok: null }] },
+      { sucursal: 'El Bosque', celdas: [{ texto: '70', ok: false }, { texto: '—', ok: null }] }
+    ],
+    sinDesglose: 1
+  }
+
+  it('con porSucursal, el documento agrega la SEGUNDA cara: la tabla por tienda', () => {
+    const pdf = buildCierreKpi(datos({ porSucursal: MATRIZ }))
+    expect(pdf.getNumberOfPages()).toBe(2)
+    const t = texto(pdf)
+    expect(t).toContain('Por sucursal')
+    expect(t).toContain('Acacias')
+    expect(t).toContain('El Bosque')
+    // La fila de pie con el % DECLARADO de cada punto.
+    expect(t).toContain('Corte (declarado)')
+    expect(t).toContain('92%')
+  })
+
+  it('sin porSucursal sale como siempre: una sola hoja', () => {
+    const pdf = buildCierreKpi(datos())
+    expect(pdf.getNumberOfPages()).toBe(1)
+    expect(texto(pdf)).not.toContain('Por sucursal')
+  })
+
+  it('con la matriz vacía no se pinta la hoja de más', () => {
+    const pdf = buildCierreKpi(datos({ porSucursal: { ...MATRIZ, filas: [] } }))
+    expect(pdf.getNumberOfPages()).toBe(1)
   })
 })

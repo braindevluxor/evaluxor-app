@@ -114,6 +114,8 @@ import {
   type CierreIndicador,
   type PromedioAutomatico
 } from '../lib/data/cierres'
+import { sucursalesPublicas } from '../lib/data/menuSucursal'
+import { matrizPorSucursal } from '../lib/pdf/cierrePorSucursal'
 import {
   DetalleFrecuencia,
   DetalleMetasPorTienda,
@@ -1341,6 +1343,16 @@ export function CierresPage() {
    */
   const [detalleMetas, setDetalleMetas] = useState<string | null>(null)
   /**
+   * RED DE SUCURSALES · Los datos de la página «Por sucursal» del PDF:
+   * el resultado por TIENDA de Metas por ventas, las filas de Delivery y
+   * el catálogo de sucursales. Se cargan al abrir el corte (el mismo
+   * momento en que se cargan los promedios) para que imprimir no tenga
+   * que esperar red.
+   */
+  const [metasRed, setMetasRed] = useState<ResultadoMetasSucursales | null>(null)
+  const [deliveryRed, setDeliveryRed] = useState<ResultadoTH | null>(null)
+  const [sucursalesCatalogo, setSucursalesCatalogo] = useState<string[]>([])
+  /**
    * COMPRAS · Los COMPRADORES, para sugerirlos al asignar el comprador de
    * un departamento en «Distribución por comprador». LA FUENTE: los
    * OCUPANTES del bono del cargo «Comprador/a» —la nómina cruzada con ese
@@ -1804,6 +1816,8 @@ export function CierresPage() {
           // El DETALLE va a la fila: con el número solo no se ve qué se
           // calculó (¿0 % porque ninguna tienda llegó, o porque faltan datos?).
           setDetalleMetas(meta?.resultado.resumen ?? null)
+          // …y el resultado POR TIENDA queda para la página «Por sucursal».
+          setMetasRed(meta?.resultado ?? null)
           const valor = meta?.resultado.porcentaje ?? null
           if (valor !== null && crudo[metas.id] !== String(valor)) {
             crudo[metas.id] = String(valor)
@@ -1813,11 +1827,30 @@ export function CierresPage() {
           }
         } else {
           setDetalleMetas(null)
+          setMetasRed(null)
         }
+
+        // DELIVERY · las FILAS por sucursal del MISMO Excel que le da el
+        // % al punto: es la columna de la página «Por sucursal».
+        setDeliveryRed(
+          await leerCsvCierros(p, 'Mercadeo', 'delivery')
+            .then(async (b) => (b ? deliveryDelMatriz(await leerMatrizXlsx(b.blob)) : null))
+            .catch(() => null)
+        )
+        // EL CATÁLOGO, para que aparezcan TODAS las tiendas —aunque este
+        // período no traigan datos de ninguna fuente.
+        setSucursalesCatalogo(
+          await sucursalesPublicas()
+            .then((lista) => lista.map((s) => s.nombre))
+            .catch(() => [])
+        )
 
         if (aEscribirExternos.length) await Promise.all(aEscribirExternos)
       } else {
         setDetalleMetas(null)
+        setMetasRed(null)
+        setDeliveryRed(null)
+        setSucursalesCatalogo([])
       }
 
       setValores(crudo)
@@ -1874,9 +1907,24 @@ export function CierresPage() {
    * (la que escribió la base en los pagos); si no, la que calcula la
    * pantalla, marcada como borrador — el papel nunca promete una nota que
    * todavía no existe.
+   *
+   * LA SEGUNDA PÁGINA (horizontal) es la tabla POR SUCURSAL: una fila por
+   * tienda y una columna por indicador. Se arma acá con los datos que el
+   * loader trajo —promedios, metas, delivery y catálogo— y sólo se manda
+   * si hay ALGUNA columna con desglose: en un cierre sin datos por tienda
+   * el papel sale como siempre, en vez de una hoja llena de «—».
    */
   function imprimirResultado() {
     if (!cierre) return
+    const matriz = matrizPorSucursal({
+      indicadores,
+      valores,
+      promedios,
+      metas: metasRed,
+      delivery: deliveryRed,
+      sucursales: sucursalesCatalogo
+    })
+    const conDesglose = matriz.columnas.some((c) => c.fuente !== 'manual')
     descargarCierreKpi({
       departamento,
       periodo,
@@ -1885,7 +1933,8 @@ export function CierresPage() {
       notaCerrada: cierre.nota,
       cerradoEn: cierre.cerrado_en,
       indicadores,
-      valores
+      valores,
+      ...(conDesglose ? { porSucursal: matriz } : {})
     })
   }
 

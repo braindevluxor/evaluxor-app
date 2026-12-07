@@ -169,9 +169,10 @@ describe('cierres · dónde vive', () => {
 
   it('el desglose se llama «Detalles» y un punto a nivel de módulo abre columnas por ÍTEM', () => {
     // La etiqueta: ya no dice «Por sucursal» (una evaluación de departamento
-    // no es de ninguna sucursal).
+    // no es de ninguna sucursal). Se protege el STRING del botón: la frase
+    // vive en los comentarios de la página del PDF por sucursal.
     expect(pagina).toContain('Detalles')
-    expect(pagina).not.toContain('Por sucursal')
+    expect(pagina).not.toContain("'Por sucursal'")
     expect(pagina).toContain('aria-label={`Ver detalle de ${i.nombre}`}')
     // Un punto MODULO no tiene SKU: sus columnas son los ítems del módulo.
     expect(pagina).toContain("prom?.tipoItem === 'MODULO'")
@@ -256,9 +257,10 @@ describe('cierres · dónde vive', () => {
   it('el punto automático se DESPLIEGA con el detalle', () => {
     // El botón en la fila y la fila extendida con la tabla por tienda.
     // La etiqueta ya no dice «Por sucursal»: una evaluación de departamento
-    // no es de ninguna sucursal.
+    // no es de ninguna sucursal (la frase del PDF es OTRA cosa, y ésta
+    // protege el string del botón).
     expect(pagina).toContain('Detalles')
-    expect(pagina).not.toContain('Por sucursal')
+    expect(pagina).not.toContain("'Por sucursal'")
     expect(pagina).toContain('aria-expanded={desplegado === i.clave}')
     expect(pagina).toContain('Detalle · {etiquetaPeriodo(periodo)}')
     expect(pagina).toContain('sucursalesDelPeriodo')
@@ -839,5 +841,28 @@ describe('cómo obtener el reporte', () => {
     expect(pagina).toContain('comoObtenerDe(p.ind.config)')
     // El botón de importar también la muestra al pasar el mouse.
     expect(pagina).toContain('`${tituloDeImportacion(i.clave)} — ${comoObtenerDe(i.config)}')
+  })
+})
+
+
+describe('PDF por sucursal · la segunda cara del cierre', () => {
+  it('la pantalla arma la matriz y el documento la pinta en horizontal', () => {
+    // La pantalla: arma la matriz con las tres fuentes que el loader trae
+    // (promedios, metas por tienda, delivery + catálogo) y sólo la manda
+    // al PDF si hay ALGUNA columna con desglose por tienda.
+    expect(pagina).toContain('matrizPorSucursal({')
+    expect(pagina).toContain('...(conDesglose ? { porSucursal: matriz } : {})')
+    expect(pagina).toContain('setMetasRed(')
+    expect(pagina).toContain('setDeliveryRed(')
+    expect(pagina).toContain('setSucursalesCatalogo(')
+
+    // El papel: el campo opcional y la página nueva, con su guard.
+    const pdf = fuente('./pdf/cierreKpi.ts')
+    expect(pdf).toContain('porSucursal?: MatrizPorSucursal')
+    expect(pdf).toContain('pintarPaginaPorSucursal(pdf, datos.porSucursal')
+
+    const tabla = fuente('./pdf/cierrePorSucursal.ts')
+    expect(tabla).toContain("pdf.addPage('a4', 'landscape')")
+    expect(tabla).toContain("head: [['Sucursal', ...matriz.columnas.map((c) => c.nombre)]]")
   })
 })

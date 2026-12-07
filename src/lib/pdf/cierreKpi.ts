@@ -18,6 +18,7 @@ import {
   type Geometria
 } from './composicion'
 import { AMBAR, GRIS, ROJO, VERDE, type RGB } from './graficos'
+import { pintarPaginaPorSucursal, type MatrizPorSucursal } from './cierrePorSucursal'
 import { ponerLogoAlPie, xTextoDelPie } from './marcaPie'
 
 /**
@@ -55,6 +56,13 @@ export interface CierreKpiDatos {
   indicadores: readonly CierreIndicador[]
   /** El % de cada punto, como lo guarda la pantalla (texto crudo). */
   valores: Record<string, string>
+  /**
+   * LA PÁGINA POR SUCURSAL (opcional): una fila por tienda y una columna
+   * por indicador — se pinta en horizontal después del consolidado. Va
+   * armada por la pantalla con `matrizPorSucursal`; sin datos, el papel
+   * sale como siempre.
+   */
+  porSucursal?: MatrizPorSucursal
 }
 
 /** Una fila impresa: un punto (o un grupo de formularios) con sus KPI. */
@@ -369,6 +377,16 @@ export function buildCierreKpi(datos: CierreKpiDatos): jsPDF {
     geo,
     { size: 9, color: GRIS }
   )
+
+  /* --- LA SEGUNDA CARA: la misma tabla, POR SUCURSAL (horizontal) --- */
+  if (datos.porSucursal && datos.porSucursal.filas.length > 0) {
+    pintarPaginaPorSucursal(pdf, datos.porSucursal, {
+      departamento: datos.departamento,
+      periodo: datos.periodo,
+      cerradoEn: cerrado ? fechaCorta(datos.cerradoEn) : null,
+      hoy: hoy()
+    })
+  }
 
   pintarPie(pdf, `Cierre de KPI - ${datos.departamento} - ${periodo} - ${hoy()}`)
   return pdf
