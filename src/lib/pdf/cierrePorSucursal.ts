@@ -223,7 +223,7 @@ export function pintarPaginaPorSucursal(
     /** Las notas al pie; si no vienen, van las de la tabla por tienda. */
     notas?: readonly string[]
   }
-): void {
+): number {
   pdf.addPage('a4', 'landscape')
   // El ancho y el alto se releen DESPUÉS del addPage: antes siguen siendo
   // los de la hoja anterior (portrait).
@@ -298,4 +298,8 @@ export function pintarPaginaPorSucursal(
     pdf.text(lineas, MARGEN, notaY)
     notaY += lineas.length * 3.4
   }
+
+  // El ALTO de la hoja que acaba de crearse: quien llama lo registra para
+  // que el pie caiga al fondo de CADA hoja (ver `altoDePagina`).
+  return pdf.internal.pageSize.getHeight()
 }

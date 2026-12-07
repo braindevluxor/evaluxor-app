@@ -55,8 +55,15 @@ const MODO_POR_CLAVE: Record<string, Modo> = {
   rentabilidad_deptos: 'promedio',
   comparativa_precios: 'promedio',
   objetivos_ventas: 'cumplen',
-  devoluciones_centro_depto: 'cumplen'
+  devoluciones_centro_depto: 'cumplen',
+  frecuencia_despacho: 'cumplen'
 }
+
+/**
+ * Lo que NO entra a la tabla: las Órdenes de compra son de los ANALISTAS,
+ * no de los compradores — no llevan su columna ni en «—».
+ */
+const FUERA_DE_COMPRADORES = new Set(['oc_abiertas', 'oc_no_programadas'])
 
 /** `85.5` → `85,5` / `85,55` → `85,55`: el % como se escribe en el repo. */
 function pct(n: number): string {
@@ -69,7 +76,9 @@ function pct(n: number): string {
  * «Sin asignar» al final—.
  */
 export function matrizPorComprador(entrada: EntradaPorComprador): MatrizPorComprador {
-  const activos = entrada.indicadores.filter((i) => i.activo)
+  const activos = entrada.indicadores.filter(
+    (i) => i.activo && !FUERA_DE_COMPRADORES.has(i.clave)
+  )
   const columnas: ColumnaPorSucursal[] = activos.map((i) => ({
     clave: i.clave,
     nombre: i.nombre.split(' · ')[0],
@@ -118,9 +127,9 @@ export function matrizPorComprador(entrada: EntradaPorComprador): MatrizPorCompr
 export function notasPorComprador(matriz: MatrizPorComprador): string[] {
   return [
     'Cada indicador en su columna: verde cumple, rojo no cumple y «—» es sin dato para ese comprador en este período.',
-    'Rentabilidad y Comparativa muestran el PROMEDIO de sus departamentos; Objetivos en las ventas y Devoluciones del Centro, el % de departamentos que cumplen.',
+    'Rentabilidad y Comparativa muestran el PROMEDIO de sus departamentos; Objetivos, Devoluciones y Frecuencia, el % de departamentos que cumplen.',
     matriz.sinDesglose > 0
-      ? `${matriz.sinDesglose} indicador(es) no tienen departamento (Frecuencia de despacho, Órdenes de compra y lo declarado a mano): quedan en «—».`
+      ? `${matriz.sinDesglose} indicador(es) no tienen departamento (Falla de mercancía y Pagos según factura): quedan en «—».`
       : ''
   ].filter(Boolean)
 }

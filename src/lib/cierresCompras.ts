@@ -879,6 +879,13 @@ export interface ParDespacho {
   recibio: boolean
   /** Despachó al menos `MINIMO_DESPACHOS` veces (sólo si `recibio`). */
   cumple: boolean
+  /**
+   * Los DEPARTAMENTOS que pasaron por este par (el reporte es por
+   * recepción de artículos, así que un par trae varios). Es lo que la
+   * tabla por COMPRADOR usa para atribuirlo a quien lleva ese
+   * departamento — la regla del punto no se toca.
+   */
+  departamentos: string[]
 }
 
 /** Lo que se calcula del reporte de despachos/recepciones de proveedores. */
@@ -921,6 +928,9 @@ export function frecuenciaDespachoDelCsv(texto: string, periodo: string): Result
   const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
   const colProveedor = indiceColumna(cabecera, 'Proveedor')
   const colSucursal = indiceColumna(cabecera, 'Sucursal', 'Localizaci')
+  // Opcional: para la tabla POR COMPRADOR (si el reporte no lo trae, los
+  // pares quedan sin departamento y esa columna sale en «—»).
+  const colDepartamento = indiceColumna(cabecera, 'Departamento')
   const colDespacho = cabecera.findIndex(
     (h) => /fecha.*(despacho|env[ií]o)/i.test(h) || (h.startsWith('Fecha') && !/recepci|recibid|solicitud/i.test(h))
   )
@@ -945,7 +955,13 @@ export function frecuenciaDespachoDelCsv(texto: string, periodo: string): Result
   const hasta = finDePeriodo(periodo)
   const porPar = new Map<
     string,
-    { proveedor: string; sucursal: string; despachos: number; recibio: boolean }
+    {
+      proveedor: string
+      sucursal: string
+      despachos: number
+      recibio: boolean
+      departamentos: Set<string>
+    }
   >()
 
   for (let i = 1; i < lineas.length; i++) {
@@ -961,10 +977,16 @@ export function frecuenciaDespachoDelCsv(texto: string, periodo: string): Result
     const llave = `${llaveDe(proveedor)}|${llaveDe(sucursal)}`
     let par = porPar.get(llave)
     if (!par) {
-      par = { proveedor, sucursal, despachos: 0, recibio: false }
+      par = { proveedor, sucursal, despachos: 0, recibio: false, departamentos: new Set() }
       porPar.set(llave, par)
     }
     par.despachos++
+    // EL DEPARTAMENTO de esta recepción: es el que la tabla por
+    // comprador usa para atribuir el par (si el reporte lo trae).
+    if (colDepartamento !== -1) {
+      const departamento = (c[colDepartamento] ?? '').trim()
+      if (departamento) par.departamentos.add(departamento)
+    }
     // RECEPCIÓN: la fecha cargada o una cantidad recibida > 0.
     if (colRecepcion !== -1 && (c[colRecepcion] ?? '').trim() !== '') par.recibio = true
     if (colCantidad !== -1 && numeroDe(c[colCantidad] ?? '') > 0) par.recibio = true
@@ -988,7 +1010,8 @@ export function frecuenciaDespachoDelCsv(texto: string, periodo: string): Result
       despachos: p.despachos,
       recibio: p.recibio,
       // La recepción 0 no se contempla: sólo evalúa al que recibió algo.
-      cumple: p.recibio && p.despachos >= MINIMO_DESPACHOS
+      cumple: p.recibio && p.despachos >= MINIMO_DESPACHOS,
+      departamentos: [...p.departamentos]
     }))
     .sort((a, b) => Number(b.recibio) - Number(a.recibio) || a.despachos - b.despachos || a.proveedor.localeCompare(b.proveedor))
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { jsPDF } from 'jspdf'
 import { notaDeCierre, type CierreIndicador } from '../data/cierres'
-import { buildCierreKpi, filasDeCierre, type CierreKpiDatos } from './cierreKpi'
+import { buildCierreKpi, filasDeCierre, altoDePagina, type CierreKpiDatos } from './cierreKpi'
 import type { MatrizPorSucursal } from './cierrePorSucursal'
 import type { MatrizPorComprador } from './cierrePorComprador'
 
@@ -320,5 +320,24 @@ describe('buildCierreKpi · el papel', () => {
   it('porComprador sin filas no abre la hoja', () => {
     const pdf = buildCierreKpi(datos({ porComprador: { ...MATRIZ_COMPRADOR, filas: [] } }))
     expect(pdf.getNumberOfPages()).toBe(1)
+  })
+
+  it('el alto de cada hoja sale del REGISTRO, no de la última agregada', () => {
+    // `internal.pageSize` queda en210 con una cara horizontal: sin el
+    // registro, el pie de la vertical salía a media página.
+    expect(altoDePagina(1, [297, 210])).toBe(297)
+    expect(altoDePagina(2, [297, 210])).toBe(210)
+    // Una hoja que no se registró (una tabla partida) toma la última
+    // conocida; sin nada, el A4 vertical con el que nace el documento.
+    expect(altoDePagina(3, [297, 210])).toBe(210)
+    expect(altoDePagina(1, [])).toBe(297)
+  })
+
+  it('con porComprador el documento queda con sus tres hojas', () => {
+    const pdf = buildCierreKpi(datos({ porSucursal: MATRIZ, porComprador: MATRIZ_COMPRADOR }))
+    expect(pdf.getNumberOfPages()).toBe(3)
+    expect(texto(pdf)).toContain('Por comprador')
+    // …y con sólo el consolidado, una.
+    expect(buildCierreKpi(datos()).getNumberOfPages()).toBe(1)
   })
 })

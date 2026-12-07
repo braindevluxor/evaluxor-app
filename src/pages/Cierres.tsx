@@ -1987,6 +1987,27 @@ export function CierresPage() {
           f.totalPorcentual !== null && !!indicador && alcanzaElPunto(indicador, f.totalPorcentual)
       }))
     }
+    if (imp.tipo === 'frecuencia') {
+      // POR DEPARTAMENTO: el MISMO par del punto (proveedor × sucursal,
+      // con sus 4 despachos) atribuido a quien lleva el departamento que
+      // pasó por él — un dep cumple si TODOS sus pares cumplen. Los pares
+      // sin departamento o con recepción 0 no aportan.
+      const porDep = new Map<string, { recibio: boolean; cumple: boolean }[]>()
+      for (const p of imp.r.pares) {
+        for (const dep of p.departamentos) {
+          const lista = porDep.get(dep) ?? []
+          lista.push({ recibio: p.recibio, cumple: p.cumple })
+          porDep.set(dep, lista)
+        }
+      }
+      const salida: DepartamentoComprador[] = []
+      for (const [departamento, pares] of porDep) {
+        const evaluables = pares.filter((p) => p.recibio)
+        if (evaluables.length === 0) continue // recepción 0 de todos: sin dato
+        salida.push({ departamento, valor: null, cumple: evaluables.every((p) => p.cumple) })
+      }
+      return salida
+    }
     return []
   }
 
@@ -2025,7 +2046,8 @@ export function CierresPage() {
         rentabilidad_deptos: departamentosDe('rentabilidad_deptos'),
         objetivos_ventas: departamentosDe('objetivos_ventas'),
         devoluciones_centro_depto: departamentosDe('devoluciones_centro_depto'),
-        comparativa_precios: departamentosDe('comparativa_precios')
+        comparativa_precios: departamentosDe('comparativa_precios'),
+        frecuencia_despacho: departamentosDe('frecuencia_despacho')
       }
     })
     const conComprador =

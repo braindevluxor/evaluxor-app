@@ -39,6 +39,11 @@ const OBJETIVOS = ind({ id: 'o1', clave: 'objetivos_ventas', nombre: 'Incremento
 const DEVOLUCIONES = ind({ id: 'd1', clave: 'devoluciones_centro_depto', nombre: 'Devoluciones' })
 const COMPARATIVA = ind({ id: 'c1', clave: 'comparativa_precios', nombre: 'Comparativa de precios' })
 const FRECUENCIA = ind({ id: 'f1', clave: 'frecuencia_despacho', nombre: 'Frecuencia de despachos' })
+/** Los que NO van a la tabla: son de los analistas o no tienen departamento. */
+const OC_ABIERTAS = ind({ id: 'oc1', clave: 'oc_abiertas', nombre: 'Órdenes de compra abiertas' })
+const OC_NO_PROG = ind({ id: 'oc2', clave: 'oc_no_programadas', nombre: 'Órdenes de compra no programadas' })
+const FALLA = ind({ id: 'fa1', clave: 'falla_mercancia', nombre: 'Falla de mercancía', fuente: 'MANUAL' })
+const PAGOS = ind({ id: 'pg1', clave: 'pagos_factura', nombre: 'Pagos según factura', fuente: 'MANUAL' })
 
 /** `[departamento, número, cumple]` → la fila del módulo. */
 function deps(filas: readonly [string, number | null, boolean][]): DepartamentoComprador[] {
@@ -48,8 +53,19 @@ function deps(filas: readonly [string, number | null, boolean][]): DepartamentoC
 /** La entrada con dos compradores ya repartidos. */
 function entrada(parcial: Partial<Parameters<typeof matrizPorComprador>[0]> = {}) {
   return {
-    indicadores: [RENTABILIDAD, OBJETIVOS, DEVOLUCIONES, COMPARATIVA, FRECUENCIA],
-    valores: { r1: '80', o1: '60', d1: '100', c1: '45', f1: '' },
+    indicadores: [
+      RENTABILIDAD,
+      OBJETIVOS,
+      DEVOLUCIONES,
+      COMPARATIVA,
+      FRECUENCIA,
+      FALLA,
+      PAGOS,
+      // Son de los ANALISTAS: no deben aparecer ni en «—».
+      OC_ABIERTAS,
+      OC_NO_PROG
+    ],
+    valores: { r1: '80', o1: '60', d1: '100', c1: '45', f1: '', fa1: '', pg1: '', oc1: '0', oc2: '0' },
     compradores: { carniceria: 'Ana Pérez', lacteos: 'Ana Pérez', pescaderia: 'Beto' },
     porIndicador: {},
     ...parcial
@@ -98,15 +114,19 @@ describe('matrizPorComprador · una fila por comprador, una columna por indicado
     expect(ana?.celdas[2]).toEqual({ texto: '100%', ok: true })
   })
 
-  it('lo que no tiene departamento queda en «—», y la fila de total usa el declarado', () => {
+  it('lo que no tiene departamento queda en «—», las OC no entran y la fila de total usa el declarado', () => {
     const m = matrizPorComprador(entrada({ porIndicador: { rentabilidad_deptos: deps([['CARNICERIA', 30, true]]) } }))
 
+    // NI las dos de Órdenes de compra (son de los analistas)…
+    expect(m.columnas.map((c) => c.clave)).not.toContain('oc_abiertas')
+    expect(m.columnas.map((c) => c.clave)).not.toContain('oc_no_programadas')
+    // …ni Frencia/Falla/Pagos traen número para Ana.
     const ana = m.filas.find((f) => f.sucursal === 'Ana Pérez')
-    // Frecuencia no vino: sin dato. Objetivos y Devoluciones tampoco.
-    expect(ana?.celdas.map((c) => c.texto)).toEqual(['30%', '—', '—', '—', '—'])
+    expect(ana?.celdas.map((c) => c.texto)).toEqual(['30%', '—', '—', '—', '—', '—', '—'])
     // …y la columna declara su % del corte (Comparativa, en cambio, no).
-    expect(m.columnas.map((c) => c.declarado)).toEqual([80, 60, 100, 45, null])
-    expect(m.sinDesglose).toBe(1) // sólo Frecuencia no tiene departamento
+    expect(m.columnas.map((c) => c.declarado)).toEqual([80, 60, 100, 45, null, null, null])
+    // Sólo los DOS manuales quedan sin departamento.
+    expect(m.sinDesglose).toBe(2)
   })
 
   it('los departamentos SIN comprador van a su propia fila, al final', () => {
@@ -131,10 +151,11 @@ describe('matrizPorComprador · una fila por comprador, una columna por indicado
     // Sin departamentos importados no hay grupos: nada que pintar (la
     // pantalla no manda la página en ese caso).
     expect(m.filas).toHaveLength(0)
-    // Sólo Frecuencia (sin departamento) es columna «manual»: las otras
-    // cuatro SÍ tienen regla por comprador, aunque este corte no traiga.
+    // Sólo los DOS manuales quedan sin departamento (Frecuencia ahora SÍ
+    // tiene columna: se atribuye por departamento del reporte).
     expect(m.columnas.filter((c) => c.fuente === 'manual').map((c) => c.clave)).toEqual([
-      'frecuencia_despacho'
+      'falla_mercancia',
+      'pagos_factura'
     ])
 
     const conDatos = matrizPorComprador(
@@ -143,6 +164,6 @@ describe('matrizPorComprador · una fila por comprador, una columna por indicado
     const notas = notasPorComprador(conDatos)
     expect(notas.join(' ')).toContain('verde cumple, rojo no cumple')
     expect(notas.join(' ')).toContain('PROMEDIO')
-    expect(notas.join(' ')).toContain('1 indicador(es) no tienen departamento')
+    expect(notas.join(' ')).toContain('2 indicador(es) no tienen departamento')
   })
 })
