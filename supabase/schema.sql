@@ -6609,13 +6609,13 @@ update public.cierre_indicador
    set fuente = 'EXCEL', objetivo = 1, proporcional = true, activo = true, updated_at = now()
  where departamento = 'Mercadeo' and clave = 'delivery' and fuente = 'CSV';
 
--- COMPARATIVA DE PRECIOS deja de ser MANUAL: se importa del cuadro
--- semanal del Dpto. de Precios (el Excel de Compras con varias hojas — se
--- lee la hoja «COMPARATIVA DE PRECIOS») y el % que vale es el PROMEDIO de
--- su ÚLTIMA columna («TOTAL PORCENTUAL») entre los departamentos del MES
--- del cierre. Todas sus columnas se muestran en el desglose de la fila.
+-- COMPARATIVA DE PRECIOS deja de ser MANUAL: se importa del CSV del
+-- cuadro semanal del Dpto. de Precios (una fila por departamento, con sus
+-- bloques de semana y «TOTAL PORCENTUAL») y el % que vale es el PROMEDIO
+-- de esa ÚLTIMA columna entre los departamentos del MES del cierre. Todas
+-- sus columnas se muestran en el desglose de la fila.
 update public.cierre_indicador
-   set fuente = 'EXCEL', updated_at = now()
+   set fuente = 'CSV', updated_at = now()
  where departamento = 'Compras' and clave = 'comparativa_precios' and fuente = 'MANUAL';
 
 -- ============================================================================

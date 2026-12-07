@@ -555,10 +555,10 @@ describe('cierres · dónde vive', () => {
     // claves importables/de Excel y su desglose explica la regla
     // PROMEDIADA en vez de la binaria.
     expect(merc).toContain('export function deliveryDelMatriz')
-    expect(pagina).toContain('const CLAVES_EXCEL = [')
+    expect(pagina).toContain("CLAVES_EXCEL = ['delivery'")
     // El cierre del array, con `\r?\n` porque el archivo puede venir en CRLF
     // (autocrlf de Windows) y un `toContain` con `\n` sólo no encontraría.
-    expect(pagina).toMatch(/'comparativa_precios'\r?\n\] as const/)
+    expect(pagina).toMatch(/'rentabilidad'\r?\n\] as const/)
     expect(pagina).toContain('deliveryDelMatriz(matriz)')
     expect(pagina).toContain('deliveryDelMatriz(await leerMatrizXlsx(archivo.blob))')
     expect(pagina).toContain('El punto es <b>promediado</b>')
@@ -870,24 +870,23 @@ describe('PDF por sucursal · la segunda cara del cierre', () => {
 describe('comparativa de precios · se importa del cuadro del Dpto. de Precios', () => {
   it('el % es el promedio de la ÚLTIMA columna del mes, con todas las columnas para el desglose', () => {
     const compras = fuente('./cierresCompras.ts')
-    expect(compras).toContain('export function comparativaPreciosDelMatriz')
+    expect(compras).toContain('export function comparativaPreciosDelCsv')
     expect(compras).toContain('TOTAL PORCENTUAL')
     expect(compras).toContain('indiceColumna(cabecera, `sem ${n} %`)')
 
-    // La pantalla: es EXCEL, se pide LA HOJA (el archivo de Compras trae
-    // diez y la primera es de relleno) y el desglose imprime TODO.
+    // La pantalla: es un CSV (NO un Excel: no está en CLAVES_EXCEL) y el
+    // desglose imprime TODAS las columnas por departamento.
     expect(pagina).toContain("'comparativa_precios'")
-    expect(pagina).toContain("const HOJA_COMPARATIVA = 'COMPARATIVA DE PRECIOS'")
-    expect(pagina).toContain('leerMatrizXlsx(archivo, HOJA_COMPARATIVA)')
-    expect(pagina).toContain('comparativaPreciosDelMatriz(matriz, periodo)')
+    expect(pagina).not.toContain('HOJA_COMPARATIVA')
+    expect(pagina).toContain('comparativaPreciosDelCsv(texto, periodo)')
     expect(pagina).toContain("tipo: 'comparativa'")
     expect(pagina).toContain('<DetalleComparativa r={imp.r}')
 
     // Se RESTAURA al abrir, por el mismo camino que la importación.
     expect(pagina).toContain("if (clave === 'comparativa_precios')")
 
-    // Y en la base deja de ser MANUAL.
+    // Y en la base deja de ser MANUAL (ahora es un CSV).
     expect(sql).toContain("clave = 'comparativa_precios' and fuente = 'MANUAL'")
-    expect(sql).toContain("fuente = 'EXCEL', updated_at = now()")
+    expect(sql).toContain("fuente = 'CSV', updated_at = now()")
   })
 })

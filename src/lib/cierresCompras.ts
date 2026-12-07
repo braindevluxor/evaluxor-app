@@ -9,8 +9,8 @@
  *
  * Los puntos MANUALES (Falla de mercancía y Pagos según factura) no traen
  * parser: se declaran a mano desde la pantalla. Comparativa de precios
- * ANTES era uno de ellos; hoy se importa del cuadro semanal del Dpto. de
- * Precios (ver `comparativaPreciosDelMatriz`).
+ * ANTES era uno de ellos; hoy se importa del CSV del cuadro semanal del
+ * Dpto. de Precios (ver `comparativaPreciosDelCsv`).
  *
  * Todo puro, con el período como parámetro y mensajes de error que dicen
  * QUÉ columna falta y QUÉ reporte hay que exportar — el mismo contrato que
@@ -1006,7 +1006,9 @@ const MESES_CORTOS = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'S
 /** Una celda numérica del cuadro: null si vino vacía o ilegible. */
 function celdaNumero(v: unknown): number | null {
   if (v === null || v === undefined || v === '') return null
-  const n = typeof v === 'number' ? v : numeroDe(String(v))
+  const limpio = typeof v === 'number' ? String(v) : String(v).replace(/%/g, '').trim()
+  if (!limpio) return null
+  const n = numeroDe(limpio)
   return Number.isFinite(n) ? n : null
 }
 
@@ -1022,7 +1024,8 @@ function aPorcentaje(v: unknown): number | null {
 }
 
 /**
- * EL PUNTO, de la hoja «COMPARATIVA DE PRECIOS» del Excel de Compras.
+ * EL PUNTO, del **CSV** del cuadro comparativo del Dpto. de Precios
+ * (separador `;`, la misma hoja que el Excel, exportada a texto).
  *
  * UNA FILA POR DEPARTAMENTO con cuatro bloques de semana (TOTAL COMP,
  * SKU POR DEBAJO, SEM n %) y, al final, `MES`, `AÑO` y
@@ -1033,10 +1036,11 @@ function aPorcentaje(v: unknown): number | null {
  *
  * El desglose imprime TODAS las columnas de esas filas, como vienen.
  */
-export function comparativaPreciosDelMatriz(
-  matriz: readonly unknown[][],
-  periodo: string
-): ResultadoComparativa {
+export function comparativaPreciosDelCsv(texto: string, periodo: string): ResultadoComparativa {
+  const matriz = texto
+    .split(/\r?\n/)
+    .filter((l) => l.trim() !== '')
+    .map((l) => l.split(';').map((c) => c.trim().replace(/^"|"$/g, '')))
   const [anioTxt, mesTxt] = periodo.split('-')
   const anio = Number(anioTxt)
   const mes = MESES_CORTOS[Number(mesTxt) - 1] ?? ''
@@ -1045,9 +1049,7 @@ export function comparativaPreciosDelMatriz(
   }
   const etiquetaMes = `${mes} ${anio}`
   if (matriz.length < 2) {
-    throw new Error(
-      'El archivo está vacío: exportá el cuadro comparativo de precios (hoja «COMPARATIVA DE PRECIOS»).'
-    )
+    throw new Error('El archivo está vacío: exportá el cuadro comparativo de precios a CSV.')
   }
 
   const cabecera = (matriz[0] ?? []).map((c) => String(c ?? '').trim().toLowerCase())

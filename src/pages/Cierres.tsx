@@ -25,7 +25,7 @@ import {
 } from '../lib/cierresCsv'
 import {
   bandasDeConfig,
-  comparativaPreciosDelMatriz,
+  comparativaPreciosDelCsv,
   compradoresDeConfig,
   evaluarObjetivos,
   evaluarRentabilidad,
@@ -240,9 +240,9 @@ const CLAVES_IMPORTABLES = [
   'oc_abiertas',
   'oc_no_programadas',
   // COMPRAS · COMPARATIVA DE PRECIOS: el cuadro semanal del Dpto. de
-  // Precios (Excel con varias hojas) — se lee la hoja «COMPARATIVA DE
-  // PRECIOS» y el % es el promedio de su ÚLTIMA columna en el mes del
-  // cierre; TODAS las columnas se muestran en el desglose.
+  // Precios en CSV (una fila por departamento, semanas y «TOTAL
+  // PORCENTUAL») — el % es el promedio de esa ÚLTIMA columna en el mes
+  // del cierre; TODAS las columnas se muestran en el desglose.
   'comparativa_precios',
   // MERCADEO: Delivery, con un Excel de una fila por sucursal (META y lo
   // entregado del mes). Los otros nueve puntos se declaran con un
@@ -268,22 +268,8 @@ const CLAVES_IMPORTABLES = [
  */
 const CLAVES_API = ['permisos_vigencia', 'rotacion_personal', 'ausentismo', 'cobertura_plantilla'] as const
 
-/** Los puntos cuyo archivo es un `.xlsx` (Delivery, las dos de OC y la comparativa). */
-const CLAVES_EXCEL = [
-  'delivery',
-  'delivery_red',
-  'oc_abiertas',
-  'oc_no_programadas',
-  'comparativa_precios'
-] as const
-
-/**
- * La HOJA de la comparativa dentro del Excel de Compras: el archivo trae
- * diez (PASOS PARA EVALUAR, BD, VENTAS, CONSOLIDADO…) y la que importa
- * ésta. Se pide por nombre —la primera con datos es de relleno.
- */
-const HOJA_COMPARATIVA = 'COMPARATIVA DE PRECIOS'
-
+/** Los puntos cuyo archivo es un `.xlsx` (Delivery y las dos de OC). */
+const CLAVES_EXCEL = ['delivery', 'delivery_red', 'oc_abiertas', 'oc_no_programadas'] as const
 
 /** ¿Este punto se importa de un Excel y no de un CSV? */
 function esExcelClave(clave: string): boolean {
@@ -498,7 +484,7 @@ function tituloDeImportacion(clave: string): string {
     case 'rotacion_importados':
       return 'Importar el Reporte de disponibilidad de inventario (1 o varias partes)'
     case 'comparativa_precios':
-      return 'Importar el Excel de Comparativa de precios (hoja «COMPARATIVA DE PRECIOS»)'
+      return 'Importar el CSV de Comparativa de precios (cuadro semanal del Dpto. de Precios)'
     case 'cronograma_despachos':
       return 'Importar el CSV de Pedidos y despachos desde almacén'
     case 'rentabilidad_deptos':
@@ -603,6 +589,16 @@ function importadoDeCsv(
       ruta,
       creado
     }
+  // COMPARATIVA DE PRECIOS: el cuadro del Dpto. de Precios, en CSV.
+  if (clave === 'comparativa_precios') {
+    return {
+      tipo: 'comparativa',
+      r: comparativaPreciosDelCsv(texto, periodo),
+      nombre,
+      ruta,
+      creado
+    }
+  }
   if (clave === 'frecuencia_despacho')
     return { tipo: 'frecuencia', r: frecuenciaDespachoDelCsv(texto, periodo), nombre, ruta, creado }
   // Sin clave conocida: Saldos Negativos, el punto por defecto de siempre.
@@ -855,23 +851,12 @@ function ImportacionMasiva({
     const cierre = await cierreAbiertoDe(destino)
     let imp: Importado
     if (esExcelClave(ind.clave)) {
-      // La comparativa viene en un Excel con VARIAS hojas: se pide la SUYA.
-      const matriz =
-        ind.clave === 'comparativa_precios'
-          ? await leerMatrizXlsx(archivo, HOJA_COMPARATIVA)
-          : await leerMatrizXlsx(archivo)
+      const matriz = await leerMatrizXlsx(archivo)
       if (ind.clave === 'delivery' || ind.clave === 'delivery_red') {
         // DELIVERY: el mismo Excel de Mercadeo y de Red de sucursales.
         const r = deliveryDelMatriz(matriz)
         if (r.porcentaje === null) return { ok: false, aviso: r.resumen }
         imp = { tipo: 'th', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
-      } else if (ind.clave === 'comparativa_precios') {
-        // COMPARATIVA DE PRECIOS: el % es el promedio de la ÚLTIMA
-        // columna del mes del cierre; TODAS las columnas quedan para el
-        // desglose.
-        const r = comparativaPreciosDelMatriz(matriz, periodo)
-        if (r.porcentaje === null) return { ok: false, aviso: r.resumen }
-        imp = { tipo: 'comparativa', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
       } else {
         // ÓRDENES DE COMPRA: el cruce usa «Frecuencia de despacho» del
         // MISMO destino (la tanda lo carga primero).
@@ -1585,15 +1570,13 @@ export function CierresPage() {
             await restaurarObjetivos()
             return
           }
-          // COMPARATIVA DE PRECIOS: el Excel con varias hojas se guarda
-          // entero y acá se vuelve a leer LA SUYA (la primera es de relleno).
+          // COMPARATIVA DE PRECIOS: es CSV, así que la lee el mismo camino
+          // de texto que el resto (ver `importadoDeCsv`).
           if (clave === 'comparativa_precios') {
             const archivo = await leerCsvCierros(periodo, departamento, clave)
             if (!archivo) return
-            const r = comparativaPreciosDelMatriz(
-              await leerMatrizXlsx(archivo.blob, HOJA_COMPARATIVA),
-              periodo
-            )
+            const texto = textoDeCsv(new Uint8Array(await archivo.blob.arrayBuffer()))
+            const r = comparativaPreciosDelCsv(texto, periodo)
             if (r.porcentaje === null) return
             mapa[clave] = {
               tipo: 'comparativa',
@@ -2077,11 +2060,7 @@ export function CierresPage() {
         ? elegidos[0]
         : await combinarPartes(elegidos)
       if (esExcelClave(indicador.clave)) {
-        // La comparativa viene en un Excel con VARIAS hojas: se pide la SUYA.
-        const matriz =
-          indicador.clave === 'comparativa_precios'
-            ? await leerMatrizXlsx(archivo, HOJA_COMPARATIVA)
-            : await leerMatrizXlsx(archivo)
+        const matriz = await leerMatrizXlsx(archivo)
         if (indicador.clave === 'delivery' || indicador.clave === 'delivery_red') {
           // DELIVERY: una fila por sucursal, sin ningún otro cruce.
           const r = deliveryDelMatriz(matriz)
@@ -2092,16 +2071,6 @@ export function CierresPage() {
           // tipo 'th': MISMA forma de resultado (total/cumplen/filas) y
           // MISMO panel de desglose que los puntos de Talento Humano.
           imp = { tipo: 'th', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
-        } else if (indicador.clave === 'comparativa_precios') {
-          // COMPARATIVA DE PRECIOS: el % es el promedio de la ÚLTIMA
-          // columna del mes del cierre; TODAS las columnas quedan para el
-          // desglose.
-          const r = comparativaPreciosDelMatriz(matriz, periodo)
-          if (r.porcentaje === null) {
-            avisar(r.resumen, 'aviso')
-            return
-          }
-          imp = { tipo: 'comparativa', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
         } else {
           // ÓRDENES DE COMPRA: EL CRUCE con el reporte de despachos que
           // ya está guardado en `frecuencia_despacho`.

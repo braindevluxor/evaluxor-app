@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { devolucionesCentroDelDepartamentoCsv } from './cierresCsv'
 import {
   bandasDeConfig,
-  comparativaPreciosDelMatriz,
+  comparativaPreciosDelCsv,
   compradoresDeConfig,
   evaluarObjetivos,
   evaluarRentabilidad,
@@ -1065,8 +1065,8 @@ describe('cierres de Compras · dónde vive', () => {
   })
 })
 
-describe('comparativaPreciosDelMatriz · el cuadro del Dpto. de Precios', () => {
-  /** La cabecera REAL de la hoja (16 columnas). */
+describe('comparativaPreciosDelCsv · el cuadro del Dpto. de Precios', () => {
+  /** La cabecera REAL de la hoja (16 columnas), como sale a CSV. */
   const CAB = [
     'DEPARTAMENTO',
     'TOTAL COMP',
@@ -1086,17 +1086,22 @@ describe('comparativaPreciosDelMatriz · el cuadro del Dpto. de Precios', () => 
     'TOTAL PORCENTUAL'
   ]
 
+  /** Las filas del cuadro como el CSV que sube el Dpto. de Precios. */
+  const csv = (filas: unknown[][]) => filas.map((f) => f.join(';')).join('\n')
+
   it('toma sólo las filas del MES y promedia la ÚLTIMA columna', () => {
-    const matriz = [
-      CAB,
-      ['CESTA BASICA', 46, 12, 0.26, 46, 20, 0.43, 48, 17, 0.35, 48, 24, 0.5, 'NOV', 2026, 0.3875],
-      ['CARNICERIA', 18, 6, 0.33, 18, 4, 0.22, 18, 12, 0.67, 18, 10, 0.55, 'NOV', 2026, 0.4425],
-      // Sin TOTAL PORCENTUAL: queda fuera del promedio, pero se cuenta.
-      ['LIMPIEZA', 7, 3, 0.42, 7, 4, 0.57, 7, 4, 0.57, 7, 5, 0.71, 'NOV', 2026, null],
-      // OTRO MES: no entra.
-      ['PAPELERIA', 7, 3, 0.42, 7, 4, 0.57, 7, 4, 0.57, 7, 5, 0.71, 'OCT', 2026, 0.57]
-    ]
-    const r = comparativaPreciosDelMatriz(matriz, '2026-11')
+    const r = comparativaPreciosDelCsv(
+      csv([
+        CAB,
+        ['CESTA BASICA', 46, 12, 0.26, 46, 20, 0.43, 48, 17, 0.35, 48, 24, 0.5, 'NOV', 2026, 0.3875],
+        ['CARNICERIA', 18, 6, 0.33, 18, 4, 0.22, 18, 12, 0.67, 18, 10, 0.55, 'NOV', 2026, 0.4425],
+        // Sin TOTAL PORCENTUAL: queda fuera del promedio, pero se cuenta.
+        ['LIMPIEZA', 7, 3, 0.42, 7, 4, 0.57, 7, 4, 0.57, 7, 5, 0.71, 'NOV', 2026, null],
+        // OTRO MES: no entra.
+        ['PAPELERIA', 7, 3, 0.42, 7, 4, 0.57, 7, 4, 0.57, 7, 5, 0.71, 'OCT', 2026, 0.57]
+      ]),
+      '2026-11'
+    )
     // (38,75 + 44,25) / 2 = 41,5 — la de LIMPIEZA no cuenta.
     expect(r.porcentaje).toBe(41.5)
     expect(r.departamentos).toBe(3)
@@ -1118,23 +1123,23 @@ describe('comparativaPreciosDelMatriz · el cuadro del Dpto. de Precios', () => 
   })
 
   it('si el archivo no trae el mes del cierre, corta con el nombre del mes', () => {
-    const matriz = [
+    const r = csv([
       CAB,
       ['PAPELERIA', 7, 3, 0.42, 7, 4, 0.57, 7, 4, 0.57, 7, 5, 0.71, 'OCT', 2026, 0.57]
-    ]
-    expect(() => comparativaPreciosDelMatriz(matriz, '2026-11')).toThrow(/NOV 2026/)
-    expect(() => comparativaPreciosDelMatriz(matriz, '2026-11')).toThrow(/otro mes/)
+    ])
+    expect(() => comparativaPreciosDelCsv(r, '2026-11')).toThrow(/NOV 2026/)
+    expect(() => comparativaPreciosDelCsv(r, '2026-11')).toThrow(/otro mes/)
   })
 
   it('con la columna «SEM 4 %» ausente se quedan las tres que haya', () => {
     // La cabecera sin el bloque COMPLETO de la semana 4 (su %, su total
     // y su «SKU por debajo»): quedan tres semanas.
     const sin4 = [...CAB.slice(0, 10), ...CAB.slice(13)]
-    const r = comparativaPreciosDelMatriz(
-      [
+    const r = comparativaPreciosDelCsv(
+      csv([
         sin4,
         ['CESTA BASICA', 46, 12, 0.26, 46, 20, 0.43, 48, 17, 0.35, 'NOV', 2026, 0.3467]
-      ],
+      ]),
       '2026-11'
     )
     expect(r.filas[0].semanas).toHaveLength(3)
@@ -1142,11 +1147,11 @@ describe('comparativaPreciosDelMatriz · el cuadro del Dpto. de Precios', () => 
   })
 
   it('los errores dicen qué falta y qué reporte hay que exportar', () => {
-    expect(() => comparativaPreciosDelMatriz([], '2026-11')).toThrow(/hoja «COMPARATIVA DE PRECIOS»/)
+    expect(() => comparativaPreciosDelCsv('', '2026-11')).toThrow(/exportá el cuadro comparativo/)
     // Dos filas para que llegue a mirar la cabecera (con una sólo avisa
     // que el archivo está vacío)…
-    expect(() => comparativaPreciosDelMatriz([['OTRA'], ['X']], '2026-11')).toThrow(/Departamento/)
+    expect(() => comparativaPreciosDelCsv(csv([['OTRA'], ['X']]), '2026-11')).toThrow(/Departamento/)
     // …y sólo cabecera, sin datos.
-    expect(() => comparativaPreciosDelMatriz([CAB], '2026-11')).toThrow(/vacío/)
+    expect(() => comparativaPreciosDelCsv(csv([CAB]), '2026-11')).toThrow(/vacío/)
   })
 })
