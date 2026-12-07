@@ -913,5 +913,18 @@ describe('cierre de Compras · la cara POR COMPRADOR', () => {
     expect(tabla).toContain("comparativa_precios: 'promedio'")
     expect(tabla).toContain("objetivos_ventas: 'cumplen'")
     expect(tabla).toContain("devoluciones_centro_depto: 'cumplen'")
+    expect(tabla).toContain("frecuencia_despacho: 'cumplen'")
+
+    // Las Órdenes de compra son de los analistas: fuera de la tabla.
+    expect(tabla).toContain("FUERA_DE_COMPRADORES = new Set(['oc_abiertas', 'oc_no_programadas'])")
+
+    // Armado a prueba de errores: si algo falla se AVISA en pantalla en
+    // vez de perder el PDF en silencio, y sin departamentos importados
+    // también se dice por qué salió sin esa hoja.
+    expect(pagina).toContain('No se pudo armar el PDF del cierre')
+    expect(pagina).toContain('sin la hoja por comprador')
+    // …y un importado guardado con la versión anterior del parser (sin
+    // `departamentos`) no tira el armado entero.
+    expect(pagina).toContain('p.departamentos ?? []')
   })
 })

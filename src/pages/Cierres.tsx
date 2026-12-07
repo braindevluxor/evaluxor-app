@@ -1994,7 +1994,9 @@ export function CierresPage() {
       // sin departamento o con recepción 0 no aportan.
       const porDep = new Map<string, { recibio: boolean; cumple: boolean }[]>()
       for (const p of imp.r.pares) {
-        for (const dep of p.departamentos) {
+        // `departamentos` es nuevo: un importado guardado con la versión
+        // anterior no lo trae, y sin esto el armado del PDF se caía entero.
+        for (const dep of p.departamentos ?? []) {
           const lista = porDep.get(dep) ?? []
           lista.push({ recibio: p.recibio, cumple: p.cumple })
           porDep.set(dep, lista)
@@ -2025,46 +2027,61 @@ export function CierresPage() {
    */
   function imprimirResultado() {
     if (!cierre) return
-    const matriz = matrizPorSucursal({
-      indicadores,
-      valores,
-      promedios,
-      metas: metasRed,
-      delivery: deliveryRed,
-      sucursales: sucursalesCatalogo
-    })
-    const conDesglose = matriz.columnas.some((c) => c.fuente !== 'manual')
+    // Todo lo de abajo puede lanzar (un archivo importado con una forma
+    // distinta, una clave sin datos): sin este envoltorio el error se
+    // perdía en silencio y el botón no bajaba NADA sin decir por qué.
+    try {
+      const matriz = matrizPorSucursal({
+        indicadores,
+        valores,
+        promedios,
+        metas: metasRed,
+        delivery: deliveryRed,
+        sucursales: sucursalesCatalogo
+      })
+      const conDesglose = matriz.columnas.some((c) => c.fuente !== 'manual')
 
-    // COMPRAS · LA OTRA CARA: la tabla POR COMPRADOR, con los MISMOS
-    // resultados que ya se importaron y el mapa de «Distribución por
-    // comprador». En los demás departamentos sale vacía y no se pinta.
-    const porComprador = matrizPorComprador({
-      indicadores,
-      valores,
-      compradores,
-      porIndicador: {
-        rentabilidad_deptos: departamentosDe('rentabilidad_deptos'),
-        objetivos_ventas: departamentosDe('objetivos_ventas'),
-        devoluciones_centro_depto: departamentosDe('devoluciones_centro_depto'),
-        comparativa_precios: departamentosDe('comparativa_precios'),
-        frecuencia_despacho: departamentosDe('frecuencia_despacho')
+      // COMPRAS · LA OTRA CARA: la tabla POR COMPRADOR, con los MISMOS
+      // resultados que ya se importaron y el mapa de «Distribución por
+      // comprador». En los demás departamentos sale vacía y no se pinta.
+      const porComprador = matrizPorComprador({
+        indicadores,
+        valores,
+        compradores,
+        porIndicador: {
+          rentabilidad_deptos: departamentosDe('rentabilidad_deptos'),
+          objetivos_ventas: departamentosDe('objetivos_ventas'),
+          devoluciones_centro_depto: departamentosDe('devoluciones_centro_depto'),
+          comparativa_precios: departamentosDe('comparativa_precios'),
+          frecuencia_despacho: departamentosDe('frecuencia_despacho')
+        }
+      })
+      const conComprador =
+        porComprador.filas.length > 0 && porComprador.columnas.some((c) => c.fuente !== 'manual')
+
+      descargarCierreKpi({
+        departamento,
+        periodo,
+        estado: cierre.estado,
+        nota,
+        notaCerrada: cierre.nota,
+        cerradoEn: cierre.cerrado_en,
+        indicadores,
+        valores,
+        ...(conDesglose ? { porSucursal: matriz } : {}),
+        ...(conComprador ? { porComprador } : {})
+      })
+      // COMPRAS SIN LA SEGUNDA CARA: se dice, en vez de bajar un papel
+      // que el usuario espera ver completo.
+      if (departamento === 'Compras' && !conComprador) {
+        avisar(
+          'El PDF salió sin la hoja por comprador: no hay departamentos con datos importados en este corte.',
+          'aviso'
+        )
       }
-    })
-    const conComprador =
-      porComprador.filas.length > 0 && porComprador.columnas.some((c) => c.fuente !== 'manual')
-
-    descargarCierreKpi({
-      departamento,
-      periodo,
-      estado: cierre.estado,
-      nota,
-      notaCerrada: cierre.nota,
-      cerradoEn: cierre.cerrado_en,
-      indicadores,
-      valores,
-      ...(conDesglose ? { porSucursal: matriz } : {}),
-      ...(conComprador ? { porComprador } : {})
-    })
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo armar el PDF del cierre.', 'error')
+    }
   }
 
   /**
