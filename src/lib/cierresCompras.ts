@@ -130,6 +130,21 @@ function fueraDeLaRentabilidad(departamento: string): boolean {
  * Se saltean los renglones incompletos (una línea partida por un campo
  * multilínea no es un departamento) y los sin departamento.
  */
+/**
+ * El ÍNDICE de la columna que TRAE uno de los textos — comparando todo en
+ * MINÚSCULAS. Devuelve -1 si ninguna la trae.
+ *
+ * POR QUÉ NO UN `includes` A SECAS: los reportes del sistema salen unas
+ * veces en Title Case («Departamento») y otras TODO EN MAYÚSCULAS
+ * («DEPARTAMENTO;META;ALCANCE;…;SUCURSAL»), según quién los exporte — con
+ * el nombre fijo, el segundo caía en «no tiene la columna «Departamento»»
+ * aunque estuviera ahí.
+ */
+function indiceColumna(cabecera: readonly string[], ...buscados: string[]): number {
+  const limpio = cabecera.map((h) => String(h ?? '').trim().toLowerCase())
+  return limpio.findIndex((h) => buscados.some((b) => h.includes(b.toLowerCase())))
+}
+
 function filasDeRentabilidad(texto: string): {
   filas: { departamento: string; utilidad: number | null }[]
 } {
@@ -138,7 +153,7 @@ function filasDeRentabilidad(texto: string): {
     throw new Error('El archivo está vacío: exportá el reporte de rentabilidad por departamento.')
   }
   const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
-  const colDepto = cabecera.findIndex((h) => h.includes('Departamento'))
+  const colDepto = indiceColumna(cabecera, 'Departamento')
   const normalizada = cabecera.map((h) => h.toLowerCase().replace(/\s+/g, ''))
   const colPct = normalizada.findIndex((h) => h.includes('%utilidad') || h.includes('utilidad%'))
   const colUtilidad = colPct !== -1 ? colPct : normalizada.findIndex((h) => h.includes('utilidad'))
@@ -399,8 +414,8 @@ function mapaDelCsv(
     throw new Error(`El archivo está vacío: exportá ${reporte}.`)
   }
   const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
-  const colDepto = cabecera.findIndex((h) => h.includes('Departamento'))
-  const colValor = cabecera.findIndex((h) => columnasValor.some((n) => h.includes(n)))
+  const colDepto = indiceColumna(cabecera, 'Departamento')
+  const colValor = indiceColumna(cabecera, ...columnasValor)
   if (colDepto === -1 || colValor === -1) {
     if (colDepto === -1) {
       throw new Error(`El archivo no tiene la columna «Departamento»: usá ${reporte}.`)
@@ -660,9 +675,9 @@ function mapaSucursalDepartamento(
   const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
   if (lineas.length === 0) throw new Error(`El archivo está vacío: exportá ${reporte}.`)
   const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
-  const colDepto = cabecera.findIndex((h) => h.includes('Departamento'))
-  const colSucursal = cabecera.findIndex((h) => h.includes('Sucursal') || h.includes('Localizaci'))
-  const colValor = cabecera.findIndex((h) => columnasValor.some((n) => h.includes(n)))
+  const colDepto = indiceColumna(cabecera, 'Departamento')
+  const colSucursal = indiceColumna(cabecera, 'Sucursal', 'Localizaci')
+  const colValor = indiceColumna(cabecera, ...columnasValor)
   if (colDepto === -1) throw new Error(`El archivo no tiene la columna «Departamento»: usá ${reporte}.`)
   if (colSucursal === -1) {
     throw new Error(
@@ -849,15 +864,15 @@ export function frecuenciaDespachoDelCsv(texto: string, periodo: string): Result
     throw new Error('El archivo está vacío: exportá el reporte de despachos de proveedores.')
   }
   const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
-  const colProveedor = cabecera.findIndex((h) => h.includes('Proveedor'))
-  const colSucursal = cabecera.findIndex((h) => h.includes('Sucursal') || h.includes('Localizaci'))
+  const colProveedor = indiceColumna(cabecera, 'Proveedor')
+  const colSucursal = indiceColumna(cabecera, 'Sucursal', 'Localizaci')
   const colDespacho = cabecera.findIndex(
     (h) => /fecha.*(despacho|env[ií]o)/i.test(h) || (h.startsWith('Fecha') && !/recepci|recibid|solicitud/i.test(h))
   )
   const colRecepcion = cabecera.findIndex(
     (h) => /^fecha/i.test(h.trim()) && h.toLowerCase().includes('recepción')
   )
-  const colCantidad = cabecera.findIndex((h) => h.includes('Cantidad') && h.includes('Recib'))
+  const colCantidad = indiceColumna(cabecera, 'Cantidad', 'Recib')
   if (colProveedor === -1 || colSucursal === -1 || colDespacho === -1) {
     const falta =
       colProveedor === -1 ? 'Proveedor' : colSucursal === -1 ? 'Sucursal' : 'Fecha Despacho'
@@ -1135,8 +1150,8 @@ export function leerDespachosDelCsv(texto: string, periodo: string): DespachosPr
     throw new Error('El archivo de despachos está vacío.')
   }
   const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
-  const colProveedor = cabecera.findIndex((h) => h.includes('Proveedor'))
-  const colSucursal = cabecera.findIndex((h) => h.includes('Sucursal') || h.includes('Localizaci'))
+  const colProveedor = indiceColumna(cabecera, 'Proveedor')
+  const colSucursal = indiceColumna(cabecera, 'Sucursal', 'Localizaci')
   const colDespacho = cabecera.findIndex(
     (h) => /fecha.*(despacho|env[ií]o)/i.test(h) || (h.startsWith('Fecha') && !/recepci|recibid|solicitud/i.test(h))
   )
@@ -1305,12 +1320,12 @@ function columnasOc(cabecera: unknown[]): {
   estatus: number
   fecha: number
 } {
-  const nombre = (i: unknown) => String(i ?? '').trim()
-  const orden = cabecera.findIndex((h) => nombre(h).includes('Orden de Compra'))
-  const proveedor = cabecera.findIndex((h) => nombre(h).includes('Proveedor'))
-  const localizacion = cabecera.findIndex((h) => nombre(h).includes('Localizaci'))
-  const estatus = cabecera.findIndex((h) => nombre(h).includes('Estatus'))
-  const fecha = cabecera.findIndex((h) => nombre(h).toLowerCase().includes('fecha'))
+  const limpio = cabecera.map((i) => String(i ?? '').trim())
+  const orden = indiceColumna(limpio, 'Orden de Compra')
+  const proveedor = indiceColumna(limpio, 'Proveedor')
+  const localizacion = indiceColumna(limpio, 'Localizaci')
+  const estatus = indiceColumna(limpio, 'Estatus')
+  const fecha = indiceColumna(limpio, 'Fecha')
   if (orden === -1 || proveedor === -1 || localizacion === -1 || estatus === -1 || fecha === -1) {
     const falta =
       orden === -1

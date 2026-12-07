@@ -478,6 +478,31 @@ describe('ventas y metas por departamento', () => {
     ].join('\n')
     expect(ventasDelCsv(texto).get('CARNICERIA')).toBe(15.5)
   })
+
+  it('lee la cabecera en MAYÚSCULAS, como la exporta el sistema', () => {
+    // El archivo real de metas sale TODO en mayúsculas:
+    // `DEPARTAMENTO;META;ALCANCE;PORCENTAJE;STATUS;SUCURSAL;…` — con la
+    // columna escrita a mano se rechazaba con «no tiene la columna
+    // «Departamento»» aunque estuviera ahí.
+    const metas = [
+      'DEPARTAMENTO;META;ALCANCE;PORCENTAJE;STATUS;SUCURSAL;FECHA;MES;AÑO',
+      'CESTA BASICA;140759;116245;-17,42%;;ACACIAS;01/11/2026;NOVIEMBRE;2026',
+      'CESTA BASICA;20000;18000;-10%;;EL BOSQUE;01/11/2026;NOVIEMBRE;2026',
+      'FRUTAS VERDURAS Y HORTALIZAS;70356;62765,487;-10,79%;;ACACIAS;01/11/2026;NOVIEMBRE;2026'
+    ].join('\n')
+
+    // Una fila POR SUCURSAL: la meta del departamento es SU SUMA.
+    const porDepto = metasDelCsv(metas)
+    expect(porDepto.get('CESTA BASICA')).toBe(160759)
+    expect(porDepto.get('FRUTAS VERDURAS Y HORTALIZAS')).toBe(70356)
+
+    // …y el mismo archivo sirve para el punto POR SUCURSAL (tienda + dep).
+    const ventas = 'DEPARTAMENTO;SUCURSAL;VENTAS\nCESTA BASICA;ACACIAS;100000\nCESTA BASICA;EL BOSQUE;50000'
+    const r = metasSucursalesDelCsv(ventas, metas)
+    expect(r.sucursales).toBe(2) // ACACIAS y EL BOSQUE
+    expect(r.departamentos).toBe(3) // CESTA×ACACIAS, CESTA×BOSQUE, FRUTAS×ACACIAS
+    expect(r.departamentosCumplen).toBe(1) // sólo CESTA×EL BOSQUE llega
+  })
 })
 
 describe('evaluarObjetivos', () => {
