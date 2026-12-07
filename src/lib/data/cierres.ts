@@ -68,11 +68,12 @@ export interface CierreIndicador {
   proporcional: boolean
   /**
    * CONFIG LIBRE DEL PUNTO, en JSON (columna `config` de la base): lo que
-   * un indicador necesita guardar además de peso/objetivo. Hoy lo usan dos
-   * puntos de Compras — Rentabilidad (`bandas`: la banda de utilidad de
-   * cada departamento del reporte) y Objetivos en las ventas
-   * (`crecimiento`/`metas`: la ponderación de las dos sub-reglas). null =
-   * defaults.
+   * un indicador necesita guardar además de peso/objetivo. Hoy lo usan
+   * varios puntos: Rentabilidad (`bandas`: la banda de utilidad de cada
+   * departamento del reporte y `compradores`), Objetivos en las ventas
+   * (`crecimiento`/`metas`: la ponderación), Rotación y Ausentismo
+   * (`tolerancia`) y CUALQUIER punto importable (`como_obtener`: cómo
+   * exportar el reporte, ver `comoObtenerDe`). null = defaults.
    */
   config: Record<string, unknown> | null
   /**
@@ -425,6 +426,38 @@ export async function guardarConfig(
     .update({ config, updated_at: new Date().toISOString() })
     .eq('id', indicadorId)
   if (error) throw error
+}
+
+/**
+ * La DESCRIPCIÓN de cómo obtener el reporte de un punto, guardada en su
+ * `config` (`como_obtener`): la escribe el Líder desde «Pesos y objetivos»
+ * para que quien importa sepa qué exportar, de dónde y con qué filtros —
+ * «AppSheet → Reportes → Disponibilidad, sólo sucursales, sin IMPORTADOS».
+ *
+ * Vacío = no hay descripción escrita: NO se inventa una (la de la ventana
+ * de carga masiva es `tituloDeImportacion`, que nombra el reporte pero no
+ * explica cómo sacarlo).
+ */
+export function comoObtenerDe(config: Record<string, unknown> | null): string {
+  const texto = config?.como_obtener
+  return typeof texto === 'string' ? texto.trim() : ''
+}
+
+/**
+ * Guarda (o borra, con texto vacío) esa descripción. Conserva las OTRAS
+ * claves del `config` —bandas, compradores, tolerancia, ponderación— y deja
+ * `config` en null si no queda nada adentro, así no se arrastra un JSON
+ * vacío. Mismo candado que el resto del catálogo: sólo el Líder.
+ */
+export async function guardarComoObtener(
+  indicador: Pick<CierreIndicador, 'id' | 'config'>,
+  texto: string
+): Promise<void> {
+  const limpio = texto.trim()
+  const config: Record<string, unknown> = { ...(indicador.config ?? {}) }
+  if (limpio) config.como_obtener = limpio
+  else delete config.como_obtener
+  await guardarConfig(indicador.id, Object.keys(config).length > 0 ? config : null)
 }
 
 /**

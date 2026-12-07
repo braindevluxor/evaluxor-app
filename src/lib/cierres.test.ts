@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { alcanzaElPunto, notaDeCierre, type CierreIndicador } from './data/cierres'
+import { alcanzaElPunto, comoObtenerDe, notaDeCierre, type CierreIndicador } from './data/cierres'
 import { VISTAS_MENU, vistaDeRuta } from './data/accesos'
 import { ordenDeImportacion } from './cierresCompras'
 
@@ -797,5 +797,40 @@ describe('carga masiva · dónde vive', () => {
     expect(pagina).toContain('function invalidarCacheMetas(): void')
     expect(pagina).toContain('invalidarCacheMetas()')
     expect(pagina.match(/invalidarCacheMetas\(\)/g)!.length).toBeGreaterThanOrEqual(2)
+  })
+})
+
+describe('cómo obtener el reporte', () => {
+  it('lee la descripción del config y no inventa una si no hay', () => {
+    expect(comoObtenerDe(null)).toBe('')
+    expect(comoObtenerDe({})).toBe('')
+    expect(comoObtenerDe({ como_obtener: '  AppSheet → Reportes → Disponibilidad  ' })).toBe(
+      'AppSheet → Reportes → Disponibilidad'
+    )
+    // Un config con OTRAS claves (bandas, tolerancia) no se toca y un valor
+    // que no es texto no se cuelga en la pantalla.
+    expect(comoObtenerDe({ bandas: { carniceria: { min: 5, max: 9 } } })).toBe('')
+    expect(comoObtenerDe({ como_obtener: 42 })).toBe('')
+  })
+
+  it('el Líder la carga desde «Pesos y objetivos» y se lee en la fila y en la tanda', () => {
+    // Se GUARDA en el config del indicador, conservando lo demás.
+    expect(datos).toContain('export async function guardarComoObtener')
+    expect(datos).toContain('delete config.como_obtener')
+    expect(datos).toContain('Object.keys(config).length > 0 ? config : null')
+    // Sólo el Líder, con el mismo candado de guardarConfig.
+    expect(datos).toContain('export function comoObtenerDe')
+    // Se EDITA en modo «Pesos y objetivos»…
+    expect(pagina).toContain('guardarComoObtenerDe(i, e.target.value)')
+    expect(pagina).toContain('placeholder="Cómo obtener el reporte (menú, filtros…)"')
+    // …se LEE en la fila (bajo el botón)…
+    expect(pagina).toContain('Cómo obtenerlo:')
+    expect(pagina).toContain('comoObtenerDe(i.config)')
+    // …y en la carga masiva: en el slot suelto y en CADA punto de familia
+    // (cada exportación puede salir de un menú distinto).
+    expect(pagina).toContain('comoObtenerDe(slot.puntos[0].ind.config)')
+    expect(pagina).toContain('comoObtenerDe(p.ind.config)')
+    // El botón de importar también la muestra al pasar el mouse.
+    expect(pagina).toContain('`${tituloDeImportacion(i.clave)} — ${comoObtenerDe(i.config)}')
   })
 })

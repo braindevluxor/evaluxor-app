@@ -88,8 +88,10 @@ import {
   abrirCierre,
   borrarImagenCierros,
   cerrarCierre,
+  comoObtenerDe,
   descargarCsvCierros,
   guardarConfig,
+  guardarComoObtener,
   guardarPesoObjetivo,
   guardarValor,
   leerCsvCierros,
@@ -1029,6 +1031,11 @@ function ImportacionMasiva({
                     <p className="text-[11px] text-slate-400">
                       Tres archivos: ventas del mes actual y metas (el mes anterior se hereda del cierre previo).
                     </p>
+                    {comoObtenerDe(obj.ind.config) ? (
+                      <p className="text-[11px] leading-tight text-slate-500">
+                        <b className="font-semibold">Cómo obtenerlo:</b> {comoObtenerDe(obj.ind.config)}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {(['actual', 'metas', 'anterior'] as const).map((parte) => {
@@ -1082,6 +1089,15 @@ function ImportacionMasiva({
                         ? `Un archivo para ${slot.puntos.length} puntos de ${cortes.length} ${cortes.length === 1 ? 'corte' : 'cortes'}: cada uno con su criterio.`
                         : tituloDeImportacion(slot.puntos[0].ind.clave)}
                     </p>
+                    {/* CÓMO OBTENER EL REPORTE: la descripción que cargó el
+                        Líder. En un slot suelta va acá; en una familia, en
+                        cada punto (su exportación puede ser distinta). */}
+                    {!slot.esFamilia && comoObtenerDe(slot.puntos[0].ind.config) ? (
+                      <p className="text-[11px] leading-tight text-slate-500">
+                        <b className="font-semibold">Cómo obtenerlo:</b>{' '}
+                        {comoObtenerDe(slot.puntos[0].ind.config)}
+                      </p>
+                    ) : null}
                   </div>
                   <label
                     className={cn(
@@ -1090,7 +1106,13 @@ function ImportacionMasiva({
                         ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
                         : 'border-slate-300 bg-white text-slate-600 hover:border-primary hover:text-primary'
                     )}
-                    title={elegido?.name ?? 'Elegir archivo'}
+                    title={
+                      elegido?.name ??
+                      (slot.puntos
+                        .map((p) => comoObtenerDe(p.ind.config))
+                        .filter(Boolean)
+                        .join(' · ') || 'Elegir archivo')
+                    }
                   >
                     <span className="truncate">{elegido ? elegido.name : 'Elegir archivo'}</span>
                     <input
@@ -1113,12 +1135,23 @@ function ImportacionMasiva({
                     {slot.puntos.map((p) => (
                       <li
                         key={`${p.destino}|${p.ind.clave}`}
-                        className="flex flex-wrap gap-x-2 text-[11px] leading-tight"
+                        className="space-y-0.5"
                       >
-                        <span className="font-semibold text-slate-600">
-                          {p.destino} · {p.ind.nombre}
-                        </span>
-                        <span className="text-slate-400">{criterioDe(p.ind.clave)}</span>
+                        <p className="flex flex-wrap gap-x-2 text-[11px] leading-tight">
+                          <span className="font-semibold text-slate-600">
+                            {p.destino} · {p.ind.nombre}
+                          </span>
+                          <span className="text-slate-400">{criterioDe(p.ind.clave)}</span>
+                        </p>
+                        {/* CÓMO OBTENERLO: la descripción del Líder, con la
+                            exportación exacta de ESTE punto (en una familia
+                            cada uno puede salir de un menú distinto). */}
+                        {comoObtenerDe(p.ind.config) ? (
+                          <p className="text-[10px] leading-tight text-slate-400">
+                            <b className="font-semibold text-slate-500">Cómo obtenerlo:</b>{' '}
+                            {comoObtenerDe(p.ind.config)}
+                          </p>
+                        ) : null}
                       </li>
                     ))}
                   </ul>
@@ -2575,6 +2608,29 @@ export function CierresPage() {
     }
   }
 
+  /**
+   * CÓMO OBTENER EL REPORTE de un punto: el texto libre que escribe el
+   * Líder en «Pesos y objetivos» (menú, filtros, columnas). Va al `config`
+   * del indicador, así que conserva bandas, compradores y tolerancia.
+   * Sólo el Líder, mientras el cierre esté abierto.
+   */
+  const guardarComoObtenerDe = async (indicador: CierreIndicador, texto: string) => {
+    const limpio = texto.trim()
+    if (limpio === comoObtenerDe(indicador.config)) return
+    const config = { ...(indicador.config ?? {}) }
+    if (limpio) config.como_obtener = limpio
+    else delete config.como_obtener
+    const siguiente = { ...indicador, config: Object.keys(config).length > 0 ? config : null }
+    setIndicadores((lista) => lista.map((x) => (x.id === indicador.id ? siguiente : x)))
+    try {
+      await guardarComoObtener(indicador, limpio)
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo guardar la descripción.', 'error')
+      // Se reviene recargando: es la única fuente de verdad.
+      await cargar(periodo, departamento)
+    }
+  }
+
   const periodos = periodosRecientes('MENSUAL')
 
   /**
@@ -3125,7 +3181,11 @@ export function CierresPage() {
                               ) : cierre && !cerrado && puedeCerrar && importable ? (
                                 <label
                                   className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white shadow-sm transition-colors hover:bg-primary-700"
-                                  title={tituloDeImportacion(i.clave)}
+                                  title={
+                                    comoObtenerDe(i.config)
+                                      ? `${tituloDeImportacion(i.clave)} — ${comoObtenerDe(i.config)}`
+                                      : tituloDeImportacion(i.clave)
+                                  }
                                 >
                                   <Upload className="h-3 w-3" aria-hidden />
                                   {esExcelClave(i.clave) ? 'Importar Excel' : 'Importar CSV'}
@@ -3179,6 +3239,28 @@ export function CierresPage() {
                                 </button>
                               ) : null}
                             </div>
+                            {/* CÓMO OBTENER EL REPORTE: la descripción que
+                                escribe el Líder en «Pesos y objetivos» —de
+                                dónde se exporta y con qué filtros—. Se edita
+                                ahí y se lee acá y en la carga masiva. */}
+                            {editandoPesos && puedeEditarPesos && !cerrado ? (
+                              <input
+                                type="text"
+                                defaultValue={comoObtenerDe(i.config)}
+                                placeholder="Cómo obtener el reporte (menú, filtros…)"
+                                aria-label={`Cómo obtener el reporte de ${i.nombre}`}
+                                onBlur={(e) => void guardarComoObtenerDe(i, e.target.value)}
+                                className="w-full rounded-lg border border-slate-200 px-2 py-1 text-[11px] text-slate-700 focus:border-primary focus:outline-none"
+                              />
+                            ) : comoObtenerDe(i.config) ? (
+                              <p
+                                className="text-[10px] leading-tight text-slate-400"
+                                title="Cómo obtener este reporte (lo cargó el Líder en «Pesos y objetivos»)"
+                              >
+                                <b className="font-semibold text-slate-500">Cómo obtenerlo:</b>{' '}
+                                {comoObtenerDe(i.config)}
+                              </p>
+                            ) : null}
                             {imp ? (
                               <p
                                 className="text-[11px] leading-tight text-slate-500"
