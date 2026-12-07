@@ -205,6 +205,8 @@ describe('rotacionDelCsv', () => {
       // La de 31 días Y la que no trae fecha.
       vencidos: 2,
       porcentaje: 0,
+      // Con datos no hay nada que explicar.
+      aviso: '',
       localizaciones: [{ localizacion: ACACIAS, conStock: 3, conFecha: 2, sinFecha: 1, vencidos: 2 }]
     })
   })
@@ -255,6 +257,36 @@ describe('rotacionDelCsv', () => {
       sinFecha: 1,
       vencidos: 1,
       porcentaje: 0
+    })
+  })
+
+  it('CUANDO no hay datos, el aviso dice LA CAUSA del archivo', () => {
+    // 1) Filas que no tienen las columnas de la cabecera (otro separador
+    //    o campos con «;» adentro): ninguna entra al cálculo.
+    const rotas = [CABECERA, 'sólo;tres;campos', 'otra;fila;que'].join('\n')
+    expect(rotacionDelCsv(rotas, CORTE)).toMatchObject({
+      porcentaje: null,
+      aviso: expect.stringContaining('ninguna tiene las')
+    })
+
+    // 2) El archivo no trae NINGUNA localización del punto.
+    const sinCd = [CABECERA, fila('10', '01/11/2026', ACACIAS)].join('\n')
+    expect(rotacionCentroDelCsv(sinCd, CORTE)).toMatchObject({
+      porcentaje: null,
+      aviso: expect.stringContaining('ninguna trae «Centro de Distribución»')
+    })
+
+    // 3) Sí trae las filas del punto, pero ninguna con stock.
+    const sinStock = [CABECERA, fila('0', '01/11/2026', ACACIAS)].join('\n')
+    expect(rotacionDelCsv(sinStock, CORTE)).toMatchObject({
+      porcentaje: null,
+      aviso: 'El archivo trae 1 filas válidas, pero ninguna con stock > 0 en «Cantidad en Mano».'
+    })
+
+    // 4) Sin filas.
+    expect(rotacionDelCsv(CABECERA, CORTE)).toMatchObject({
+      porcentaje: null,
+      aviso: 'El archivo no tiene filas: exportá el Reporte de disponibilidad de inventario.'
     })
   })
 

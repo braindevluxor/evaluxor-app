@@ -591,7 +591,13 @@ function avisoDeSinDatos(imp: Importado): string {
   if (imp.tipo === 'metas') return imp.r.resumen
   if (imp.tipo === 'devoluciones') return 'El archivo no trae devoluciones: no hay de dónde calcular el punto.'
   if (imp.tipo === 'transferencias') return 'El archivo no trae transferencias: no hay de dónde calcular el punto.'
-  if (imp.tipo === 'rotacion') return 'El archivo no trae stock con fecha de última recepción: no hay de dónde calcular el punto.'
+  if (imp.tipo === 'rotacion') {
+    // El parser arma el motivo concreto (sin filas del CD, filas rotas,
+    // sin stock…): «no trae stock con fecha» era el síntoma, no la causa.
+    return (
+      imp.r.aviso || 'El archivo no trae stock con fecha de última recepción: no hay de dónde calcular el punto.'
+    )
+  }
   if (imp.tipo === 'cronograma') return 'El archivo no trae despachos en el período: no hay de dónde calcular el punto.'
   return 'El archivo no trae negativos con fecha de última recepción: no hay de dónde calcular el punto.'
 }
