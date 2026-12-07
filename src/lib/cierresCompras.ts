@@ -7,8 +7,10 @@
  * frecuencia de despacho de proveedores y las dos reglas de órdenes de
  * compra que cruzan el Excel de OC con el reporte de despachos/recepciones.
  *
- * Los puntos MANUALES (Falla de mercancía, Comparativa de precios y Pagos
- * según factura) no traen parser: se declaran a mano desde la pantalla.
+ * Los puntos MANUALES (Falla de mercancía y Pagos según factura) no traen
+ * parser: se declaran a mano desde la pantalla. Comparativa de precios
+ * ANTES era uno de ellos; hoy se importa del cuadro semanal del Dpto. de
+ * Precios (ver `comparativaPreciosDelMatriz`).
  *
  * Todo puro, con el período como parámetro y mensajes de error que dicen
  * QUÉ columna falta y QUÉ reporte hay que exportar — el mismo contrato que
@@ -951,6 +953,184 @@ export function frecuenciaDespachoDelCsv(texto: string, periodo: string): Result
         } · ${cumplen} con al menos ${MINIMO_DESPACHOS} despachos${faltan ? `, ${faltan} por debajo` : ''} → ${porcentaje} %.`
 
   return { pares, evaluados, excluidos, cumplen, porcentaje, resumen }
+}
+
+/* --- COMPARATIVA DE PRECIOS ------------------------------------------------ */
+
+/**
+ * UNA SEMANA del cuadro comparativo: lo que se investigó ese período.
+ * Los porcentajes van ya en ESCALA 0–100 (el archivo los trae como
+ * fracción: `0,387` = `38,7 %`).
+ */
+export interface SemanaComparativa {
+  /** `TOTAL COMP`: productos comparados esa semana. */
+  total: number
+  /** `SKU POR DEBAJO`: los que estuvieron más baratos que el competidor. */
+  debajo: number
+  /** `SEM n %`: la fracción de la semana; null = esa columna vino vacía. */
+  porcentaje: number | null
+}
+
+/** Un departamento del cuadro, con SUS semanas y su % final. */
+export interface FilaComparativa {
+  departamento: string
+  /** Hasta CUATRO semanas, en el orden en que vienen del archivo. */
+  semanas: SemanaComparativa[]
+  /** `TOTAL PORCENTUAL`: la ÚLTIMA columna, en % (null = no la trae). */
+  totalPorcentual: number | null
+}
+
+export interface ResultadoComparativa {
+  /**
+   * EL % DEL PUNTO: el PROMEDIO de la ÚLTIMA columna (`TOTAL PORCENTUAL`)
+   * entre los departamentos del mes del cierre. Las semanas no se
+   * recalculan acá —el cuadro del Dpto. de Precios ya promedió las que
+   * cargó—, que es exactamente lo que se firma.
+   */
+  porcentaje: number | null
+  /** Departamentos del mes que trajo el archivo. */
+  departamentos: number
+  /** De esos, sin `TOTAL PORCENTUAL`: quedan fuera del promedio. */
+  sinTotal: number
+  /** El mes evaluado, como se escribe en el archivo (`NOV-2026`). */
+  mes: string
+  /** Las filas DEL MES, para el desglose por departamento. */
+  filas: FilaComparativa[]
+  /** Una línea para el aviso de la importación y para «sin datos». */
+  resumen: string
+}
+
+/** Los meses del cuadro, en el mismo orden que los escribe el Excel. */
+const MESES_CORTOS = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC']
+
+/** Una celda numérica del cuadro: null si vino vacía o ilegible. */
+function celdaNumero(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null
+  const n = typeof v === 'number' ? v : numeroDe(String(v))
+  return Number.isFinite(n) ? n : null
+}
+
+/**
+ * El número del cuadro en ESCALA 0–100: el archivo guarda fracciones
+ * (`0,5`), pero un archivo ya en porcentaje (`50`) también sirve — sólo
+ * se escala lo que no pasa de 1.
+ */
+function aPorcentaje(v: unknown): number | null {
+  const n = celdaNumero(v)
+  if (n === null) return null
+  return Math.round((Math.abs(n) <= 1 ? n * 100 : n) * 100) / 100
+}
+
+/**
+ * EL PUNTO, de la hoja «COMPARATIVA DE PRECIOS» del Excel de Compras.
+ *
+ * UNA FILA POR DEPARTAMENTO con cuatro bloques de semana (TOTAL COMP,
+ * SKU POR DEBAJO, SEM n %) y, al final, `MES`, `AÑO` y
+ * `TOTAL PORCENTUAL`. Se toman SÓLO las filas del MES DEL CIERRE y el % es
+ * el promedio de esa última columna — la que ya viene calculada con las
+ * semanas que el Dpto. de Precios cargó (si una semana no se cargó, su
+ * % sale vacío y no cuenta).
+ *
+ * El desglose imprime TODAS las columnas de esas filas, como vienen.
+ */
+export function comparativaPreciosDelMatriz(
+  matriz: readonly unknown[][],
+  periodo: string
+): ResultadoComparativa {
+  const [anioTxt, mesTxt] = periodo.split('-')
+  const anio = Number(anioTxt)
+  const mes = MESES_CORTOS[Number(mesTxt) - 1] ?? ''
+  if (!mes || !anio || Number.isNaN(anio)) {
+    throw new Error('Período inválido: se espera como 2026-11.')
+  }
+  const etiquetaMes = `${mes} ${anio}`
+  if (matriz.length < 2) {
+    throw new Error(
+      'El archivo está vacío: exportá el cuadro comparativo de precios (hoja «COMPARATIVA DE PRECIOS»).'
+    )
+  }
+
+  const cabecera = (matriz[0] ?? []).map((c) => String(c ?? '').trim().toLowerCase())
+  const colDepto = indiceColumna(cabecera, 'departamento')
+  const colMes = indiceColumna(cabecera, 'mes')
+  const colAnio = indiceColumna(cabecera, 'año', 'ano')
+  const colTotal = indiceColumna(cabecera, 'total porcentual')
+  const colsSemana = [1, 2, 3, 4].map((n) => indiceColumna(cabecera, `sem ${n} %`))
+  if (colDepto === -1) {
+    throw new Error('El archivo no tiene la columna «Departamento»: usá el cuadro comparativo de precios.')
+  }
+  if (colMes === -1 || colAnio === -1) {
+    throw new Error(
+      'El archivo no tiene las columnas «MES» y «AÑO»: no se sabe de qué mes es cada fila.'
+    )
+  }
+  if (colsSemana.every((c) => c === -1)) {
+    throw new Error('El archivo no tiene ninguna columna «SEM n %»: usá el cuadro comparativo de precios.')
+  }
+
+  const filas: FilaComparativa[] = []
+  let otrasFilas = 0
+  for (let i = 1; i < matriz.length; i++) {
+    const f = matriz[i] ?? []
+    const mesFila = String(f[colMes] ?? '').trim().toUpperCase()
+    const anioFila = Number(f[colAnio])
+    if (mesFila !== mes || anioFila !== anio) {
+      otrasFilas++
+      continue
+    }
+    const departamento = String(f[colDepto] ?? '').trim()
+    if (!departamento) continue
+
+    // Las semanas son las columnas que el archivo TRAE (puede venir con
+    // menos de cuatro); el TOTAL COMP y el SKU POR DEBAJO de cada una
+    // son las dos que están justo antes de su «SEM n %».
+    const semanas: SemanaComparativa[] = []
+    for (const col of colsSemana) {
+      if (col === -1) continue
+      semanas.push({
+        total: (col >= 2 ? celdaNumero(f[col - 2]) : null) ?? 0,
+        debajo: (col >= 1 ? celdaNumero(f[col - 1]) : null) ?? 0,
+        porcentaje: aPorcentaje(f[col])
+      })
+    }
+    filas.push({
+      departamento,
+      semanas,
+      totalPorcentual: colTotal === -1 ? null : aPorcentaje(f[colTotal])
+    })
+  }
+
+  if (filas.length === 0) {
+    throw new Error(
+      `El archivo no trae filas de ${etiquetaMes}${
+        otrasFilas ? ` (trae ${otrasFilas} de otro mes)` : ''
+      }: exportá el cuadro comparativo de precios de ese mes.`
+    )
+  }
+
+  const conTotal = filas.filter((f) => f.totalPorcentual !== null)
+  const promedio =
+    conTotal.length === 0
+      ? null
+      : Math.round(
+          (conTotal.reduce((s, f) => s + (f.totalPorcentual ?? 0), 0) / conTotal.length) * 100
+        ) / 100
+  const sinTotal = filas.length - conTotal.length
+  const resumen =
+    promedio === null
+      ? `El cuadro de ${etiquetaMes} trae ${filas.length} departamentos pero ninguno con «TOTAL PORCENTUAL»: no hay de dónde calcular el punto.`
+      : `Excel importado: ${filas.length} departamentos de ${etiquetaMes}${
+          sinTotal ? ` (${sinTotal} sin % total, fuera del promedio)` : ''
+        } · promedio de la última columna → ${promedio} %.`
+
+  return {
+    porcentaje: promedio,
+    departamentos: filas.length,
+    sinTotal,
+    mes: `${mes}-${anio}`,
+    filas,
+    resumen
+  }
 }
 
 /* --- LA CONFIG GUARDADA DEL PUNTO (columna `config`) ----------------------- */

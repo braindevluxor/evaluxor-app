@@ -23,6 +23,7 @@ import {
   resumenDeCompradores,
   UMBRAL_DEPARTAMENTOS_POR_SUCURSAL,
   type FilaObjetivos,
+  type ResultadoComparativa,
   type ResultadoFrecuencia,
   type ResultadoMetasSucursales,
   type ResultadoObjetivos,
@@ -840,6 +841,120 @@ export function DistribucionPorComprador({
         más los trabajadores <b>asignados a mano</b> en Config → Bonos— y también acepta texto escrito
         a mano. Los chips de arriba dicen cuántos departamentos lleva cada uno; «Sin asignar» en rojo es
         lo que falta antes de cerrar.
+      </p>
+    </>
+  )
+}
+
+
+/**
+ * COMPARATIVA DE PRECIOS: TODAS las columnas del cuadro del Dpto. de
+ * Precios, una fila por departamento — los bloques de semana (comparados,
+ * cuántos estuvieron más baratos y su %) y el TOTAL PORCENTUAL, que es el
+ * que alimenta el punto (el promedio de esa última columna).
+ */
+export function DetalleComparativa({ r, creado }: { r: ResultadoComparativa; creado: string }) {
+  /** Las semanas que el archivo trae (puede venir con menos de cuatro). */
+  const porSemana = Math.max(1, ...r.filas.map((f) => f.semanas.length))
+  const pct = (n: number | null) =>
+    n === null ? '—' : `${n.toLocaleString('es-VE', { maximumFractionDigits: 2 })}%`
+  const num = (n: number) => n.toLocaleString('es-VE', { maximumFractionDigits: 2 })
+  /** El promedio de la semana entre los departamentos que la traen. */
+  const promSemana = (k: number): number | null => {
+    const valores = r.filas
+      .map((f) => f.semanas[k]?.porcentaje)
+      .filter((v): v is number => typeof v === 'number')
+    if (valores.length === 0) return null
+    return Math.round((valores.reduce((a, b) => a + b, 0) / valores.length) * 100) / 100
+  }
+
+  return (
+    <>
+      <Titulo creado={creado}>Comparativa por departamento · {r.mes}</Titulo>
+      <div className="-mx-1 overflow-x-auto px-1">
+        <table className="w-full min-w-[780px] text-xs">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+              <th rowSpan={2} className="py-1 pr-4 align-bottom">
+                Departamento
+              </th>
+              {Array.from({ length: porSemana }, (_, k) => (
+                <th key={k} colSpan={3} className="py-1 pr-4 text-center align-bottom">
+                  Semana {k + 1}
+                </th>
+              ))}
+              <th rowSpan={2} className="py-1 pr-4 text-right align-bottom">
+                Total %
+              </th>
+            </tr>
+            <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+              {Array.from({ length: porSemana }, (_, k) => (
+                <Fragment key={k}>
+                  <th className="py-1 pr-2 text-right">Comp.</th>
+                  <th className="py-1 pr-2 text-right">Debajo</th>
+                  <th className="py-1 pr-4 text-right">%</th>
+                </Fragment>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {/* EL PROMEDIO: los MISMOS números de la fila del punto. */}
+            <tr className="border-b-2 border-slate-300">
+              <td className="py-1.5 pr-4 font-black text-slate-900">Promedio del mes</td>
+              {Array.from({ length: porSemana }, (_, k) => (
+                <Fragment key={k}>
+                  <td />
+                  <td />
+                  <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                    {pct(promSemana(k))}
+                  </td>
+                </Fragment>
+              ))}
+              <td className="py-1.5 pr-4 text-right font-black tabular-nums text-slate-900">
+                {pct(r.porcentaje)}
+              </td>
+            </tr>
+            {r.filas.map((f) => (
+              <tr key={f.departamento} className="border-t border-slate-100">
+                <td className="py-1.5 pr-4 font-semibold text-slate-700">{f.departamento}</td>
+                {Array.from({ length: porSemana }, (_, k) => {
+                  const s = f.semanas[k]
+                  return (
+                    <Fragment key={k}>
+                      <td className="py-1.5 pr-2 text-right tabular-nums text-slate-600">
+                        {s ? num(s.total) : '—'}
+                      </td>
+                      <td className="py-1.5 pr-2 text-right tabular-nums text-slate-600">
+                        {s ? num(s.debajo) : '—'}
+                      </td>
+                      <td className="py-1.5 pr-4 text-right font-semibold tabular-nums text-slate-800">
+                        {s ? pct(s.porcentaje) : '—'}
+                      </td>
+                    </Fragment>
+                  )
+                })}
+                <td
+                  className={cn(
+                    'py-1.5 pr-4 text-right font-bold tabular-nums',
+                    f.totalPorcentual === null
+                      ? 'text-slate-400'
+                      : f.totalPorcentual >= 40
+                        ? 'text-emerald-600'
+                        : 'text-red-600'
+                  )}
+                >
+                  {pct(f.totalPorcentual)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+        <b>Total %</b> es la última columna del cuadro —la que promedia las semanas que cargó el
+        Dpto. de Precios— y de ahí sale el <b>promedio del mes</b>, que es el % del punto. Un
+        departamento en <b>verde</b> llegó al 40 % de productos más económicos que el competidor;
+        en rojo, no llegó.
       </p>
     </>
   )

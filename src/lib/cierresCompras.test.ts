@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { devolucionesCentroDelDepartamentoCsv } from './cierresCsv'
 import {
   bandasDeConfig,
+  comparativaPreciosDelMatriz,
   compradoresDeConfig,
   evaluarObjetivos,
   evaluarRentabilidad,
@@ -1061,5 +1062,91 @@ describe('cierres de Compras · dónde vive', () => {
     )
     expect(rentabilidad).not.toContain('CampoComprador')
     expect(rentabilidad).not.toContain('>Comprador</th>')
+  })
+})
+
+describe('comparativaPreciosDelMatriz · el cuadro del Dpto. de Precios', () => {
+  /** La cabecera REAL de la hoja (16 columnas). */
+  const CAB = [
+    'DEPARTAMENTO',
+    'TOTAL COMP',
+    'SKU POR DEBAJO',
+    'SEM 1 %',
+    'TOTAL COMP',
+    'SKU POR DEBAJO',
+    'SEM 2 %',
+    'TOTAL COMP',
+    'SKU POR DEBAJO',
+    'SEM 3 %',
+    'TOTAL COMP',
+    'SKU POR DEBAJO',
+    'SEM 4 %',
+    'MES',
+    'AÑO',
+    'TOTAL PORCENTUAL'
+  ]
+
+  it('toma sólo las filas del MES y promedia la ÚLTIMA columna', () => {
+    const matriz = [
+      CAB,
+      ['CESTA BASICA', 46, 12, 0.26, 46, 20, 0.43, 48, 17, 0.35, 48, 24, 0.5, 'NOV', 2026, 0.3875],
+      ['CARNICERIA', 18, 6, 0.33, 18, 4, 0.22, 18, 12, 0.67, 18, 10, 0.55, 'NOV', 2026, 0.4425],
+      // Sin TOTAL PORCENTUAL: queda fuera del promedio, pero se cuenta.
+      ['LIMPIEZA', 7, 3, 0.42, 7, 4, 0.57, 7, 4, 0.57, 7, 5, 0.71, 'NOV', 2026, null],
+      // OTRO MES: no entra.
+      ['PAPELERIA', 7, 3, 0.42, 7, 4, 0.57, 7, 4, 0.57, 7, 5, 0.71, 'OCT', 2026, 0.57]
+    ]
+    const r = comparativaPreciosDelMatriz(matriz, '2026-11')
+    // (38,75 + 44,25) / 2 = 41,5 — la de LIMPIEZA no cuenta.
+    expect(r.porcentaje).toBe(41.5)
+    expect(r.departamentos).toBe(3)
+    expect(r.sinTotal).toBe(1)
+    expect(r.mes).toBe('NOV-2026')
+    expect(r.filas.map((f) => f.departamento)).toEqual(['CESTA BASICA', 'CARNICERIA', 'LIMPIEZA'])
+    // Y TODAS las columnas quedan para el desglose, en %.
+    expect(r.filas[0].semanas).toEqual([
+      { total: 46, debajo: 12, porcentaje: 26 },
+      { total: 46, debajo: 20, porcentaje: 43 },
+      { total: 48, debajo: 17, porcentaje: 35 },
+      { total: 48, debajo: 24, porcentaje: 50 }
+    ])
+    expect(r.filas[0].totalPorcentual).toBe(38.75)
+    expect(r.filas[2].totalPorcentual).toBeNull()
+    expect(r.resumen).toContain('3 departamentos de NOV 2026')
+    expect(r.resumen).toContain('1 sin % total')
+    expect(r.resumen).toContain('41.5 %')
+  })
+
+  it('si el archivo no trae el mes del cierre, corta con el nombre del mes', () => {
+    const matriz = [
+      CAB,
+      ['PAPELERIA', 7, 3, 0.42, 7, 4, 0.57, 7, 4, 0.57, 7, 5, 0.71, 'OCT', 2026, 0.57]
+    ]
+    expect(() => comparativaPreciosDelMatriz(matriz, '2026-11')).toThrow(/NOV 2026/)
+    expect(() => comparativaPreciosDelMatriz(matriz, '2026-11')).toThrow(/otro mes/)
+  })
+
+  it('con la columna «SEM 4 %» ausente se quedan las tres que haya', () => {
+    // La cabecera sin el bloque COMPLETO de la semana 4 (su %, su total
+    // y su «SKU por debajo»): quedan tres semanas.
+    const sin4 = [...CAB.slice(0, 10), ...CAB.slice(13)]
+    const r = comparativaPreciosDelMatriz(
+      [
+        sin4,
+        ['CESTA BASICA', 46, 12, 0.26, 46, 20, 0.43, 48, 17, 0.35, 'NOV', 2026, 0.3467]
+      ],
+      '2026-11'
+    )
+    expect(r.filas[0].semanas).toHaveLength(3)
+    expect(r.porcentaje).toBe(34.67)
+  })
+
+  it('los errores dicen qué falta y qué reporte hay que exportar', () => {
+    expect(() => comparativaPreciosDelMatriz([], '2026-11')).toThrow(/hoja «COMPARATIVA DE PRECIOS»/)
+    // Dos filas para que llegue a mirar la cabecera (con una sólo avisa
+    // que el archivo está vacío)…
+    expect(() => comparativaPreciosDelMatriz([['OTRA'], ['X']], '2026-11')).toThrow(/Departamento/)
+    // …y sólo cabecera, sin datos.
+    expect(() => comparativaPreciosDelMatriz([CAB], '2026-11')).toThrow(/vacío/)
   })
 })

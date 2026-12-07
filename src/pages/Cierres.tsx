@@ -25,6 +25,7 @@ import {
 } from '../lib/cierresCsv'
 import {
   bandasDeConfig,
+  comparativaPreciosDelMatriz,
   compradoresDeConfig,
   evaluarObjetivos,
   evaluarRentabilidad,
@@ -45,6 +46,7 @@ import {
   llaveDeDepartamento,
   type BandaRentabilidad,
   type PonderacionVentas,
+  type ResultadoComparativa,
   type ResultadoFrecuencia,
   type ResultadoMetasSucursales,
   type ResultadoObjetivos,
@@ -117,6 +119,7 @@ import {
 import { sucursalesPublicas } from '../lib/data/menuSucursal'
 import { matrizPorSucursal } from '../lib/pdf/cierrePorSucursal'
 import {
+  DetalleComparativa,
   DetalleFrecuencia,
   DetalleMetasPorTienda,
   DetalleObjetivos,
@@ -236,6 +239,11 @@ const CLAVES_IMPORTABLES = [
   'frecuencia_despacho',
   'oc_abiertas',
   'oc_no_programadas',
+  // COMPRAS · COMPARATIVA DE PRECIOS: el cuadro semanal del Dpto. de
+  // Precios (Excel con varias hojas) — se lee la hoja «COMPARATIVA DE
+  // PRECIOS» y el % es el promedio de su ÚLTIMA columna en el mes del
+  // cierre; TODAS las columnas se muestran en el desglose.
+  'comparativa_precios',
   // MERCADEO: Delivery, con un Excel de una fila por sucursal (META y lo
   // entregado del mes). Los otros nueve puntos se declaran con un
   // formulario, no importando (ver `GRUPOS_FORMULARIO`). IMPORTADOS: la
@@ -260,8 +268,21 @@ const CLAVES_IMPORTABLES = [
  */
 const CLAVES_API = ['permisos_vigencia', 'rotacion_personal', 'ausentismo', 'cobertura_plantilla'] as const
 
-/** Los puntos cuyo archivo es un `.xlsx` (Delivery y las dos de OC). */
-const CLAVES_EXCEL = ['delivery', 'delivery_red', 'oc_abiertas', 'oc_no_programadas'] as const
+/** Los puntos cuyo archivo es un `.xlsx` (Delivery, las dos de OC y la comparativa). */
+const CLAVES_EXCEL = [
+  'delivery',
+  'delivery_red',
+  'oc_abiertas',
+  'oc_no_programadas',
+  'comparativa_precios'
+] as const
+
+/**
+ * La HOJA de la comparativa dentro del Excel de Compras: el archivo trae
+ * diez (PASOS PARA EVALUAR, BD, VENTAS, CONSOLIDADO…) y la que importa
+ * ésta. Se pide por nombre —la primera con datos es de relleno.
+ */
+const HOJA_COMPARATIVA = 'COMPARATIVA DE PRECIOS'
 
 
 /** ¿Este punto se importa de un Excel y no de un CSV? */
@@ -476,6 +497,8 @@ function tituloDeImportacion(clave: string): string {
     case 'saldos_negativos':
     case 'rotacion_importados':
       return 'Importar el Reporte de disponibilidad de inventario (1 o varias partes)'
+    case 'comparativa_precios':
+      return 'Importar el Excel de Comparativa de precios (hoja «COMPARATIVA DE PRECIOS»)'
     case 'cronograma_despachos':
       return 'Importar el CSV de Pedidos y despachos desde almacén'
     case 'rentabilidad_deptos':
@@ -519,6 +542,9 @@ type Importado =
   // tienda sobre los archivos de Compras — el panel lo arma la misma
   // función que da el %, así que lo que se muestra es lo que se declara.
   | { tipo: 'metas'; r: ResultadoMetasSucursales; nombre: string; ruta: string; creado: string }
+  // COMPRAS · Comparativa de precios: el cuadro semanal del Dpto. de
+  // Precios, con TODAS sus columnas para el desglose.
+  | { tipo: 'comparativa'; r: ResultadoComparativa; nombre: string; ruta: string; creado: string }
 
 /**
  * El resultado de importar o restaurar un CSV de cierre: la MISMA cadena de
@@ -591,6 +617,7 @@ function avisoDeSinDatos(imp: Importado): string {
   if (imp.tipo === 'frecuencia') return imp.r.resumen
   if (imp.tipo === 'oc') return imp.r.resumen
   if (imp.tipo === 'metas') return imp.r.resumen
+  if (imp.tipo === 'comparativa') return imp.r.resumen
   if (imp.tipo === 'devoluciones') return 'El archivo no trae devoluciones: no hay de dónde calcular el punto.'
   if (imp.tipo === 'transferencias') return 'El archivo no trae transferencias: no hay de dónde calcular el punto.'
   if (imp.tipo === 'rotacion') {
@@ -613,6 +640,7 @@ function resumenDeImportacion(imp: Importado): string {
   if (imp.tipo === 'frecuencia') return imp.r.resumen
   if (imp.tipo === 'oc') return imp.r.resumen
   if (imp.tipo === 'metas') return imp.r.resumen
+  if (imp.tipo === 'comparativa') return imp.r.resumen
   if (imp.tipo === 'saldos') {
     const d = imp.r.rezagados === 0 ? 'ninguno con más de 3 días' : `${imp.r.rezagados} con más de 3 días`
     return `CSV importado: ${imp.r.negativos} negativos · ${imp.r.conFecha} con fecha (${imp.r.sinFecha} sin fecha, fuera del cálculo) · ${d} → ${imp.r.porcentaje} %.`
@@ -827,12 +855,23 @@ function ImportacionMasiva({
     const cierre = await cierreAbiertoDe(destino)
     let imp: Importado
     if (esExcelClave(ind.clave)) {
-      const matriz = await leerMatrizXlsx(archivo)
+      // La comparativa viene en un Excel con VARIAS hojas: se pide la SUYA.
+      const matriz =
+        ind.clave === 'comparativa_precios'
+          ? await leerMatrizXlsx(archivo, HOJA_COMPARATIVA)
+          : await leerMatrizXlsx(archivo)
       if (ind.clave === 'delivery' || ind.clave === 'delivery_red') {
         // DELIVERY: el mismo Excel de Mercadeo y de Red de sucursales.
         const r = deliveryDelMatriz(matriz)
         if (r.porcentaje === null) return { ok: false, aviso: r.resumen }
         imp = { tipo: 'th', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
+      } else if (ind.clave === 'comparativa_precios') {
+        // COMPARATIVA DE PRECIOS: el % es el promedio de la ÚLTIMA
+        // columna del mes del cierre; TODAS las columnas quedan para el
+        // desglose.
+        const r = comparativaPreciosDelMatriz(matriz, periodo)
+        if (r.porcentaje === null) return { ok: false, aviso: r.resumen }
+        imp = { tipo: 'comparativa', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
       } else {
         // ÓRDENES DE COMPRA: el cruce usa «Frecuencia de despacho» del
         // MISMO destino (la tanda lo carga primero).
@@ -1546,6 +1585,25 @@ export function CierresPage() {
             await restaurarObjetivos()
             return
           }
+          // COMPARATIVA DE PRECIOS: el Excel con varias hojas se guarda
+          // entero y acá se vuelve a leer LA SUYA (la primera es de relleno).
+          if (clave === 'comparativa_precios') {
+            const archivo = await leerCsvCierros(periodo, departamento, clave)
+            if (!archivo) return
+            const r = comparativaPreciosDelMatriz(
+              await leerMatrizXlsx(archivo.blob, HOJA_COMPARATIVA),
+              periodo
+            )
+            if (r.porcentaje === null) return
+            mapa[clave] = {
+              tipo: 'comparativa',
+              r,
+              nombre: archivo.nombre,
+              ruta: archivo.ruta,
+              creado: fechaLocalDe(archivo.creado)
+            }
+            return
+          }
           if (clave === 'delivery' || clave === 'delivery_red') {
             const archivo = await leerCsvCierros(periodo, departamento, clave)
             if (!archivo || !/\.xlsx$/i.test(archivo.nombre)) return
@@ -2019,7 +2077,11 @@ export function CierresPage() {
         ? elegidos[0]
         : await combinarPartes(elegidos)
       if (esExcelClave(indicador.clave)) {
-        const matriz = await leerMatrizXlsx(archivo)
+        // La comparativa viene en un Excel con VARIAS hojas: se pide la SUYA.
+        const matriz =
+          indicador.clave === 'comparativa_precios'
+            ? await leerMatrizXlsx(archivo, HOJA_COMPARATIVA)
+            : await leerMatrizXlsx(archivo)
         if (indicador.clave === 'delivery' || indicador.clave === 'delivery_red') {
           // DELIVERY: una fila por sucursal, sin ningún otro cruce.
           const r = deliveryDelMatriz(matriz)
@@ -2030,6 +2092,16 @@ export function CierresPage() {
           // tipo 'th': MISMA forma de resultado (total/cumplen/filas) y
           // MISMO panel de desglose que los puntos de Talento Humano.
           imp = { tipo: 'th', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
+        } else if (indicador.clave === 'comparativa_precios') {
+          // COMPARATIVA DE PRECIOS: el % es el promedio de la ÚLTIMA
+          // columna del mes del cierre; TODAS las columnas quedan para el
+          // desglose.
+          const r = comparativaPreciosDelMatriz(matriz, periodo)
+          if (r.porcentaje === null) {
+            avisar(r.resumen, 'aviso')
+            return
+          }
+          imp = { tipo: 'comparativa', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
         } else {
           // ÓRDENES DE COMPRA: EL CRUCE con el reporte de despachos que
           // ya está guardado en `frecuencia_despacho`.
@@ -3472,6 +3544,15 @@ export function CierresPage() {
                                     <b className="font-bold text-slate-700">{imp.r.cumplen}</b> de{' '}
                                     {imp.r.sucursales} tiendas cumplen · {fechaCorta(imp.creado)}
                                   </>
+                                ) : imp.tipo === 'comparativa' ? (
+                                  <>
+                                    <b className="font-bold text-slate-700">
+                                      {imp.r.porcentaje?.toLocaleString('es-VE', { maximumFractionDigits: 2 }) ?? '—'}
+                                      %
+                                    </b>{' '}
+                                    promedio de {imp.r.departamentos} departamentos · {imp.r.mes} ·{' '}
+                                    {fechaCorta(imp.creado)}
+                                  </>
                                 ) : (
                                   <>
                                     <b className="font-bold text-slate-700">{imp.r.faltas}</b> de{' '}
@@ -3865,7 +3946,8 @@ export function CierresPage() {
                             imp.tipo === 'objetivos' ||
                             imp.tipo === 'frecuencia' ||
                             imp.tipo === 'oc' ||
-                            imp.tipo === 'metas' ? null : (
+                            imp.tipo === 'metas' ||
+                            imp.tipo === 'comparativa' ? null : (
                               <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                                 {imp.tipo === 'saldos' || imp.tipo === 'rotacion'
                                   ? `Desglose por localización · ${fechaCorta(imp.creado)}`
@@ -3899,6 +3981,8 @@ export function CierresPage() {
                               />
                             ) : imp.tipo === 'metas' ? (
                               <DetalleMetasPorTienda r={imp.r} creado={fechaCorta(imp.creado)} />
+                            ) : imp.tipo === 'comparativa' ? (
+                              <DetalleComparativa r={imp.r} creado={fechaCorta(imp.creado)} />
                             ) : imp.tipo === 'saldos' ? (
                               <>
                             <div className="-mx-1 overflow-x-auto px-1">
