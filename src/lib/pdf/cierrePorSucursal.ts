@@ -16,6 +16,7 @@ import {
   type Geometria
 } from './composicion'
 import { GRIS, ROJO, VERDE, type RGB } from './graficos'
+import { canonica, llaveSucursal as llaveNombre } from '../sucursalesNombres'
 
 /**
  * EL CIERRE, POR SUCURSAL — la página que sigue al consolidado.
@@ -84,60 +85,6 @@ export interface EntradaMatriz {
   delivery: ResultadoTH | null
   /** El catálogo de sucursales, para que aparezcan todas. */
   sucursales: readonly string[]
-}
-
-/** `Acacías` / `ACACIAS` / `La Mora. ` → la misma llave para cruzar. */
-export function llaveNombre(texto: string): string {
-  return texto
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    // La puntuación que a veces pega el export («La Mora.»): no es parte
-    // del nombre de la tienda.
-    .replace(/[.,;:'"()]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    // El artículo no cambia de qué tienda se habla: «Las Acacias» es
-    // «ACACIAS» y «El Bosque» es «BOSQUE» — el mismo export en mayúsculas
-    // y sin artículo.
-    .replace(/^(el|la|los|las)\s+/, '')
-}
-
-/**
- * ALIAS: un nombre con el que OTRA fuente llama a una tienda ya conocida.
- *
- * Van en llaves normalizadas (`llaveNombre`) y a mano porque eran
- * AMBIGUOS para el cruce por contenido: «IPSFA» cabe en las dos tiendas
- * IPSFA del catálogo y «BQTO» no está contenido en ninguna.
- *
- * Decididos con el equipo:
- *  · `BQTO` (abreviatura del Excel de delivery) es IPSFA Barquisimeto;
- *  · `IPSFA` (como viene en el CSV de metas) es IPSFA Maracay.
- */
-const ALIAS_SUCURSALES: Record<string, string> = {
-  bqto: 'ipsfa barquisimeto',
-  ipsfa: 'ipsfa maracay'
-}
-
-/**
- * LA LLAVE CANÓNICA contra el CATÁLOGO DE SUCURSALES: los oficiales son
- * los del catálogo y las demás fuentes los traen recortados o en otro
- * formato («ACACIAS», «BQTO», «EUROMAXX»).
- *
- * Con el oficial directo no hay nada que resolver; después manda el ALIAS
- * (lo que era ambiguo, resuelto a mano) y recién después se busca por
- * CONTENIDO —«acacias» está dentro de «las acacias»— y sólo se acepta con
- * UN ÚNICO candidato: con dos no se mezcla nada. Una fila de más es
- * preferible a sumarle los números de una tienda a otra.
- */
-function canonica(llave: string, oficiales: readonly string[]): string {
-  if (!llave) return llave
-  if (oficiales.includes(llave)) return llave
-  const alias = ALIAS_SUCURSALES[llave]
-  if (alias) return oficiales.includes(alias) ? alias : llave
-  if (llave.length < 4) return llave
-  const candidatos = oficiales.filter((o) => o.includes(llave) || llave.includes(o))
-  return candidatos.length === 1 ? candidatos[0] : llave
 }
 
 /** La fuente de una columna, según lo que el punto trae. */

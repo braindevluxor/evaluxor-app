@@ -437,6 +437,64 @@ describe('metasSucursalesDelCsv · la regla por tienda', () => {
     expect(r2.porcentaje).toBe(0)
     expect(r2.departamentosCumplen).toBe(0)
   })
+
+  it('los nombres RÓTULOS del reporte de ventas cruzan con los de metas', () => {
+    // El formato REAL: número, cadena y la tienda entre paréntesis — sin
+    // esto, «(Mora)» no cruzaba con «LA MORA» ni «(Sta. Rita)» con
+    // «SANTA RITA», y esas tiendas entraban al cálculo con VENTA CERO.
+    const ventas = [
+      'Departamento;Localización;Ventas',
+      'CESTA BASICA;006 Supermercados Luxor C.A.(Mora);150',
+      'CESTA BASICA;003 Supermercados Luxor, C.A. (Sta. Rita);120',
+      'CESTA BASICA;008 Supermercados Luxor, C.A (Villas);90'
+    ].join('\n')
+    const metas = [
+      'Departamento;Sucursal;Meta',
+      'CESTA BASICA;LA MORA;100',
+      'CESTA BASICA;SANTA RITA;100',
+      'CESTA BASICA;VILLAS DE ARAGUA;100'
+    ].join('\n')
+
+    const r = metasSucursalesDelCsv(ventas, metas)
+
+    // Las TRES cruzaron: ninguna quedó con venta 0 (VILLAS no CUMPLE —
+    // 90 < 100—, pero su venta SÍ se le asignó).
+    expect(r.departamentos).toBe(3)
+    expect(r.departamentosCumplen).toBe(2)
+    const p = new Map(r.tiendas.map((t) => [t.sucursal, t]))
+    expect(p.get('LA MORA')?.cumple).toBe(1)
+    expect(p.get('SANTA RITA')?.cumple).toBe(1)
+    expect(p.get('VILLAS DE ARAGUA')?.cumple).toBe(0)
+    expect(p.get('VILLAS DE ARAGUA')?.detalle[0]).toMatchObject({ ventas: 90, meta: 100 })
+    expect(r.sinMeta).toBe(0)
+  })
+
+  it('la tienda que VENDIÓ pero no tiene meta se muestra, sin entrar al cálculo', () => {
+    const ventas = [
+      'Departamento;Localización;Ventas',
+      'CESTA BASICA;005 Supermercados Luxor, C.A (San Diego);150',
+      'CESTA BASICA;001 Supermercados Luxor C.A. (Acacias);150'
+    ].join('\n')
+    const metas = ['Departamento;Sucursal;Meta', 'CESTA BASICA;ACACIAS;100'].join('\n')
+
+    const r = metasSucursalesDelCsv(ventas, metas)
+
+    // El % sólo mira las que tienen meta: San Diego no lo mueve.
+    expect(r.sucursales).toBe(1)
+    expect(r.departamentos).toBe(1)
+    expect(r.departamentosCumplen).toBe(1)
+    expect(r.porcentaje).toBe(100)
+    // …pero APARECE al final del desglose, marcada y sin nada que juzgar.
+    expect(r.sinMeta).toBe(1)
+    const ultima = r.tiendas[r.tiendas.length - 1]
+    expect(ultima).toMatchObject({
+      sucursal: '005 Supermercados Luxor, C.A (San Diego)',
+      sinMeta: true,
+      departamentos: 0,
+      detalle: []
+    })
+    expect(r.resumen).toContain('1 con ventas y sin meta')
+  })
 })
 
 /* --- OBJETIVOS EN LAS VENTAS ----------------------------------------------- */

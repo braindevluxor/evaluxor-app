@@ -18,6 +18,7 @@
  */
 
 import { finDePeriodo, isoDe, numeroDe } from './cierresCsv'
+import { canonica, nucleoSucursal } from './sucursalesNombres'
 
 /* --- RENTABILIDAD ---------------------------------------------------------- */
 
@@ -643,6 +644,12 @@ export interface TiendaMetas {
   cumpleUmbral: boolean
   /** El DESGLOSE de la tienda: sus departamentos con venta y meta. */
   detalle: DeptoDeTienda[]
+  /**
+   * VENDIÓ pero el archivo de metas NO la trae: se muestra aparte en el
+   * desglose con «Sin meta», y NO entra ni al numerador ni al
+   * denominador del % — sin meta no hay de qué juzgarla.
+   */
+  sinMeta?: boolean
 }
 
 export interface ResultadoMetasSucursales {
@@ -656,6 +663,8 @@ export interface ResultadoMetasSucursales {
   departamentos: number
   /** De esos, los que llegaron a su meta. */
   departamentosCumplen: number
+  /** Tiendas que VENDIERON pero el archivo de metas no trae (fuera del %). */
+  sinMeta: number
   /** Una fila por tienda: las que cumplen primero y después por % desc. */
   tiendas: TiendaMetas[]
   /** El aviso para `avisar()` y el pie del desglose. */
@@ -738,12 +747,20 @@ export function metasSucursalesDelCsv(
   )
   const metas = mapaSucursalDepartamento(metasTexto, ['Meta', 'Objetivo'], 'el archivo de metas por departamento')
 
+  // LOS OFICIALES SON LOS DEL ARCHIVO DE METAS: contra ellos se canoniza
+  // cada nombre de VENTAS, que viene con el rótulo del sistema
+  // (`003 Supermercados Luxor, C.A. (Sta. Rita)` → `sta. rita` →
+  // alias → `santa rita`; `(Mora)` → `mora` → contenido → `la mora`).
+  // Sin esto, tiendas que sí vendieron entraban al cálculo con venta 0.
+  const oficiales = [...new Set(metas.map((m) => nucleoSucursal(m.sucursal)))]
+  const canon = (nombre: string) => canonica(nucleoSucursal(nombre), oficiales)
+
   // Índices de ventas: el par exacto y, por departamento, las tiendas para
   // el cruce por contenido.
   const ventasPorPar = new Map<string, number>()
   const ventasPorDep = new Map<string, { suc: string; valor: number }[]>()
   for (const f of ventas) {
-    const suc = llaveDe(f.sucursal)
+    const suc = canon(f.sucursal)
     ventasPorPar.set(`${suc}|${llaveDe(f.departamento)}`, f.valor)
     const lista = ventasPorDep.get(llaveDe(f.departamento)) ?? []
     lista.push({ suc, valor: f.valor })
@@ -751,7 +768,7 @@ export function metasSucursalesDelCsv(
   }
   /** Las ventas de un par; 0 = no llegó (o la tienda no figura). */
   const ventasDe = (f: { sucursal: string; departamento: string }): number => {
-    const suc = llaveDe(f.sucursal)
+    const suc = canon(f.sucursal)
     const dep = llaveDe(f.departamento)
     const exacto = ventasPorPar.get(`${suc}|${dep}`)
     if (exacto !== undefined) return exacto
@@ -801,14 +818,50 @@ export function metasSucursalesDelCsv(
       b.cumple / b.departamentos - a.cumple / a.departamentos ||
       a.sucursal.localeCompare(b.sucursal, 'es')
   )
+
+  // LAS QUE VENDIERON PERO NO TIENEN META: se muestran DESPUÉS de las
+  // evaluables y marcadas, sin entrar al cálculo — una tienda sin meta no
+  // se puede juzgar, pero tampoco tiene que desaparecer del panel.
+  const conMeta = new Set(
+    metas.filter((m) => m.valor > 0).map((m) => canon(m.sucursal))
+  )
+  const sinMeta = new Map<string, string>()
+  for (const f of ventas) {
+    const suc = canon(f.sucursal)
+    if (!suc || !(f.valor > 0) || conMeta.has(suc) || sinMeta.has(suc)) continue
+    sinMeta.set(suc, f.sucursal)
+  }
+  for (const nombre of sinMeta.values()) {
+    tiendas.push({
+      sucursal: nombre,
+      departamentos: 0,
+      cumple: 0,
+      cumpleUmbral: false,
+      detalle: [],
+      sinMeta: true
+    })
+  }
+
   const cumplen = tiendas.filter((t) => t.cumpleUmbral).length
   const porcentaje = sucursales === 0 ? null : Math.round((cumplen / sucursales) * 10000) / 100
+  const notaSinMeta = sinMeta.size
+    ? ` · ${sinMeta.size} con ventas y sin meta en el archivo, fuera del cálculo`
+    : ''
   const resumen =
     porcentaje === null
       ? 'Los archivos de Compras no traen metas por tienda: importá ventas y metas en «Objetivos en las ventas» de Compras y volvé a cargar este cierre.'
-      : `Metas por tienda: ${cumplen} de ${sucursales} sucursales cumplen (≥${umbral} % de sus departamentos) · ${departamentosCumplen} de ${departamentos} pares tienda-departamento llegaron a su meta → ${porcentaje} %.`
+      : `Metas por tienda: ${cumplen} de ${sucursales} sucursales cumplen (≥${umbral} % de sus departamentos) · ${departamentosCumplen} de ${departamentos} pares tienda-departamento llegaron a su meta${notaSinMeta} → ${porcentaje} %.`
 
-  return { porcentaje, sucursales, cumplen, departamentos, departamentosCumplen, tiendas, resumen }
+  return {
+    porcentaje,
+    sucursales,
+    cumplen,
+    departamentos,
+    departamentosCumplen,
+    sinMeta: sinMeta.size,
+    tiendas,
+    resumen
+  }
 }
 
 /* --- FRECUENCIA DE DESPACHO ------------------------------------------------ */

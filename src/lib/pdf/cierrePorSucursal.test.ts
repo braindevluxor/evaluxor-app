@@ -84,6 +84,7 @@ function metasTiendas(
     cumplen: tiendas.filter((t) => t.cumpleUmbral).length,
     departamentos: tiendas.reduce((s, t) => s + t.departamentos, 0),
     departamentosCumplen: tiendas.reduce((s, t) => s + t.cumple, 0),
+    sinMeta: 0,
     tiendas: tiendas.map((t) => ({ ...t, detalle: [] })),
     resumen: ''
   }

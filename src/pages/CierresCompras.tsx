@@ -468,37 +468,42 @@ export function DetalleMetasPorTienda({
                 <tr className="border-t border-slate-100">
                   <td className="py-1.5 pr-4">
                     <span className="font-semibold text-slate-700">{t.sucursal}</span>
-                    {/* EL DESPLEGABLE: cada sucursal abre SUS
-                        departamentos con su venta y su meta — el usuario
-                        necesita ver, tienda por tienda, cuál llegó y cuál
-                        no. El mismo modelo de «Detalles» del resto. */}
-                    <button
-                      type="button"
-                      onClick={() => setAbierta((a) => (a === t.sucursal ? null : t.sucursal))}
-                      aria-expanded={abierta === t.sucursal}
-                      aria-label={`Ver los departamentos de ${t.sucursal}`}
-                      title="Ver los departamentos de la sucursal"
-                      className="ml-2 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-primary-700 transition-colors hover:bg-primary-100"
-                    >
-                      <ChevronDown
-                        className={cn('h-3.5 w-3.5 transition-transform', abierta === t.sucursal && 'rotate-180')}
-                      />
-                      Departamentos
-                    </button>
+                    {/* VENDIÓ PERO NO TIENE META: la tienda existe en el
+                        archivo de ventas y no en el de metas — se muestra
+                        con su aviso y sin nada que juzgar. */}
+                    {t.sinMeta ? (
+                      <Badge color={0}>Sin meta en el archivo</Badge>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setAbierta((a) => (a === t.sucursal ? null : t.sucursal))}
+                        aria-expanded={abierta === t.sucursal}
+                        aria-label={`Ver los departamentos de ${t.sucursal}`}
+                        title="Ver los departamentos de la sucursal"
+                        className="ml-2 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-primary-700 transition-colors hover:bg-primary-100"
+                      >
+                        <ChevronDown
+                          className={cn('h-3.5 w-3.5 transition-transform', abierta === t.sucursal && 'rotate-180')}
+                        />
+                        Departamentos
+                      </button>
+                    )}
                   </td>
                   <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
-                    {t.cumple} de {t.departamentos}
+                    {t.sinMeta ? '—' : `${t.cumple} de ${t.departamentos}`}
                   </td>
                   <td
                     className={cn(
                       'py-1.5 pr-4 text-right font-bold tabular-nums',
-                      t.cumpleUmbral ? 'text-emerald-600' : 'text-red-600'
+                      t.sinMeta ? 'text-slate-400' : t.cumpleUmbral ? 'text-emerald-600' : 'text-red-600'
                     )}
                   >
                     {pctDe(t)}
                   </td>
                   <td className="py-1.5 text-right">
-                    {t.cumpleUmbral ? (
+                    {t.sinMeta ? (
+                      <Badge color={0}>Sin meta</Badge>
+                    ) : t.cumpleUmbral ? (
                       <Badge color={2}>Cumple</Badge>
                     ) : (
                       <Badge color={4}>No cumple</Badge>
