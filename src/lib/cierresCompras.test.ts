@@ -495,6 +495,27 @@ describe('metasSucursalesDelCsv · la regla por tienda', () => {
     })
     expect(r.resumen).toContain('1 con ventas y sin meta')
   })
+
+  it('EUROMAXX en metas es San Diego en ventas: el grupo une en las dos direcciones', () => {
+    // La misma tienda con distinto nombre según el archivo: en metas sale
+    // como EUROMAXX y en el catálogo/ventas como San Diego.
+    const ventas = [
+      'Departamento;Localización;Ventas',
+      'CESTA BASICA;005 Supermercados Luxor, C.A (San Diego);150'
+    ].join('\n')
+    const metas = ['Departamento;Sucursal;Meta', 'CESTA BASICA;EUROMAXX;100'].join('\n')
+
+    const r = metasSucursalesDelCsv(ventas, metas)
+
+    // UNA sola tienda, con la venta de San Diego asignada a su meta.
+    expect(r.sucursales).toBe(1)
+    expect(r.departamentosCumplen).toBe(1)
+    expect(r.tiendas[0].sucursal).toBe('EUROMAXX')
+    expect(r.tiendas[0].detalle[0]).toMatchObject({ ventas: 150, meta: 100 })
+    // Y NO aparece como «sin meta»: sus ventas sí tienen dónde caer.
+    expect(r.sinMeta).toBe(0)
+    expect(r.resumen).not.toContain('sin meta')
+  })
 })
 
 /* --- OBJETIVOS EN LAS VENTAS ----------------------------------------------- */

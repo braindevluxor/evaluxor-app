@@ -16,21 +16,28 @@
  */
 
 /**
- * ALIAS: un nombre con el que OTRA fuente llama a una tienda ya conocida.
+ * GRUPOS: nombres con los que OTRAS fuentes llaman a la MISMA tienda.
  *
- * Van en llaves normalizadas y a mano porque eran AMBIGUOS para el cruce
- * por contenido: «IPSFA» cabe en las dos tiendas IPSFA, «BQTO» no está
+ * Van en llaves normalizadas y a mano porque son decisiones del negocio,
+ * no deducibles: «IPSFA» cabe en las dos tiendas IPSFA, «BQTO» no está
  * contenido en ninguna y «Sta. Rita» es una abreviatura que nunca
  * contendrá a «santa rita».
+ *
+ * El grupo se lee en las DOS direcciones —si alguno de sus nombres es
+ * el oficial del catálogo, ése manda—: así `EUROMAXX` (como está en el
+ * archivo de metas) y `San Diego` (como está en el catálogo y en el
+ * reporte de ventas) caen en la misma fila.
  */
-export const ALIAS_SUCURSALES: Record<string, string> = {
+const GRUPOS_SUCURSALES: readonly (readonly string[])[] = [
   // Abreviaturas del reporte de ventas.
-  'sta. rita': 'santa rita',
-  'sta rita': 'santa rita',
+  ['sta. rita', 'santa rita'],
+  ['sta rita', 'santa rita'],
   // Decididos con el equipo.
-  bqto: 'ipsfa barquisimeto',
-  ipsfa: 'ipsfa maracay'
-}
+  ['bqto', 'ipsfa barquisimeto'],
+  ['ipsfa', 'ipsfa maracay'],
+  ['euromaxx', 'san diego'],
+  ['villas', 'villas de aragua']
+]
 
 /** `Acacías` / `ACACIAS` / `La Mora. ` → la misma llave para cruzar. */
 export function llaveSucursal(texto: string): string {
@@ -71,19 +78,25 @@ export function nucleoSucursal(texto: string): string {
 }
 
 /**
- * LA LLAVE CANÓNICA contra el catálogo de los oficiales.
+ * LA LLAVE CANÓNICA contra los oficiales (el catálogo de la base o los
+ * nombres del archivo de metas, según quién llame).
  *
- * Con el oficial directo no hay nada que resolver; después manda el ALIAS
- * (lo ambiguo, resuelto a mano) y recién después se busca por CONTENIDO
- * —«mora» está dentro de «la mora»— y sólo se acepta con UN ÚNICO
- * candidato: con dos no se mezcla nada. Una fila de más es preferible a
- * sumarle los números de una tienda a otra.
+ * En orden: el oficial directo; el GRUPO —si alguno de sus nombres es
+ * oficial, ése manda, que es cómo se resuelven `EUROMAXX` ≡ `San Diego`
+ * y `VILLAS` ≡ `Villas de Aragua`—; y recién por CONTENIDO —«mora» está
+ * dentro de «la mora»— sólo con UN ÚNICO candidato: con dos no se mezcla
+ * nada. Una fila de más es preferible a sumarle los números de una
+ * tienda a otra.
  */
 export function canonica(llave: string, oficiales: readonly string[]): string {
   if (!llave) return llave
   if (oficiales.includes(llave)) return llave
-  const alias = ALIAS_SUCURSALES[llave]
-  if (alias) return oficiales.includes(alias) ? alias : llave
+  for (const grupo of GRUPOS_SUCURSALES) {
+    if (grupo.includes(llave)) {
+      const oficial = grupo.find((m) => oficiales.includes(m))
+      if (oficial) return oficial
+    }
+  }
   if (llave.length < 4) return llave
   const candidatos = oficiales.filter((o) => o.includes(llave) || llave.includes(o))
   return candidatos.length === 1 ? candidatos[0] : llave

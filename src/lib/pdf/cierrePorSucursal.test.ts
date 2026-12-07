@@ -308,4 +308,33 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
     expect(m.filas.map((f) => f.sucursal)).toEqual(['El Bosque', 'La Mora'])
     expect(m.filas.every((f) => f.celdas[0].texto === '75')).toBe(true)
   })
+
+  it('los grupos unen en las DOS direcciones: EUROMAXX (metas) es San Diego (catálogo)', () => {
+    const m = matrizPorSucursal({
+      indicadores: [METAS],
+      valores: { m1: '50' },
+      promedios: {},
+      metas: metasTiendas([
+        // En el archivo de metas salen con estos nombres…
+        { sucursal: 'EUROMAXX', departamentos: 4, cumple: 3, cumpleUmbral: true },
+        { sucursal: 'VILLAS DE ARAGUA', departamentos: 4, cumple: 3, cumpleUmbral: false }
+      ]),
+      delivery: null,
+      // …y el catálogo (los oficiales, que son los que se imprimen) con
+      // estos otros.
+      sucursales: ['San Diego', 'Euromaxx Villas de Aragua', 'La Mora']
+    })
+    const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas[0]]))
+
+    // EUROMAXX cae en San Diego…
+    expect(por.get('San Diego')).toEqual({ texto: '75', ok: true })
+    // …y VILLAS DE ARAGUA en Euromaxx Villas de Aragua (por contenido).
+    expect(por.get('Euromaxx Villas de Aragua')).toEqual({ texto: '75', ok: false })
+    // Con una fila por oficial, sin abrirlas de más.
+    expect(m.filas.map((f) => f.sucursal)).toEqual([
+      'Euromaxx Villas de Aragua',
+      'La Mora',
+      'San Diego'
+    ])
+  })
 })
