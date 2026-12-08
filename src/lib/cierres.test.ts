@@ -191,6 +191,27 @@ describe('cierres · dónde vive', () => {
     expect(pagina).not.toContain('Resultado por sucursal')
   })
 
+  it('Gestión operativa desglosa por EVALUACIÓN (sucursal, fecha, puntaje), no por ítem', () => {
+    // Su módulo «Operaciones de sucursal» tiene TREINTA ítems: una tabla de
+    // treinta columnas no se lee, así que el punto pide una fila por
+    // evaluación — y esa es la única forma de traer la FECHA.
+    expect(pagina).toContain('function detalleDeModulo(')
+    expect(pagina).toContain(`indicador.config?.detalle === 'evaluaciones' ? 'evaluaciones' : 'item'`)
+    expect(pagina).toContain("const esPorItem = esModulo && detalleModulo === 'item'")
+    expect(pagina).toContain('<th className="py-1 pr-4">Fecha de evaluación</th>')
+    expect(pagina).toContain('<th className="py-1 pr-4 text-right">Puntaje final</th>')
+    // El total sigue siendo el del punto (promedio por sucursal), y el pie
+    // lo explica en vez de decir «promedio simple de esta lista».
+    expect(pagina).toContain('{esPorEvaluacion ? null : esModulo ? (')
+    // La RPC trae la fila por evaluación…
+    expect(datos).toContain('por_evaluacion?: { sucursal: string; fecha: string; puntaje: number }[]')
+    // …y la semilla marca los DOS puntos que la piden.
+    expect(sql).toContain(`('Red de sucursales', 'gestion_operativa')`)
+    expect(sql).toContain(`('Talento Humano', 'evaluacion_sucursal')`)
+    // El CENDIS NO: sus tres ítems sí se leen y su detalle sigue por ítem.
+    expect(sql).not.toContain(`('Almacén y logistica', 'evaluacion_cendis')`)
+  })
+
   it('el corte (período, departamento y la acción) vive en la BARRA, no en la página', () => {
     // Los dos selectores y el botón del cierre se cuelgan por portal del
     // header de la consola: la página queda sólo con los indicadores.

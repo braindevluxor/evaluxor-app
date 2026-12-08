@@ -370,6 +370,30 @@ function criterioDe(clave: string): string {
   }
 }
 
+/**
+ * QUÉ MUESTRA EL DETALLE de un punto a nivel de módulo.
+ *
+ *  - `MODULO` (un módulo con `item` null): SIEMPRE por ÍTEM —una columna
+ *    por ítem del módulo—. Es el caso de «Evaluación del CENDIS» de
+ *    Importados.
+ *  - `MODULOS` (un array): por ÍTEM o por EVALUACIÓN según `config.detalle`
+ *    del punto, que por defecto es por ÍTEM.
+ *
+ * POR QUÉ EXISTE LA LLAVE: «Gestión operativa» de Red de sucursales apunta
+ * al módulo «Operaciones de sucursal», que tiene TREINTA ítems —una tabla
+ * de treinta columnas no se lee—, y su detalle pide una fila por
+ * evaluación con su FECHA y su PUNTAJE. «Evaluación del CENDIS» tiene tres
+ * ítems y sí se leen: por eso un punto los pide y el otro no.
+ */
+function detalleDeModulo(
+  indicador: Pick<CierreIndicador, 'config'>,
+  tipoItem: string | null
+): 'item' | 'evaluaciones' {
+  if (tipoItem === 'MODULO') return 'item'
+  if (tipoItem !== 'MODULOS') return 'item'
+  return indicador.config?.detalle === 'evaluaciones' ? 'evaluaciones' : 'item'
+}
+
 /** La clave del punto → el recurso que se le pide a `/api/th-evaluaciones`. */
 const RECURSOS_API: Record<string, string> = {
   rotacion_personal: 'staff_rotation',
@@ -3004,6 +3028,15 @@ export function CierresPage() {
                   // sucursal» de TH y «Gestión operativa» de Red). Las DOS
                   // traen `columnas` y `por_item`, así que se pintan igual.
                   const esModulo = prom?.tipoItem === 'MODULO' || prom?.tipoItem === 'MODULOS'
+                  // QUÉ MUESTRA EL DETALLE de ese punto: por ÍTEM (una
+                  // columna por ítem) o por EVALUACIÓN (una fila con fecha
+                  // y puntaje). Lo decide el punto —ver `detalleDeModulo`—
+                  // porque «Gestión operativa» tiene treinta ítems y no se
+                  // leen, mientras «Evaluación del CENDIS» tiene tres.
+                  const detalleModulo = detalleDeModulo(i, prom?.tipoItem ?? null)
+                  const esPorItem = esModulo && detalleModulo === 'item'
+                  const evalsDelPeriodo = prom?.por_evaluacion ?? []
+                  const esPorEvaluacion = esModulo && detalleModulo === 'evaluaciones' && evalsDelPeriodo.length > 0
                   const columnasModulo = (prom?.columnas ?? []).filter((c) => typeof c === 'string' && c.length > 0)
                   const desplegada = esAutomatico(i) && desplegado === i.clave
                   // El DESGLOSE del resultado (importado o consultado), con
@@ -3583,6 +3616,70 @@ export function CierresPage() {
                               <p className="text-xs text-slate-500">
                                 Sin evaluaciones con datos del ítem en el período.
                               </p>
+                            ) : esPorEvaluacion ? (
+                              /* EL DETALLE POR EVALUACIÓN: sólo lo que pide
+                                 «Gestión operativa» —sucursal, fecha,
+                                 puntaje final y resultado—. Una fila por
+                                 evaluación, no por sucursal: dos
+                                 evaluaciones de la misma tienda son dos
+                                 renglones (con su fecha cada una). */
+                              <div className="-mx-1 overflow-x-auto px-1">
+                                <table className="w-full min-w-[520px] text-xs">
+                                  <thead>
+                                    <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+                                      <th className="py-1 pr-4">Sucursal</th>
+                                      <th className="py-1 pr-4">Fecha de evaluación</th>
+                                      <th className="py-1 pr-4 text-right">Puntaje final</th>
+                                      <th className="py-1 text-right">Resultado</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    <tr className="border-b-2 border-slate-300">
+                                      <td className="py-1.5 pr-4 font-black text-slate-900">Total del período</td>
+                                      <td className="py-1.5 pr-4 text-slate-600">
+                                        {evalsDelPeriodo.length}{' '}
+                                        {evalsDelPeriodo.length === 1 ? 'evaluación' : 'evaluaciones'}
+                                      </td>
+                                      <td className="py-1.5 pr-4 text-right font-black tabular-nums text-slate-900">
+                                        {prom?.promedio ?? '—'}%
+                                      </td>
+                                      <td className="py-1.5 text-right">
+                                        {prom?.promedio == null ? (
+                                          <Badge color={0}>Sin datos</Badge>
+                                        ) : prom.promedio >= i.objetivo ? (
+                                          <Badge color={2}>Aprueba</Badge>
+                                        ) : (
+                                          <Badge color={4}>No aprueba</Badge>
+                                        )}
+                                      </td>
+                                    </tr>
+                                    {evalsDelPeriodo.map((e, k) => {
+                                      const aprueba = e.puntaje >= i.objetivo
+                                      return (
+                                        <tr key={`${e.sucursal}-${e.fecha}-${k}`} className="border-t border-slate-100">
+                                          <td className="py-1.5 pr-4 font-semibold text-slate-700">{e.sucursal}</td>
+                                          <td className="py-1.5 pr-4 tabular-nums text-slate-600">
+                                            {fechaCorta(e.fecha)}
+                                          </td>
+                                          <td
+                                            className={cn(
+                                              'py-1.5 pr-4 text-right font-bold tabular-nums',
+                                              aprueba ? 'text-emerald-600' : 'text-red-600'
+                                            )}
+                                          >
+                                            {e.puntaje}%
+                                          </td>
+                                          <td className="py-1.5 text-right">
+                                            <Badge color={aprueba ? 2 : 4}>
+                                              {aprueba ? 'Aprueba' : 'No aprueba'}
+                                            </Badge>
+                                          </td>
+                                        </tr>
+                                      )
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
                             ) : (
                               <div className="-mx-1 overflow-x-auto px-1">
                                 <table className="w-full min-w-[700px] text-xs">
@@ -3603,7 +3700,7 @@ export function CierresPage() {
                                           <th className="py-1 pr-4 text-right">Faltantes</th>
                                         </>
                                       ) : null}
-                                      {esModulo
+                                      {esPorItem
                                         ? columnasModulo.map((c) => (
                                             <th key={c} className="py-1 pr-4 text-right" title={c}>
                                               {c}
@@ -3611,7 +3708,7 @@ export function CierresPage() {
                                           ))
                                         : null}
                                       <th className="py-1 pr-4 text-right">
-                                        {esConciliacion ? 'Conciliación' : esModulo ? 'Módulo' : '% que cumple'}
+                                        {esConciliacion ? 'Conciliación' : esPorItem ? 'Módulo' : '% que cumple'}
                                       </th>
                                       <th className="py-1 text-right">Resultado</th>
                                     </tr>
@@ -3637,7 +3734,7 @@ export function CierresPage() {
                                           {celdaSku(prom?.sku?.faltantes)}
                                         </>
                                       ) : null}
-                                      {esModulo
+                                      {esPorItem
                                         ? columnasModulo.map((c) => (
                                             <Fragment key={c}>{celdaModulo(prom?.por_item?.[c])}</Fragment>
                                           ))
@@ -3672,7 +3769,7 @@ export function CierresPage() {
                                               {celdaSku(s.sku?.faltantes)}
                                             </>
                                           ) : null}
-                                          {esModulo
+                                          {esPorItem
                                             ? columnasModulo.map((c) => (
                                                 <Fragment key={c}>{celdaModulo(s.por_item?.[c])}</Fragment>
                                               ))
@@ -3705,6 +3802,15 @@ export function CierresPage() {
                                 </table>
                               </div>
                             )}
+                            {esPorEvaluacion ? (
+                              <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                                Cada fila es una <b>evaluación</b> con su fecha y el{' '}
+                                <b>puntaje final</b> que sacó el punto en ella —el que se compara
+                                contra el objetivo de {i.objetivo} %. El <b>Total del período</b> es
+                                el promedio por <b>sucursal</b>: cada tienda pesa lo mismo, aunque
+                                tenga dos evaluaciones (cuenta una sola vez).
+                              </p>
+                            ) : (
                             <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
                               El total es el <b>promedio simple</b> de esta lista: cada sucursal pesa lo
                               mismo, aunque tenga una evaluación o cinco. Las evaluaciones{' '}
@@ -3712,7 +3818,8 @@ export function CierresPage() {
                               si una tienda tiene dos evaluaciones y sólo una tiene datos, cuenta{' '}
                               <b>una</b>.
                             </p>
-                            {esModulo ? (
+                            )}
+                            {esPorEvaluacion ? null : esModulo ? (
                               <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
                                 Cada columna es un <b>ítem del módulo</b>: el % que sacó en la
                                 evaluación de esa unidad. Los ítems sin datos en el período (p. ej.

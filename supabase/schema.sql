@@ -6687,6 +6687,29 @@ update public.cierre_indicador
    and clave = 'gestion_operativa'
    and modulos is null;
 
+-- EL DETALLE DE ESTOS DOS PUNTOS VA POR EVALUACIÓN, no por ítem.
+--
+-- «Gestión operativa» apunta al módulo «Operaciones de sucursal», que tiene
+-- TREINTA ítems: una tabla de treinta columnas no se lee. «Evaluación en
+-- sucursal» de Talento Humano junta DOS módulos con 28 entre los dos, y
+-- tiene el mismo problema. Los dos piden una FILA POR EVALUACIÓN con su
+-- fecha y su puntaje final.
+--
+-- «Evaluación del CENDIS» NO entra: tiene tres ítems, sí se leen, y su
+-- detalle sigue siendo por ítem —que es el DEFAULT de `detalle`—.
+--
+-- El `where` va sólo contra el que todavía no lo tiene: un repegado no pisa
+-- una configuración cargada después (y `||` conserva las otras claves del
+-- config, como la tolerancia).
+update public.cierre_indicador
+   set config = coalesce(config, '{}'::jsonb) || '{"detalle":"evaluaciones"}'::jsonb,
+       updated_at = now()
+ where (departamento, clave) in (
+         ('Red de sucursales', 'gestion_operativa'),
+         ('Talento Humano', 'evaluacion_sucursal')
+       )
+   and coalesce(config ->> 'detalle', '') <> 'evaluaciones';
+
 -- LOS TRES DE ÍTEM, con el texto EXACTO del catálogo (la RPC compara
 -- `m.nombre = … and i.texto = …`; un texto distinto y el punto queda en
 -- «Módulo o ítem no encontrado» para siempre).
@@ -6983,6 +7006,10 @@ declare
   -- Desglose POR ITEM del modulo (columnas de la tabla, en vez de SKU).
   v_columnas jsonb := '[]'::jsonb;
   v_por_item jsonb := '{}'::jsonb;
+  -- Desglose POR EVALUACION (una fila por evaluación con su fecha y su
+  -- puntaje): lo que pide «Gestión operativa», cuyo módulo tiene TREINTA
+  -- ítems y una tabla de treinta columnas no se lee.
+  v_por_evaluacion jsonb := '[]'::jsonb;
 begin
   if not (public.es_lider() or public.es_evaluador()) then
     raise exception 'No tenés permiso para leer los indicadores.';
@@ -7024,6 +7051,7 @@ begin
       with evs as (
         select e.id,
                e.sucursal_id,
+               e.fecha,
                -- La unidad que recorta las opciones de cada ítem: la
                -- sucursal o el departamento (la MISMA cuenta que usa la
                -- rama de un solo módulo, para que las dos ramas midan
@@ -7047,6 +7075,7 @@ begin
         select ev.id,
                ev.sucursal_id,
                ev.unidad,
+               ev.fecha,
                (
                  select round(avg(x.p), 2)
                    from unnest(v_ind.modulos) with ordinality as t(nombre, ord)
@@ -7243,8 +7272,24 @@ begin
                         order by ps.promedio desc nulls last, ps.evaluaciones desc)
                  from por_sucursal ps
                  left join public.sucursales s on s.id = ps.sucursal_id
+             ), '[]'::jsonb),
+             -- UNA FILA POR EVALUACIÓN: sucursal, fecha y el puntaje que
+             -- sacó ESTE punto en esa evaluación. Es el desglose que pide
+             -- «Gestión operativa» —su módulo tiene TREINTA ítems— y el
+             -- único que puede traer la FECHA, que la lista por sucursal
+             -- no tiene. Va sobre `con_datos`: exactamente las mismas
+             -- evaluaciones que entran al total.
+             coalesce((
+               select jsonb_agg(
+                        jsonb_build_object(
+                          'sucursal', coalesce(s.nombre, 'Departamento centralizado'),
+                          'fecha', to_char(cd.fecha, 'YYYY-MM-DD'),
+                          'puntaje', cd.puntaje)
+                        order by cd.fecha, coalesce(s.nombre, ''))
+                 from con_datos cd
+                 left join public.sucursales s on s.id = cd.sucursal_id
              ), '[]'::jsonb)
-        into v_promedio, v_evals, v_columnas, v_por_item, v_sucursales
+        into v_promedio, v_evals, v_columnas, v_por_item, v_sucursales, v_por_evaluacion
         from del_periodo d;
 
       -- El conteo de ítems es el de TODOS los módulos de la lista, para
@@ -7265,6 +7310,7 @@ begin
           -- esto el detalle de «Evaluación del CENDIS» salía sin columnas.
           'columnas', v_columnas,
           'por_item', v_por_item,
+          'por_evaluacion', v_por_evaluacion,
           'sku', jsonb_build_object(
             'escaneados', 0, 'conciliados', 0, 'faltantes', 0,
             'sobrantes', 0, 'sinDatos', 0, 'noMatch', 0),
@@ -7276,6 +7322,7 @@ begin
       v_promedio := null;
       v_columnas := '[]'::jsonb;
       v_por_item := '{}'::jsonb;
+      v_por_evaluacion := '[]'::jsonb;
       v_sucursales := '[]'::jsonb;
       continue;
     end if;

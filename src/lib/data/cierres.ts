@@ -141,6 +141,14 @@ export interface PromedioAutomatico {
    */
   columnas?: string[]
   por_item?: Record<string, number | null>
+  /**
+   * SÓLO para `tipoItem === 'MODULOS'`: UNA FILA POR EVALUACIÓN con su
+   * fecha y el puntaje que sacó el punto en ella. Es el desglose que
+   * «Gestión operativa» pide en vez de las columnas por ítem —su módulo
+   * tiene treinta— y el único que puede traer la FECHA, que la lista por
+   * sucursal no tiene.
+   */
+  por_evaluacion?: { sucursal: string; fecha: string; puntaje: number }[]
   /** Los SKU SUMADOS de todas las tiendas (los conteos sí se suman). */
   sku: SkuConciliacion
   /**

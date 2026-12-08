@@ -1011,6 +1011,7 @@ describe('cierres-indicadores.sql · los promedios', () => {
             tipo_item: string | null
             columnas: string[]
             por_item: Record<string, number>
+            por_evaluacion: { sucursal: string; fecha: string; puntaje: number }[]
             sucursales: { sucursal: string; por_item: Record<string, number> }[]
           }
         >
@@ -1027,6 +1028,12 @@ describe('cierres-indicadores.sql · los promedios', () => {
       // Y por fila, para que la tabla tenga de dónde pintar cada unidad.
       expect(punto.sucursales).toMatchObject([
         { sucursal: 'Sucursal de prueba', por_item: { 'SEGURIDAD Y SALUD LABORAL': 100, 'Proceso de despacho': 50 } }
+      ])
+      // LA FILA POR EVALUACIÓN: sucursal, fecha y el puntaje final — el
+      // desglose que pide «Gestión operativa», que además es el único que
+      // trae la FECHA (la lista por sucursal no la tiene).
+      expect(punto.por_evaluacion).toEqual([
+        { sucursal: 'Sucursal de prueba', fecha: '2026-11-30', puntaje: 75 }
       ])
     })
   })
