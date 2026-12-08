@@ -471,18 +471,20 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('const tolerancia = toleranciaDe(i.clave, i.config)')
   })
 
-  it('Talento Humano: la Cobertura se PRORRATEA, con el mínimo en el objetivo', () => {
-    // El parser declara la PROPORCIÓN de sucursales en cobertura
-    // (14 de 16 = 87,5), no un 100 binario que pagaba el punto entero
-    // con una tienda de más o de menos.
+  it('Talento Humano: Cobertura, Rotación y Ausentismo se PRORRATEAN', () => {
+    // Los TRES declaran la PROPORCIÓN de sucursales que pasan (8 de 16 =
+    // 50), no el 100/0 binario que perdía el punto entero por una sucursal.
     expect(th).toContain('const porcentaje = Math.round((cumplen / total) * 10000) / 100')
-    // La vieja regla «más del 70 % → 100, si no → 0» ya no existe: el
-    // mínimo lo pone el OBJETIVO del indicador, así que cambiar la meta
-    // no obliga a tocar el parser.
+    expect(th).toContain('function proporcionPasan')
+    expect(th).not.toContain('todasPasan')
+    // La vieja regla «todas o ninguna» ya no existe: el mínimo lo pone el
+    // OBJETIVO del indicador, así que cambiar la meta no obliga a tocar el
+    // parser.
     expect(th).not.toContain('PROPORCION_COBERTURA')
-    // Y el catálogo la marca proporcional: peso × %/100 cuando aprueba
-    // (25 × 87,5 % = 21,88) y 0 por debajo del mínimo (objetivo 70).
+    // Y los tres quedan marcados proporcional en el catálogo: el peso se
+    // paga a proporción —peso × %/100— sólo si llegan al mínimo (70).
     expect(sql).toContain("clave = 'cobertura_plantilla'")
+    expect(sql).toContain("clave in ('rotacion_personal', 'ausentismo')")
     expect(sql).toContain('set proporcional = true, updated_at = now()')
   })
 

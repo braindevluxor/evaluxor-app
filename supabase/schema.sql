@@ -6474,6 +6474,16 @@ update public.cierre_indicador
    and clave = 'cobertura_plantilla'
    and proporcional = false;
 
+-- ROTACIÓN Y AUSENTISMO SE PRORRATEAN, por la MISMA razón: el % que
+-- declaran es la PROPORCIÓN de sucursales por debajo de SU tolerancia
+-- (8 de 16 = 50), no el «todas o ninguna» de antes que perdía el punto
+-- entero por una sucursal. El mínimo sigue mandando `objetivo = 70`.
+update public.cierre_indicador
+   set proporcional = true, updated_at = now()
+ where departamento = 'Talento Humano'
+   and clave in ('rotacion_personal', 'ausentismo')
+   and proporcional = false;
+
 -- LA CONCILIACIÓN DE IMPORTADOS TAMBIÉN ES DE EVALUACIÓN, no de CSV: sale
 -- del MISMO ítem No Perecedero que la de Inventario, pero contando SÓLO los
 -- SKU del departamento IMPORTADOS (la conciliación trae SKU de varios

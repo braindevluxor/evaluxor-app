@@ -105,10 +105,19 @@ function listaDe(
 }
 
 /**
- * Arma el resultado de una regla «todas deben…»: 100 si no falta ninguna.
- * `origen` es de dónde salió el dato, para que el aviso lo diga.
+ * Arma el resultado de una regla «cuántas sucursales pasan»: la UNIDAD que
+ * declara el punto es la **PROPORCIÓN** de sucursales que pasan —8 de 16 =
+ * 50—, no el 100/0 binario de antes.
+ *
+ * Con esa proporción el peso se PRORRATEA (peso × %/100) y el MÍNIMO para
+ * aprobar lo pone el OBJETIVO del indicador: cambiar la meta no obliga a
+ * tocar éste, y una sucursal de más o de menos ya no tumba el punto entero.
+ *
+ * `origen` es de dónde salió el dato, para que el aviso lo diga. `ok` es lo
+ * que mide cada punto: para Rotación y Ausentismo, estar POR DEBAJO de su
+ * tolerancia.
  */
-function todasPasan(
+function proporcionPasan(
   filas: { nombre: string; valor: number | null; ok: boolean }[],
   origen: string,
   umbral: number
@@ -124,15 +133,17 @@ function todasPasan(
       filas: []
     }
   }
+  // La PROPORCIÓN, en % con dos decimales (8/16 = 50, 1/3 = 33,33).
+  const porcentaje = Math.round((cumplen / total) * 10000) / 100
   const falta = total - cumplen
   return {
-    porcentaje: falta === 0 ? 100 : 0,
+    porcentaje,
     total,
     cumplen,
     resumen:
       falta === 0
-        ? `${origen}: ${total} sucursales · todas por debajo de ${umbral} % → 100 %.`
-        : `${origen}: ${total} sucursales · ${falta} llegan o pasan de ${umbral} % → 0 %.`,
+        ? `${origen}: ${total} sucursales · todas por debajo de ${umbral} % → ${porcentaje} %.`
+        : `${origen}: ${total} sucursales · ${cumplen} por debajo de ${umbral} % → ${porcentaje} %.`,
     filas
   }
 }
@@ -141,10 +152,11 @@ function todasPasan(
  * ROTACIÓN DE PERSONAL — la API `staff_rotation`.
  *
  * La API manda `{ params, result: [...] }` con un renglón por sucursal y su
- * `rotation` del mes que se pide (el mismo número que traía el Excel). La
- * regla: **todas las sucursales por debajo de la TOLERANCIA** —5 % por
- * defecto; el punto puede traer la suya en `config.tolerancia` (3,5 %,
- * por ejemplo), que es la que se edita en «Pesos y objetivos».
+ * `rotation` del mes que se pide (el mismo número que traía el Excel). Cada
+ * sucursal está bien si queda por debajo de la TOLERANCIA —5 % por defecto;
+ * el punto puede traer la suya en `config.tolerancia` (3,5 %, por ejemplo),
+ * que es la que se edita en «Pesos y objetivos»—, y el % que declara el
+ * punto es la PROPORCIÓN de sucursales que lo logran.
  */
 export function rotacionDeLaApi(datos: unknown, tolerancia?: number | null): ResultadoTH {
   const umbral = tolerancia ?? UMBRAL_ROTACION
@@ -159,15 +171,16 @@ export function rotacionDeLaApi(datos: unknown, tolerancia?: number | null): Res
     }
   }
   const filas = lista.map((f) => ({ ...f, ok: f.valor !== null && f.valor < umbral }))
-  return todasPasan(filas, 'API consultada', umbral)
+  return proporcionPasan(filas, 'API consultada', umbral)
 }
 
 /**
  * AUSENTISMO — la API `monthly_absences`.
  *
- * Array directo con `absence_index` por sucursal. La regla: **todas las
- * sucursales por debajo de la TOLERANCIA** de horas no laboradas —2 % por
- * defecto; la suya va en `config.tolerancia`, igual que en Rotación.
+ * Array directo con `absence_index` por sucursal. Cada sucursal está bien si
+ * queda POR DEBAJO de la TOLERANCIA de horas no laboradas —2 % por defecto;
+ * la suya va en `config.tolerancia`, igual que en Rotación— y el % que
+ * declara el punto es la PROPORCIÓN de sucursales que lo logran.
  */
 export function ausentismoDeLaApi(datos: unknown, tolerancia?: number | null): ResultadoTH {
   const umbral = tolerancia ?? UMBRAL_AUSENTISMO
@@ -182,7 +195,7 @@ export function ausentismoDeLaApi(datos: unknown, tolerancia?: number | null): R
     }
   }
   const filas = lista.map((f) => ({ ...f, ok: f.valor !== null && f.valor < umbral }))
-  return todasPasan(filas, 'API consultada', umbral)
+  return proporcionPasan(filas, 'API consultada', umbral)
 }
 
 /**

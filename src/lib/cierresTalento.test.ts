@@ -120,7 +120,7 @@ describe('numeroTH · los números de estos archivos', () => {
   })
 })
 
-describe('rotacionDeLaApi · todas por debajo de 5 %', () => {
+describe('rotacionDeLaApi · la PROPORCIÓN de sucursales por debajo de 5 %', () => {
   it('lee `result` (el envoltorio de staff_rotation) y cuenta las que llegan a 5', () => {
     const r = rotacionDeLaApi(ROTACION_API)
     expect(r.total).toBe(16)
@@ -128,8 +128,10 @@ describe('rotacionDeLaApi · todas por debajo de 5 %', () => {
     // EL CASTAÑO 7,91 · GUACARA 5,81 · I.P.S.F.A 7,24 · NAGUANAGUA 5,79 ·
     // SAN JUAN 8,97 · SANTA RITA 6,28 = 8. Las otras 8 quedan por debajo.
     expect(r.cumplen).toBe(8)
-    expect(r.porcentaje).toBe(0)
-    expect(r.resumen).toContain('8 llegan o pasan de 5 %')
+    // La UNIDAD del punto es la PROPORCIÓN: 8 de 16 = 50, no un 0 binario
+    // que perdía el punto entero por una sucursal de más.
+    expect(r.porcentaje).toBe(50)
+    expect(r.resumen).toContain('8 por debajo de 5 %')
     expect(r.resumen).toContain('API consultada')
   })
 
@@ -152,7 +154,7 @@ describe('rotacionDeLaApi · todas por debajo de 5 %', () => {
   })
 })
 
-describe('ausentismoDeLaApi · todas por debajo de 2 %', () => {
+describe('ausentismoDeLaApi · la PROPORCIÓN de sucursales por debajo de 2 %', () => {
   it('cuenta las sucursales que llegan o pasan de 2 %', () => {
     const r = ausentismoDeLaApi(AUSENTISMO_API)
     expect(r.total).toBe(16)
@@ -160,8 +162,9 @@ describe('ausentismoDeLaApi · todas por debajo de 2 %', () => {
     // 3,13 · EUROMAXX VILLAS 14,55 · GUACARA 6,08 · I.P.S.F.A 3,57 ·
     // MORA 2,96 · SANTA RITA 2,53 · EL CASTAÑO 4,85 = 10 fuera.
     expect(r.cumplen).toBe(6)
-    expect(r.porcentaje).toBe(0)
-    expect(r.resumen).toContain('10 llegan o pasan de 2 %')
+    // 6 de 16 = 37,5: el punto se prorratea en vez de quedarse en 0.
+    expect(r.porcentaje).toBe(37.5)
+    expect(r.resumen).toContain('6 por debajo de 2 %')
   })
 
   it('una respuesta limpia da 100', () => {
@@ -202,8 +205,10 @@ describe('toleranciaDe · la tolerancia editable de Rotación y Ausentismo', () 
       ]
     }
     const r = rotacionDeLaApi(datos, toleranciaDe('rotacion_personal', { tolerancia: 3.5 }))
-    expect(r).toMatchObject({ total: 2, cumplen: 1, porcentaje: 0 })
-    expect(r.resumen).toContain('llegan o pasan de 3.5 %')
+    // 1 de 2 = 50: la tolerancia sigue decidiendo QUÉ sucursal pasa, y el
+    // punto declara la proporción de las que pasan.
+    expect(r).toMatchObject({ total: 2, cumplen: 1, porcentaje: 50 })
+    expect(r.resumen).toContain('1 por debajo de 3.5 %')
     expect(rotacionDeLaApi(datos).porcentaje).toBe(100)
   })
 
