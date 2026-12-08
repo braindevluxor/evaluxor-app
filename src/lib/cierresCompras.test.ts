@@ -436,6 +436,47 @@ describe('metasSucursalesDelCsv · la regla por tienda', () => {
     expect(r2.porcentaje).toBe(0)
     expect(r2.departamentosCumplen).toBe(0)
   })
+
+  it('las cabeceras en MAYÚSCULAS no tiran el punto', () => {
+    // EL ARCHIVO REAL de metas sale TODO en mayúsculas
+    // (`DEPARTAMENTO;META;ALCANCE;…;SUCURSAL`). La comparación era exacta,
+    // así que `colDepto` quedaba en -1, el parser TIRABA y el punto entero
+    // se quedaba sin detalle: «Metas por ventas» vacía y «Objetivos en las
+    // ventas» sin calcular, con el archivo subido y legible a la vista.
+    const v = [
+      'Localización;Departamento;Unidades',
+      '001 Supermercados Luxor C.A. (Acacias);CARNICERIA;150'
+    ].join('\n')
+    const m = ['DEPARTAMENTO;META;SUCURSAL', 'CARNICERIA;100;ACACIAS'].join('\n')
+    const r = metasSucursalesDelCsv(v, m)
+    expect(r.porcentaje).toBe(100)
+    expect(r.departamentosCumplen).toBe(1)
+    expect(r.tiendas[0].sucursal).toBe('ACACIAS')
+  })
+
+  it('cruza por el nombre corto entre paréntesis cuando el contenido mutuo no llega', () => {
+    // Ventas escribe «001 Supermercados Luxor C.A. (Mora)» y metas «LA
+    // MORA»: ni el nombre completo contiene al otro, pero el NOMBRE CORTO
+    // entre paréntesis sí. Sin eso la tienda quedaba con ventas 0 en todos
+    // sus departamentos y hundía el punto.
+    const m = ['Departamento;Sucursal;Meta', 'CARNICERIA;LA MORA;100'].join('\n')
+    const vLarga = [
+      'Departamento;Localización;Ventas',
+      'CARNICERIA;001 Supermercados Luxor C.A. (Mora);150'
+    ].join('\n')
+    const r = metasSucursalesDelCsv(vLarga, m)
+    expect(r.departamentosCumplen).toBe(1)
+    expect(r.porcentaje).toBe(100)
+    expect(r.tiendas[0].sucursal).toBe('LA MORA')
+
+    // Con ventas DEBAJO de la meta, el mismo cruce sigue pareando (no cumple).
+    const vBaja = ['Departamento;Localización;Ventas', 'CARNICERIA;001 Supermercados Luxor C.A. (Mora);80'].join(
+      '\n'
+    )
+    const r2 = metasSucursalesDelCsv(vBaja, m)
+    expect(r2.departamentosCumplen).toBe(0)
+    expect(r2.tiendas[0].sucursal).toBe('LA MORA')
+  })
 })
 
 /* --- OBJETIVOS EN LAS VENTAS ----------------------------------------------- */
@@ -447,6 +488,17 @@ describe('ventas y metas por departamento', () => {
     expect(ventas.get('Lácteos')).toBe(50)
     const metas = metasDelCsv('Departamento;Meta\nCARNICERIA;90')
     expect(metas.get('CARNICERIA')).toBe(90)
+  })
+
+  it('lee la cabecera en MAYÚSCULAS del archivo real de metas', () => {
+    // `metas.csv` sale TODO en mayúsculas (`DEPARTAMENTO;META;ALCANCE;…`).
+    // La comparación era exacta: `colDepto` quedaba en -1, el parser
+    // TIRABA y «Objetivos en las ventas» se quedaba sin calcular con el
+    // archivo subido y legible a la vista.
+    const metas = metasDelCsv('DEPARTAMENTO;META;ALCANCE\nCARNICERIA;90;80')
+    expect(metas.get('CARNICERIA')).toBe(90)
+    // Y la de ventas, con la cabecera mezclada que ya traía, sigue igual.
+    expect(ventasDelCsv('Localización;Departamento;Unidades\nAcacias;CARNICERIA;10').get('CARNICERIA')).toBe(10)
   })
 
   it('rechaza archivos sin las columnas esperadas', () => {

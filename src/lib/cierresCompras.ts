@@ -376,6 +376,26 @@ export interface ResultadoObjetivos {
 }
 
 /**
+ * ¿El encabezado contiene el texto, SIN importar mayúsculas?
+ *
+ * Los reportes salen a veces en MAYÚSCULAS (`DEPARTAMENTO;META;SUCURSAL`) y
+ * a veces mezclado (`Departamento;Sucursal`) — el mismo archivo, el mismo
+ * parser. La comparación era exacta en mayúsculas, así que una cabecera en
+ * MAYÚSCULAS hacía TIRAR el punto entero: «Metas por ventas» se quedaba sin
+ * detalle y «Objetivos en las ventas» sin calcular, con el archivo subido y
+ * legible a la vista.
+ *
+ * Devuelve el índice de la PRIMERA columna que contenga cualquiera de los
+ * textos, o -1 (el que llama arma su propio mensaje de error).
+ */
+function hayColumna(cabecera: readonly string[], ...textos: string[]): number {
+  return cabecera.findIndex((celda) => {
+    const baja = celda.toLowerCase()
+    return textos.some((t) => baja.includes(t.toLowerCase()))
+  })
+}
+
+/**
  * Un mapa departamento → número de un CSV de ventas o de metas (`;`,
  * coma decimal). La columna de valor se busca por su nombre para que el
  * mismo parser sirva con «Ventas», «Unidades vendidas» o «Monto».
@@ -399,8 +419,8 @@ function mapaDelCsv(
     throw new Error(`El archivo está vacío: exportá ${reporte}.`)
   }
   const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
-  const colDepto = cabecera.findIndex((h) => h.includes('Departamento'))
-  const colValor = cabecera.findIndex((h) => columnasValor.some((n) => h.includes(n)))
+  const colDepto = hayColumna(cabecera, 'Departamento')
+  const colValor = hayColumna(cabecera, ...columnasValor)
   if (colDepto === -1 || colValor === -1) {
     if (colDepto === -1) {
       throw new Error(`El archivo no tiene la columna «Departamento»: usá ${reporte}.`)
@@ -660,9 +680,9 @@ function mapaSucursalDepartamento(
   const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
   if (lineas.length === 0) throw new Error(`El archivo está vacío: exportá ${reporte}.`)
   const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
-  const colDepto = cabecera.findIndex((h) => h.includes('Departamento'))
-  const colSucursal = cabecera.findIndex((h) => h.includes('Sucursal') || h.includes('Localizaci'))
-  const colValor = cabecera.findIndex((h) => columnasValor.some((n) => h.includes(n)))
+  const colDepto = hayColumna(cabecera, 'Departamento')
+  const colSucursal = hayColumna(cabecera, 'Sucursal', 'Localizaci')
+  const colValor = hayColumna(cabecera, ...columnasValor)
   if (colDepto === -1) throw new Error(`El archivo no tiene la columna «Departamento»: usá ${reporte}.`)
   if (colSucursal === -1) {
     throw new Error(
@@ -691,6 +711,31 @@ function mapaSucursalDepartamento(
 }
 
 /**
+ * El nombre corto que el reporte de VENTAS escribe ENTRE PARÉNTESIS —
+ * «001 Supermercados Luxor C.A. (Acacias)» → «acacias». Es el mismo nombre
+ * que usa el archivo de metas («ACACIAS»), pero a medias: «LA MORA» y
+ * «VILLAS DE ARAGUA» sólo aparecen como «(Mora)» y «(Villas)» en ventas, y
+ * el cruce por contenido mutuo no llegaba hasta ahí — esas tiendas se
+ * quedaban con ventas 0 en TODOS sus departamentos y hundían el punto.
+ */
+function nombreCorto(sucursal: string): string {
+  const m = sucursal.match(/\(([^)]+)\)/)
+  return m ? llaveDe(m[1]) : ''
+}
+
+/**
+ * ¿La tienda del archivo de ventas corresponde a la de metas? Primero el
+ * nombre completo contenido en el otro —el criterio de siempre— y sólo si
+ * no, contra el nombre corto entre paréntesis. Los dos lados llegan con
+ * `llaveDe` aplicada.
+ */
+function coincideTienda(deMetas: string, deVentas: string): boolean {
+  if (deVentas.includes(deMetas) || deMetas.includes(deVentas)) return true
+  const corto = nombreCorto(deVentas)
+  return corto !== '' && (corto.includes(deMetas) || deMetas.includes(corto))
+}
+
+/**
  * METAS POR VENTAS (Red de sucursales) — LA REGLA POR TIENDA:
  *
  * 1. Un DEPARTAMENTO de una tienda cumple si sus ventas del mes llegan a
@@ -701,8 +746,9 @@ function mapaSucursalDepartamento(
  *
  * El CRUCE ENTRE ARCHIVOS tolera la escritura distinta de la tienda
  * (`001 Supermercados… (Acacias)` contra `ACACIAS`): primero el par exacto
- * con la llave normalizada y después CONTENIDO MUTUO —el mismo criterio que
- * `parDeOc` de las órdenes de compra—, ganando el nombre más largo.
+ * con la llave normalizada, después CONTENIDO MUTUO —el mismo criterio que
+ * `parDeOc` de las órdenes de compra—, ganando el nombre más largo, y por
+ * último contra el NOMBRE CORTO entre paréntesis (ver `coincideTienda`).
  *
  * Los DOS archivos son los que YA subió Compras en «Objetivos en las
  * ventas» (ventas-actual.csv y metas.csv): no se vuelve a subir nada.
@@ -739,7 +785,7 @@ export function metasSucursalesDelCsv(
     const exacto = ventasPorPar.get(`${suc}|${dep}`)
     if (exacto !== undefined) return exacto
     const candidatos = (ventasPorDep.get(dep) ?? [])
-      .filter((v) => v.suc.includes(suc) || suc.includes(v.suc))
+      .filter((v) => coincideTienda(suc, v.suc))
       .sort((a, b) => b.suc.length - a.suc.length)
     return candidatos[0]?.valor ?? 0
   }
