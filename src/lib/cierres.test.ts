@@ -716,7 +716,15 @@ describe('red de sucursales · dónde vive', () => {
     expect(porClave.devoluciones_red).toEqual({ fuente: 'EVALUACION', peso: 10, objetivo: 95, proporcional: false })
     expect(porClave.inventario_red).toEqual({ fuente: 'EVALUACION', peso: 15, objetivo: 95, proporcional: false })
     expect(porClave.distribucion_carnes).toEqual({ fuente: 'MANUAL', peso: 10, objetivo: 100, proporcional: false })
-    expect(porClave.reporte_monitores).toEqual({ fuente: 'MANUAL', peso: 5, objetivo: 100, proporcional: false })
+    expect(porClave.reporte_monitores).toEqual({ fuente: 'MANUAL', peso: 5, objetivo: 100, proporcional: true })
+  })
+
+  it('las bases viejas migran Reporte de monitores a PRORRATEAR', () => {
+    // La semilla ya nace proporcional; éste es el update que arregla una
+    // base cargada antes, donde el punto era «todo o nada» contra 100.
+    expect(sql).toMatch(
+      /set proporcional = true, updated_at = now\(\)\s+where\s+departamento = 'Red de sucursales'\s+and clave = 'reporte_monitores'\s+and proporcional = false;/
+    )
   })
 
   it('los cuatro de evaluación apuntan al módulo o al ítem EXACTO del catálogo', () => {
@@ -953,6 +961,30 @@ describe('PDF por sucursal · la segunda cara del cierre', () => {
     const pdf = fuente('./pdf/cierreKpi.ts')
     expect(pdf).toContain('pintarPaginaConciliacion(pdf, datos.conciliacion')
     expect(pdf).toContain('conciliacion?: ConciliacionPorTienda')
+  })
+
+  it('Reporte de monitores se carga con un % POR SUCURSAL y eso va al papel', () => {
+    // La lista abre con su botón —el rótulo dice qué hay que cargar—…
+    expect(pagina).toContain('title="Cargar el % de cada sucursal"')
+    expect(pagina).toContain('Por sucursal · ')
+    // …son las sucursales del CATÁLOGO, una fila con su input…
+    expect(pagina).toContain('{sucursalesCatalogo.map((s) => (')
+    expect(pagina).toContain('onBlur={() => void guardarDesglose(i, porcentajesManual)}')
+    // …y al salir del campo se declara el PROMEDIO de las cargadas.
+    expect(pagina).toContain('promedioDeDesglose(sucursalesCatalogo, porcentajes)')
+    expect(pagina).toContain('serializarDesglose(periodo, porcentajes)')
+    expect(pagina).toContain("'desglose.json'")
+    // Sin ninguna carga el punto vuelve a «Sin declarar», no a un 0.
+    expect(pagina).toContain("declarar(indicador, promedio === null ? '' : String(promedio))")
+
+    // La columna del PDF sale de esos mismos números…
+    expect(pagina).toContain('manuales: manualesDe()')
+    const tabla = fuente('./pdf/cierrePorSucursal.ts')
+    expect(tabla).toContain("if (manuales?.[i.clave] && Object.keys(manuales[i.clave]).length > 0) return 'desglose'")
+
+    // …y el punto paga PROPORCIONAL: 85 % sobre 5 puntos aporta 4,25
+    // (el update de `proporcional` ya lo cubre el test de la semilla).
+    expect(pagina).toContain('function manualesDe')
   })
 })
 

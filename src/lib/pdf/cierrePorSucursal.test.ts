@@ -469,4 +469,43 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
     // …con los nombres oficiales de la evaluación, sin filas de más.
     expect(m.filas.map((f) => f.sucursal)).toEqual(['La Mora', 'San Diego'])
   })
+
+  it('Reporte de monitores imprime EL % que cargó el Líder, por tienda', () => {
+    const MONITORES = ind({
+      id: 'r1',
+      clave: 'reporte_monitores',
+      nombre: 'Reporte de monitores',
+      fuente: 'MANUAL',
+      objetivo: 100
+    })
+    const entrada = {
+      indicadores: [MONITORES],
+      valores: { r1: '90' },
+      promedios: {},
+      metas: null,
+      delivery: null,
+      sucursales: ['Acacias', 'La Mora', 'San Diego']
+    }
+
+    const m = matrizPorSucursal({
+      ...entrada,
+      manuales: { reporte_monitores: { Acacias: 85, 'San Diego': 100 } }
+    })
+    // La columna deja de ser «manual»: tiene de dónde leer.
+    expect(m.columnas[0].fuente).toBe('desglose')
+    expect(m.sinDesglose).toBe(0)
+
+    const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas[0]]))
+    // La que cargó sale con SU número, juzgada contra el objetivo…
+    expect(por.get('Acacias')).toEqual({ texto: '85', ok: false })
+    expect(por.get('San Diego')).toEqual({ texto: '100', ok: true })
+    // …y la que no cargó sigue en «—»: no se le inventa un 0.
+    expect(por.get('La Mora')).toEqual({ texto: '—', ok: null })
+
+    // Sin nada cargado, la columna vuelve a «—» como cualquier manual.
+    const vacia = matrizPorSucursal({ ...entrada, manuales: {} })
+    expect(vacia.columnas[0].fuente).toBe('manual')
+    expect(vacia.sinDesglose).toBe(1)
+    expect(vacia.filas[0].celdas[0]).toEqual({ texto: '—', ok: null })
+  })
 })

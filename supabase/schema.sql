@@ -6683,8 +6683,23 @@ values
   ('Red de sucursales', 'delivery_red', 'Delivery', 'CSV', 5, 1, 5, true),
   ('Red de sucursales', 'inventario_red', 'Inventario', 'EVALUACION', 15, 95, 6, false),
   ('Red de sucursales', 'distribucion_carnes', 'Distribución de carnes', 'MANUAL', 10, 100, 7, false),
-  ('Red de sucursales', 'reporte_monitores', 'Reporte de monitores', 'MANUAL', 5, 100, 8, false)
+  ('Red de sucursales', 'reporte_monitores', 'Reporte de monitores', 'MANUAL', 5, 100, 8, true)
 on conflict (departamento, clave) do nothing;
+
+-- EL REPORTE DE MONITORES SE PRORRATEA: el Líder carga EL % DE CADA
+-- SUCURSAL en la lista que le da la pantalla, el punto promedia esas
+-- tiendas —las que quedaron en blanco no cuentan— y paga `peso × % / 100`:
+-- un 85 % sobre un peso de 5 aporta 4,25 a la nota. Antes era «todo o
+-- nada» contra el objetivo 100: una tienda en 99 le perdía los 5 puntos
+-- enteros al punto.
+--
+-- El `where` sólo toca el que todavía no está en proporcional, así una
+-- corrida no pisa un cambio hecho después.
+update public.cierre_indicador
+   set proporcional = true, updated_at = now()
+ where departamento = 'Red de sucursales'
+   and clave = 'reporte_monitores'
+   and proporcional = false;
 
 -- EL PUNTO DE MÓDULO: la lista `modulos` (todas las evaluaciones de tienda
 -- que contestaron el módulo), con el MISMO `where ... is null` que usan los

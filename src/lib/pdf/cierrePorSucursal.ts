@@ -46,6 +46,7 @@ export type FuenteColumna =
   | 'metas'
   | 'delivery'
   | 'th'
+  | 'desglose'
   | 'departamento'
   | 'manual'
 
@@ -108,17 +109,26 @@ export interface EntradaMatriz {
    * Permisos), que es lo que llena sus columnas en la tabla.
    */
   importes?: Readonly<Record<string, ImportadoTh>>
+  /**
+   * Los % POR SUCURSAL que se cargan A MANO (Reporte de monitores): clave
+   * del indicador → sucursal → número. Es la fuente de SU columna en la
+   * tabla; sin nada cargado, la columna sigue en «—».
+   */
+  manuales?: Readonly<Record<string, Readonly<Record<string, number>>>>
 }
 
 /** La fuente de una columna, según lo que el punto trae. */
 function fuenteDe(
   i: CierreIndicador,
   promedios: Record<string, PromedioAutomatico>,
-  importes?: Readonly<Record<string, ImportadoTh>>
+  importes?: Readonly<Record<string, ImportadoTh>>,
+  manuales?: Readonly<Record<string, Readonly<Record<string, number>>>>
 ): FuenteColumna {
   if (i.clave === 'metas_ventas') return 'metas'
   if (i.clave === 'delivery_red') return 'delivery'
   if (promedios[i.clave]) return 'evaluacion'
+  // Los % cargados a mano por tienda (Reporte de monitores).
+  if (manuales?.[i.clave] && Object.keys(manuales[i.clave]).length > 0) return 'desglose'
   // Las API de TH (y el presupuesto) traen sus filas en el importado.
   if (importes?.[i.clave]?.tipo === 'th') return 'th'
   return 'manual'
@@ -152,7 +162,7 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
   const columnas: ColumnaPorSucursal[] = activos.map((i) => ({
     clave: i.clave,
     nombre: nombreColumna(i),
-    fuente: fuenteDe(i, entrada.promedios, entrada.importes),
+    fuente: fuenteDe(i, entrada.promedios, entrada.importes, entrada.manuales),
     declarado: leerPorcentaje(entrada.valores[i.id] ?? '')
   }))
 
@@ -203,7 +213,7 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
   // ÍNDICES por columna, cruzando por la MISMA llave canónica.
   const porColumna = activos.map((i) => {
     const mapa = new Map<string, CeldaPorSucursal>()
-    const fuente = fuenteDe(i, entrada.promedios, entrada.importes)
+    const fuente = fuenteDe(i, entrada.promedios, entrada.importes, entrada.manuales)
     const sinDato: CeldaPorSucursal = { texto: '—', ok: null }
     if (fuente === 'evaluacion') {
       const lista = entrada.promedios[i.clave]?.sucursales ?? []
@@ -256,6 +266,15 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
           const pct = Math.round((g.cumplen / g.total) * 100)
           mapa.set(suc, { texto: `${pct}%`, ok: pct === 100 })
         }
+      }
+    } else if (fuente === 'desglose') {
+      // Los % que cargó el Líder A MANO (Reporte de monitores): uno por
+      // tienda, tal cual se teclearon, juzgados con la MISMA regla que la
+      // fila —el objetivo del punto—. Una tienda sin número no abre celda.
+      for (const [suc, valor] of Object.entries(entrada.manuales?.[i.clave] ?? {})) {
+        const llave = canon(suc)
+        if (!llave) continue
+        mapa.set(llave, { texto: numeroPor(valor), ok: alcanzaElPunto(i, valor) })
       }
     }
     return { fuente, mapa, sinDato }

@@ -119,6 +119,15 @@ import {
 import { sucursalesPublicas } from '../lib/data/menuSucursal'
 import { matrizPorSucursal, type ImportadoTh } from '../lib/pdf/cierrePorSucursal'
 import type { ConciliacionPorTienda } from '../lib/pdf/cierreConciliacion'
+import {
+  CLAVES_DESGLOSE_MANUAL,
+  cuentaDeDesglose,
+  esDesgloseManual,
+  parsearDesglose,
+  promedioDeDesglose,
+  serializarDesglose,
+  type PorcentajePorSucursal
+} from '../lib/cierresDesglose'
 import { matrizPorComprador, type DepartamentoComprador } from '../lib/pdf/cierrePorComprador'
 import {
   DetalleComparativa,
@@ -1403,6 +1412,13 @@ export function CierresPage() {
   const [deliveryRed, setDeliveryRed] = useState<ResultadoTH | null>(null)
   const [sucursalesCatalogo, setSucursalesCatalogo] = useState<string[]>([])
   /**
+   * EL % POR SUCURSAL de los puntos que se cargan A MANO (Reporte de
+   * monitores): clave del indicador → sucursal → lo que tecleó el Líder.
+   * La lista la manda el catálogo; acá vive sólo lo escrito, que es lo que
+   * se guarda como evidencia y de lo que sale el promedio del punto.
+   */
+  const [desgloses, setDesgloses] = useState<Record<string, PorcentajePorSucursal>>({})
+  /**
    * COMPRAS · Los COMPRADORES, para sugerirlos al asignar el comprador de
    * un departamento en «Distribución por comprador». LA FUENTE: los
    * OCUPANTES del bono del cargo «Comprador/a» —la nómina cruzada con ese
@@ -1700,6 +1716,27 @@ export function CierresPage() {
         )
       )
 
+      // EL DESGLOSE POR SUCURSAL de los puntos que se cargan A MANO
+      // (Reporte de monitores): su evidencia en el bucket. Se lee por las
+      // claves de esa familia sin mirar el departamento: si una no aplica
+      // acá no hay archivo y la lista queda vacía, que es lo mismo que no
+      // restaurar nada.
+      const mapaDesglose: Record<string, PorcentajePorSucursal> = {}
+      await Promise.all(
+        CLAVES_DESGLOSE_MANUAL.map(async (clave) => {
+          try {
+            const archivo = await leerCsvCierros(periodo, departamento, clave, 'desglose.json')
+            if (!archivo) return
+            const texto = new TextDecoder().decode(new Uint8Array(await archivo.blob.arrayBuffer()))
+            const guardado = parsearDesglose(texto, periodo)
+            if (guardado) mapaDesglose[clave] = guardado
+          } catch {
+            // Archivo ilegible o bucket sin aplicar: la lista queda vacía y
+            // se vuelve a cargar a mano — no borra lo demás.
+          }
+        })
+      )
+
       // RED DE SUCURSALES · Los DOS puntos cuyo % sale de afuera también
       // traen SU DESGLOSE, materializado acá para que su botón «Detalles»
       // exista como en los demás: la tabla por tienda de Metas (el MISMO
@@ -1743,6 +1780,7 @@ export function CierresPage() {
 
       if (vivo) {
         setImportes(mapa)
+        setDesgloses(mapaDesglose)
         // LOS FORMULARIOS se vuelven a llenar con lo que se declaró: deja
         // ver de dónde salió el % y rellena el «mes anterior» y la deuda
         // que se arrastran. REEMPLAZA el mapa porque el efecto corre al
@@ -2005,6 +2043,25 @@ export function CierresPage() {
   }
 
   /**
+   * Los % POR SUCURSAL cargados a mano (Reporte de monitores), ya como
+   * números: es lo que la tabla «Por sucursal» lee para llenar SU columna
+   * — sin esto, esa columna salía en «—» en el papel.
+   */
+  function manualesDe(): Record<string, Record<string, number>> {
+    const salida: Record<string, Record<string, number>> = {}
+    for (const [clave, porcentajes] of Object.entries(desgloses)) {
+      if (!esDesgloseManual(clave)) continue
+      const fila: Record<string, number> = {}
+      for (const [sucursal, texto] of Object.entries(porcentajes)) {
+        const n = leerPorcentaje(texto)
+        if (n !== null) fila[sucursal] = n
+      }
+      if (Object.keys(fila).length > 0) salida[clave] = fila
+    }
+    return salida
+  }
+
+  /**
    * Los puntos importados que traen FILAS POR SUCURSAL (las API de
    * Talento Humano y el presupuesto): es lo que la tabla «Por sucursal»
    * lee para llenar sus columnas — sin esto, Rotación, Ausentismo,
@@ -2115,7 +2172,9 @@ export function CierresPage() {
         sucursales: sucursalesCatalogo,
         // Las API de TH traen una fila por tienda: con esto sus columnas
         // dejan de salir vacías en el papel.
-        importes: importesThDe(importes)
+        importes: importesThDe(importes),
+        // …y Reporte de monitores carga SU % por tienda a mano.
+        manuales: manualesDe()
       })
       const conDesglose = matriz.columnas.some((c) => c.fuente !== 'manual')
 
@@ -2197,7 +2256,39 @@ export function CierresPage() {
   }
 
   /**
-   * Declara el % de un punto: el estado local se mueve con cada tecla y se
+   * GUARDAR EL % POR SUCURSAL de un punto declarado a mano (Reporte de
+   * monitores): el PROMEDIO de la lista se declara solo —es el número que
+   * va a la nota— y la lista completa se sube como evidencia, para que al
+   * recargar siga ahí.
+   *
+   * Sin ninguna carga el punto vuelve a «Sin declarar»: un 0 % no lo cargó
+   * nadie y sería mentir con forma de número.
+   */
+  const guardarDesglose = async (
+    indicador: CierreIndicador,
+    porcentajes: PorcentajePorSucursal
+  ): Promise<void> => {
+    setDesgloses((m) => ({ ...m, [indicador.clave]: porcentajes }))
+    const promedio = promedioDeDesglose(sucursalesCatalogo, porcentajes)
+    await declarar(indicador, promedio === null ? '' : String(promedio))
+    try {
+      await subirJsonCierros(
+        periodo,
+        departamento,
+        indicador.clave,
+        serializarDesglose(periodo, porcentajes),
+        'desglose.json'
+      )
+    } catch {
+      avisar(
+        'El % se declaró, pero no se pudieron guardar las sucursales: revisá que el bloque de Cierres del schema.sql esté aplicado.',
+        'aviso'
+      )
+    }
+  }
+
+  /**
+   * DECLARA el % de un punto: el estado local se mueve con cada tecla y se
    * persiste al salir del campo. Un cierre CERRADO no deja escribir — lo
    * corta el trigger de la base— y el error se avisa.
    */
@@ -3365,6 +3456,14 @@ export function CierresPage() {
                   // el mismo estado (un detalle a la vez) y sólo si hay
                   // resultado que mostrar.
                   const desplegadoImportacion = !!imp && desplegado === i.clave
+                  // EL DESGLOSE A MANO (Reporte de monitores): la lista de
+                  // sucursales con un % por tienda. El PROMEDIO que sale de
+                  // ahí es el que se declara al salir del campo — el mismo
+                  // número que va a la nota.
+                  const desplegadoManual = esDesgloseManual(i.clave) && desplegado === i.clave
+                  const porcentajesManual = desgloses[i.clave] ?? {}
+                  const promedioManual = promedioDeDesglose(sucursalesCatalogo, porcentajesManual)
+                  const cuentaManual = cuentaDeDesglose(sucursalesCatalogo, porcentajesManual)
                   // VIGENCIA DE LOS PERMISOS es el único de Talento Humano
                   // con TOLERANCIA: su objetivo (o su banda) fija el mínimo
                   // de vigentes que aprueba —los demás siguen exigiendo la
@@ -3402,6 +3501,26 @@ export function CierresPage() {
                           <span className="block text-[11px] text-slate-400">
                             {FUENTES_EXTERNAS[i.clave]}
                           </span>
+                        ) : null}
+                        {/* DESGLOSE A MANO: Reporte de monitores carga un
+                            % POR TIENDA en la lista del catálogo. Su botón
+                            es el mismo modelo del «Detalles», con la
+                            etiqueta que dice qué hace — «Por sucursal», que
+                            es lo que hay que cargar. */}
+                        {esDesgloseManual(i.clave) ? (
+                          <button
+                            type="button"
+                            onClick={() => setDesplegado((d) => (d === i.clave ? null : i.clave))}
+                            aria-expanded={desplegado === i.clave}
+                            aria-label={`Ver las sucursales de ${i.nombre}`}
+                            title="Cargar el % de cada sucursal"
+                            className="mt-1 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-primary-700 transition-colors hover:bg-primary-100"
+                          >
+                            <ChevronDown
+                              className={cn('h-3.5 w-3.5 transition-transform', desplegado === i.clave && 'rotate-180')}
+                            />
+                            Por sucursal
+                          </button>
                         ) : null}
                         {/* DEPLEGABLE del desglose: el mismo modelo del
                             «Detalles» de las conciliaciones — un botón en la
@@ -4817,6 +4936,91 @@ export function CierresPage() {
                             puedeCerrar={puedeCerrar}
                             nota={notaDeFormulario(grupoForm)}
                           />
+                        </td>
+                      </tr>
+                    ) : null,
+                    /* EL DESGLOSE A MANO: la lista de sucursales del
+                       catálogo con un % por tienda. El PROMEDIO de las
+                       cargadas es el del punto —se declara al salir del
+                       campo— y las en blanco no cuentan. */
+                    desplegadoManual ? (
+                      <tr key={`${i.id}-manual`} className="border-t border-slate-100 bg-slate-50">
+                        <td colSpan={6} className="px-4 py-3">
+                          <div className="rounded-xl border border-slate-200 bg-white p-3">
+                            <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                              {`Por sucursal · ${etiquetaPeriodo(periodo)}`}
+                            </p>
+                            {sucursalesCatalogo.length === 0 ? (
+                              <p className="text-xs text-slate-500">
+                                No se pudo cargar la lista de sucursales: recargá la página para volver a
+                                intentarlo.
+                              </p>
+                            ) : (
+                              <>
+                                <div className="-mx-1 overflow-x-auto px-1">
+                                  <table className="w-full min-w-[420px] text-xs">
+                                    <thead>
+                                      <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+                                        <th className="py-1 pr-4">Sucursal</th>
+                                        <th className="py-1 pr-4 text-right">% de la tienda</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {/* EL PROMEDIO DEL PUNTO, primero: es
+                                          el número que se declara y el que
+                                          va a la nota. */}
+                                      <tr className="border-b-2 border-slate-300">
+                                        <td className="py-1.5 pr-4 font-black text-slate-900">
+                                          Promedio del punto
+                                        </td>
+                                        <td className="py-1.5 text-right font-black tabular-nums text-slate-900">
+                                          {promedioManual === null ? '—' : `${promedioManual}%`}
+                                        </td>
+                                      </tr>
+                                      {sucursalesCatalogo.map((s) => (
+                                        <tr key={s} className="border-t border-slate-100">
+                                          <td className="py-1.5 pr-4 font-semibold text-slate-700">{s}</td>
+                                          <td className="py-1.5 text-right">
+                                            <input
+                                              type="text"
+                                              inputMode="decimal"
+                                              value={porcentajesManual[s] ?? ''}
+                                              disabled={cerrado}
+                                              placeholder="—"
+                                              aria-label={`Porcentaje de ${s}`}
+                                              onChange={(e) =>
+                                                setDesgloses((m) => ({
+                                                  ...m,
+                                                  [i.clave]: { ...(m[i.clave] ?? {}), [s]: e.target.value }
+                                                }))
+                                              }
+                                              onBlur={() => void guardarDesglose(i, porcentajesManual)}
+                                              className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-1 text-right text-xs font-bold tabular-nums text-slate-800 transition-colors focus:border-primary focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
+                                            />
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                                <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                                  El punto es <b>proporcional</b>: el promedio de las sucursales con número es
+                                  el % del punto y el peso se paga <b>peso × % / 100</b> —con {i.peso} puntos,{' '}
+                                  {promedioManual === null
+                                    ? 'sin cargas el punto queda «Sin declarar»'
+                                    : `un ${promedioManual} % aporta ${(
+                                        (i.peso * promedioManual) /
+                                        100
+                                      ).toLocaleString('es-VE', { maximumFractionDigits: 2 })}`}
+                                  . Las sucursales en blanco <b>no cuentan</b> en el promedio: van{' '}
+                                  <b>
+                                    {cuentaManual.conDato} de {sucursalesCatalogo.length}
+                                  </b>{' '}
+                                  con dato{cuentaManual.faltan > 0 ? `, faltan ${cuentaManual.faltan}` : ''}.
+                                </p>
+                              </>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ) : null

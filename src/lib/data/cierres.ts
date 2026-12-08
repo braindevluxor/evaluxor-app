@@ -700,14 +700,18 @@ export async function leerCsvCierros(
  * desplegable (sólo las filas que no cumplen) después de recargar — un
  * punto de API no trae archivo propio. `consulta.json` se reemplaza en
  * cada consulta.
+ *
+ * `nombre` lo cambia quien guarda OTRA cosa que una respuesta: el desglose
+ * por sucursal de Reporte de monitores usa `desglose.json` para no pisar
+ * la evidencia de una consulta.
  */
 export async function subirJsonCierros(
   periodo: string,
   departamento: string,
   indicador: string,
-  contenido: string
+  contenido: string,
+  nombre = 'consulta.json'
 ): Promise<{ nombre: string; ruta: string }> {
-  const nombre = 'consulta.json'
   const ruta = `${carpetaCsv(periodo, departamento, indicador)}/${nombre}`
   const { error } = await supabase.storage
     .from('cierres')
