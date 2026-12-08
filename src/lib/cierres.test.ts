@@ -904,6 +904,11 @@ describe('PDF por sucursal · la segunda cara del cierre', () => {
     expect(pagina).toContain('setMetasRed(')
     expect(pagina).toContain('setDeliveryRed(')
     expect(pagina).toContain('setSucursalesCatalogo(')
+    // …y le pasa sus IMPORTADOS, que es lo que llena las columnas de las
+    // API de Talento Humano (Rotación, Ausentismo, Cobertura, Permisos)
+    // que antes salían en «—» en el papel.
+    expect(pagina).toContain('function importesThDe')
+    expect(pagina).toContain('importes: importesThDe(importes)')
 
     // El papel: el campo opcional y la página nueva, con su guard.
     const pdf = fuente('./pdf/cierreKpi.ts')

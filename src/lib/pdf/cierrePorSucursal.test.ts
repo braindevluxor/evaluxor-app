@@ -337,4 +337,57 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
       'San Diego'
     ])
   })
+
+  it('las API de Talento Humano llenan sus columnas con su fila por tienda', () => {
+    const ROTACION = ind({ id: 't1', clave: 'rotacion_personal', nombre: 'Rotación de personal', fuente: 'API' })
+    const PERMISOS = ind({ id: 't2', clave: 'permisos_vigencia', nombre: 'Vigencia de los permisos', fuente: 'API' })
+    const PRESUPUESTO = ind({ id: 't3', clave: 'presupuesto', nombre: 'Control del presupuesto', fuente: 'CSV' })
+
+    const m = matrizPorSucursal({
+      indicadores: [ROTACION, PERMISOS, PRESUPUESTO],
+      valores: { t1: '50', t2: '100', t3: '0' },
+      promedios: {},
+      metas: null,
+      delivery: null,
+      sucursales: ['Acacias', 'La Mora'],
+      importes: {
+        rotacion_personal: {
+          tipo: 'th',
+          // UNA FILA POR TIENDA con su número.
+          r: { filas: [
+            { nombre: 'ACACIAS', valor: 3, ok: true },
+            { nombre: 'La Mora', valor: 7, ok: false }
+          ] }
+        },
+        permisos_vigencia: {
+          tipo: 'th',
+          // SIN número: el nombre viene concatenado con lo que es el permiso.
+          r: { filas: [
+            { nombre: 'ACACIAS · Permiso · INSOPESCA · Vigente', valor: null, ok: true },
+            { nombre: 'ACACIAS · Permiso · Bomberos · Vencido', valor: null, ok: false },
+            { nombre: 'La Mora · Permiso · INSOPESCA · Vigente', valor: null, ok: true }
+          ] }
+        },
+        presupuesto: {
+          tipo: 'th',
+          // Trae ÁREAS: no cruzan con ninguna tienda.
+          r: { filas: [{ nombre: 'RRHH', valor: null, ok: true }] }
+        }
+      }
+    })
+
+    const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas]))
+    // Rotación: el número de SU fila…
+    expect(por.get('Acacias')?.[0]).toEqual({ texto: '3', ok: true })
+    expect(por.get('La Mora')?.[0]).toEqual({ texto: '7', ok: false })
+    // Permisos: sin número → el % de SUS filas (1 de 2 = 50 %)…
+    expect(por.get('Acacias')?.[1]).toEqual({ texto: '50%', ok: false })
+    expect(por.get('La Mora')?.[1]).toEqual({ texto: '100%', ok: true })
+    // …y el presupuesto (áreas) no se mezcla con ninguna tienda.
+    expect(por.get('Acacias')?.[2]).toEqual({ texto: '—', ok: null })
+    expect(por.get('La Mora')?.[2]).toEqual({ texto: '—', ok: null })
+    // Sin filas de más, y las tres columnas con fuente real.
+    expect(m.filas.map((f) => f.sucursal)).toEqual(['Acacias', 'La Mora'])
+    expect(m.sinDesglose).toBe(0)
+  })
 })

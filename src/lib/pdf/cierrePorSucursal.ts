@@ -41,7 +41,24 @@ import { canonica, llaveSucursal as llaveNombre } from '../sucursalesNombres'
  */
 
 /** ¿De qué fuente sale la columna? Define de dónde se lee la celda. */
-export type FuenteColumna = 'evaluacion' | 'metas' | 'delivery' | 'departamento' | 'manual'
+export type FuenteColumna =
+  | 'evaluacion'
+  | 'metas'
+  | 'delivery'
+  | 'th'
+  | 'departamento'
+  | 'manual'
+
+/**
+ * Lo que la matriz necesita del PUNTO IMPORTADO (sólo lo que trae filas
+ * por sucursal): las API de Talento Humano y el Control del presupuesto.
+ * Se declara acá en vez de importar `Importado` de la pantalla para no
+ * acoplar el módulo a ella.
+ */
+export interface ImportadoTh {
+  tipo: 'th'
+  r: { filas: readonly { nombre: string; valor: number | null; ok: boolean }[] }
+}
 
 /** Una columna de la tabla: un indicador del corte. */
 export interface ColumnaPorSucursal {
@@ -85,19 +102,44 @@ export interface EntradaMatriz {
   delivery: ResultadoTH | null
   /** El catálogo de sucursales, para que aparezcan todas. */
   sucursales: readonly string[]
+  /**
+   * Los PUNTOS IMPORTADOS del corte, por clave: las API de Talento Humano
+   * traen una fila por tienda (Rotación, Ausentismo, Cobertura y
+   * Permisos), que es lo que llena sus columnas en la tabla.
+   */
+  importes?: Readonly<Record<string, ImportadoTh>>
 }
 
 /** La fuente de una columna, según lo que el punto trae. */
-function fuenteDe(i: CierreIndicador, promedios: Record<string, PromedioAutomatico>): FuenteColumna {
+function fuenteDe(
+  i: CierreIndicador,
+  promedios: Record<string, PromedioAutomatico>,
+  importes?: Readonly<Record<string, ImportadoTh>>
+): FuenteColumna {
   if (i.clave === 'metas_ventas') return 'metas'
   if (i.clave === 'delivery_red') return 'delivery'
   if (promedios[i.clave]) return 'evaluacion'
+  // Las API de TH (y el presupuesto) traen sus filas en el importado.
+  if (importes?.[i.clave]?.tipo === 'th') return 'th'
   return 'manual'
 }
 
 /** El nombre corto de la columna: el del punto, sin el grupo. */
 function nombreColumna(i: CierreIndicador): string {
   return i.nombre.split(' · ')[0]
+}
+
+/**
+ * La SUCURSAL de una fila de las API de Talento Humano.
+ *
+ * Rotación, Ausentismo y Cobertura mandan UNA FILA POR TIENDA con su
+ * nombre; Permisos concatenó «SUCURSAL · TIPO · CATEGORÍA · ESTADO» y
+ * sólo interesa la primera parte. El Control del presupuesto trae ÁREAS
+ * (RRHH, Compras…), que no cruzan con ninguna tienda — por eso su
+ * columna queda en «—» en la tabla por sucursal.
+ */
+function sucursalDeFilaTh(nombre: string): string {
+  return nombre.split(' · ')[0].trim()
 }
 
 /**
@@ -110,7 +152,7 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
   const columnas: ColumnaPorSucursal[] = activos.map((i) => ({
     clave: i.clave,
     nombre: nombreColumna(i),
-    fuente: fuenteDe(i, entrada.promedios),
+    fuente: fuenteDe(i, entrada.promedios, entrada.importes),
     declarado: leerPorcentaje(entrada.valores[i.id] ?? '')
   }))
 
@@ -139,11 +181,16 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
   }
   for (const t of entrada.metas?.tiendas ?? []) meter(t.sucursal)
   for (const f of entrada.delivery?.filas ?? []) meter(f.nombre)
+  // OJO con las filas de las API de TH: NO se meten al universo. Sus
+  // columnas sólo LLENAN las tiendas del catálogo — meterlas abriría
+  // filas de más, porque el presupuesto trae ÁREAS (RRHH, Compras…) que
+  // no son tiendas. Si la API trae una tienda que el catálogo no tiene,
+  // no aparece: el catálogo es el que manda.
 
   // ÍNDICES por columna, cruzando por la MISMA llave canónica.
   const porColumna = activos.map((i) => {
     const mapa = new Map<string, CeldaPorSucursal>()
-    const fuente = fuenteDe(i, entrada.promedios)
+    const fuente = fuenteDe(i, entrada.promedios, entrada.importes)
     const sinDato: CeldaPorSucursal = { texto: '—', ok: null }
     if (fuente === 'evaluacion') {
       const lista = entrada.promedios[i.clave]?.sucursales ?? []
@@ -172,6 +219,30 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
           canon(f.nombre),
           f.valor === null ? sinDato : { texto: numeroPor(f.valor), ok: f.ok }
         )
+      }
+    } else if (fuente === 'th') {
+      // Las API de Talento Humano: UNA FILA POR TIENDA con su número
+      // (rotación, ausentismo, cobertura). Sin número —Permisos, que
+      // juzga por vigencia— manda el % de SUS filas que están bien.
+      const agrupado = new Map<string, { total: number; cumplen: number; valores: number[] }>()
+      for (const f of entrada.importes?.[i.clave]?.r.filas ?? []) {
+        const suc = canon(sucursalDeFilaTh(f.nombre))
+        if (!suc) continue
+        const g = agrupado.get(suc) ?? { total: 0, cumplen: 0, valores: [] }
+        g.total++
+        if (f.ok) g.cumplen++
+        if (f.valor !== null) g.valores.push(f.valor)
+        agrupado.set(suc, g)
+      }
+      for (const [suc, g] of agrupado) {
+        if (g.valores.length > 0) {
+          const promedio =
+            Math.round((g.valores.reduce((a, b) => a + b, 0) / g.valores.length) * 100) / 100
+          mapa.set(suc, { texto: numeroPor(promedio), ok: g.cumplen === g.total })
+        } else {
+          const pct = Math.round((g.cumplen / g.total) * 100)
+          mapa.set(suc, { texto: `${pct}%`, ok: pct === 100 })
+        }
       }
     }
     return { fuente, mapa, sinDato }
@@ -288,9 +359,9 @@ export function pintarPaginaPorSucursal(
   const notas = datos.notas ?? [
     'Cada indicador en su columna: verde cumple, rojo no cumple y «—» es sin dato para esa tienda en este período.',
     matriz.sinDesglose > 0
-      ? `${matriz.sinDesglose} indicador(es) se declaran a mano sin desglose por sucursal (Distribución de carnes y Reporte de monitores).`
+      ? `${matriz.sinDesglose} indicador(es) no traen dato por sucursal (se declaran a mano o sus filas no son por tienda): quedan en «—».`
       : '',
-    'Metas por ventas muestra el % de departamentos de la tienda que llegaron a su meta; Delivery, el % entregado.'
+    'Las columnas de evaluación salen del promedio de las tiendas; las de API, de su fila por tienda.'
   ].filter(Boolean)
   let notaY = y + 5
   for (const nota of notas) {

@@ -117,7 +117,7 @@ import {
   type PromedioAutomatico
 } from '../lib/data/cierres'
 import { sucursalesPublicas } from '../lib/data/menuSucursal'
-import { matrizPorSucursal } from '../lib/pdf/cierrePorSucursal'
+import { matrizPorSucursal, type ImportadoTh } from '../lib/pdf/cierrePorSucursal'
 import { matrizPorComprador, type DepartamentoComprador } from '../lib/pdf/cierrePorComprador'
 import {
   DetalleComparativa,
@@ -1968,6 +1968,20 @@ export function CierresPage() {
   const cerrado = cierre?.estado === 'CERRADO'
 
   /**
+   * Los puntos importados que traen FILAS POR SUCURSAL (las API de
+   * Talento Humano y el presupuesto): es lo que la tabla «Por sucursal»
+   * lee para llenar sus columnas — sin esto, Rotación, Ausentismo,
+   * Cobertura y Vigencia de permisos salían en «—» en el papel.
+   */
+  function importesThDe(registro: Record<string, Importado>): Record<string, ImportadoTh> {
+    const salida: Record<string, ImportadoTh> = {}
+    for (const [clave, imp] of Object.entries(registro)) {
+      if (imp.tipo === 'th') salida[clave] = imp
+    }
+    return salida
+  }
+
+  /**
    * Los departamentos de UN punto importado, con su número y si cumple:
    * es lo que la tabla POR COMPRADOR agrupa. Cada tipo trae lo suyo —los
    * puntos que no tienen departamento (Frecuencia, OC, lo manual) no
@@ -2061,7 +2075,10 @@ export function CierresPage() {
         promedios,
         metas: metasRed,
         delivery: deliveryRed,
-        sucursales: sucursalesCatalogo
+        sucursales: sucursalesCatalogo,
+        // Las API de TH traen una fila por tienda: con esto sus columnas
+        // dejan de salir vacías en el papel.
+        importes: importesThDe(importes)
       })
       const conDesglose = matriz.columnas.some((c) => c.fuente !== 'manual')
 
