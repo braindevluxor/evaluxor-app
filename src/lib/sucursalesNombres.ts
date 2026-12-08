@@ -45,9 +45,11 @@ export function llaveSucursal(texto: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    // La puntuación que a veces pega el export («La Mora.»): no es parte
-    // del nombre de la tienda.
-    .replace(/[.,;:'"()]/g, ' ')
+    // La puntuación se ELIMINA —sin dejar espacio—: «La Mora.» queda
+    // «La mora» y, sobre todo, «I.P.S.F.A» queda «ipsfa»: si los puntos
+    // se reemplazaran por espacio, la sigla quedaría «i p s f a» y no
+    // cruzaría con ninguna tienda.
+    .replace(/[.,;:'"()]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     // El artículo no cambia de qué tienda se habla: «Las Acacias» es

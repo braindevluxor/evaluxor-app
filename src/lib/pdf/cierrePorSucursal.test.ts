@@ -390,4 +390,44 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
     expect(m.filas.map((f) => f.sucursal)).toEqual(['Acacias', 'La Mora'])
     expect(m.sinDesglose).toBe(0)
   })
+
+  it('los NOMBRES REALES de las API cruzan con el catálogo (los4 que faltaban)', () => {
+    const ROTACION = ind({ id: 'r1', clave: 'rotacion_personal', nombre: 'Rotación de personal', fuente: 'API' })
+    // Así los trae la API / el Excel, y así están en el catálogo.
+    const CATALOGO = ['San Diego', 'Euromaxx Villas de Aragua', 'IPSFA Maracay', 'IPSFA Barquisimeto']
+
+    const m = matrizPorSucursal({
+      indicadores: [ROTACION],
+      valores: { r1: '100' },
+      promedios: {},
+      metas: null,
+      delivery: null,
+      sucursales: CATALOGO,
+      importes: {
+        rotacion_personal: {
+          tipo: 'th',
+          r: { filas: [
+            { nombre: 'EUROMAXX (SAN DIEGO)', valor: 3, ok: true },
+            { nombre: 'EUROMAXX (VILLAS)', valor: 4, ok: true },
+            { nombre: 'I.P.S.F.A', valor: 2, ok: false },
+            { nombre: 'BARQUISIMETO', valor: 1, ok: true }
+          ] }
+        }
+      }
+    })
+
+    const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas[0]]))
+    // Las cuatro caen en SU fila oficial con el nombre del catálogo…
+    expect(por.get('San Diego')).toEqual({ texto: '3', ok: true })
+    expect(por.get('Euromaxx Villas de Aragua')).toEqual({ texto: '4', ok: true })
+    expect(por.get('IPSFA Maracay')).toEqual({ texto: '2', ok: false })
+    expect(por.get('IPSFA Barquisimeto')).toEqual({ texto: '1', ok: true })
+    // …sin abrir filas de más (en orden alfabético, como se imprimen).
+    expect(m.filas.map((f) => f.sucursal)).toEqual([
+      'Euromaxx Villas de Aragua',
+      'IPSFA Barquisimeto',
+      'IPSFA Maracay',
+      'San Diego'
+    ])
+  })
 })
