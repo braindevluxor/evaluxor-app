@@ -1,9 +1,7 @@
-// `vitest/config` re-exporta el `defineConfig` de Vite con la sección
-// `test` habilitada en los tipos: sin éste, agregar `pool` a la config
-// tira «'test' does not exist in type 'UserConfigExport'». En runtime es
-// el mismo defineConfig —el build de producción no cambia.
-import { defineConfig } from 'vitest/config'
-import type { Plugin } from 'vite'
+// `vitest.config.ts` vive aparte con la sección `test`: éste importa al
+// `defineConfig` de Vite a secas, así el BUILD de producción no depende
+// de vitest en absoluto.
+import { defineConfig, type Plugin } from 'vite'
 import { execSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -195,16 +193,6 @@ export default defineConfig({
   ],
   optimizeDeps: {
     include: ['jspdf', 'jspdf-autotable']
-  },
-  test: {
-    // Los tests corren sobre ESTA config (no hay `vitest.config` aparte).
-    //
-    // Workers por THREAD y no por PROCESO: el aislamiento es el mismo
-    // (cada archivo sigue en su contexto) y en Windows el arranque de
-    // ~190 procesos cuesta más que los tests mismos. `isolate: false`
-    // (reutilizar el worker entre archivos) se probó y ROMPE: los mocks
-    // de supabase de un archivo se filtran al siguiente — por eso no va.
-    pool: 'threads'
   },
   server: {
     proxy: {
