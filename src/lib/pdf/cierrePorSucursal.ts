@@ -163,6 +163,19 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
     const llave = llaveNombre(s)
     if (llave) oficiales.set(llave, s.trim())
   }
+  // SIN CATÁLOGO (la RPC no respondió): el respaldo son las sucursales
+  // de la EVALUACIÓN, que salen de la misma base y con las mismas
+  // nombres oficiales. Así el cruce de las API sigue resolviendo
+  // «EUROMAXX (SAN DIEGO)» → «San Diego» en vez de dejar la columna
+  // entera en «—» por un catálogo que no llegó.
+  if (oficiales.size === 0) {
+    for (const i of activos) {
+      for (const s of entrada.promedios[i.clave]?.sucursales ?? []) {
+        const llave = llaveNombre(s.sucursal)
+        if (llave && !oficiales.has(llave)) oficiales.set(llave, s.sucursal.trim())
+      }
+    }
+  }
   const clavesOficiales = [...oficiales.keys()]
   const canon = (nombre: string) => canonica(llaveNombre(nombre), clavesOficiales)
 

@@ -919,6 +919,22 @@ describe('PDF por sucursal · la segunda cara del cierre', () => {
     expect(tabla).toContain("pdf.addPage('a4', 'landscape')")
     expect(tabla).toContain("head: [['Sucursal', ...matriz.columnas.map((c) => c.nombre)]]")
   })
+
+  it('el catálogo de sucursales se carga en TODOS los departamentos', () => {
+    // La carga vivía DENTRO de `if (d === 'Red de sucursales')` y su
+    // `else` la dejaba VACÍA: en Talento Humano no había oficiales contra
+    // qué cruzar «EUROMAXX (SAN DIEGO)» y las columnas de Rotación,
+    // Ausentismo, Cobertura y Permisos salían en «—» en el papel.
+    const iCatalogo = pagina.indexOf('setSucursalesCatalogo(')
+    const iRed = pagina.indexOf("if (d === 'Red de sucursales')")
+    expect(iCatalogo).toBeGreaterThan(-1)
+    // Corre ANTES del bloque de Red: en el flujo común que pasa por
+    // TODOS los departamentos (junto a los promedios, en paralelo).
+    expect(iRed).toBeGreaterThan(iCatalogo)
+    expect(pagina).toContain('const [prom, catalogo] = await Promise.all([')
+    // …y ya no hay nada que la vacíe para los demás departamentos.
+    expect(pagina).not.toContain('setSucursalesCatalogo([])')
+  })
 })
 
 describe('comparativa de precios · se importa del cuadro del Dpto. de Precios', () => {

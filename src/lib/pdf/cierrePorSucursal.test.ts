@@ -430,4 +430,43 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
       'San Diego'
     ])
   })
+
+  it('SIN catálogo el cruce no se cae: las sucursales de la evaluación hacen de oficiales', () => {
+    // El bug real de TH: el catálogo sólo lo cargaba Red de sucursales, en
+    // Talento Humano llegaba VACÍO y —sin oficiales contra qué comparar—
+    // `canonica` devolvía la llave tal cual: «EUROMAXX (SAN DIEGO)» no
+    // resolvía «San Diego» y TODA la columna salía en «—».
+    const ROTACION = ind({ id: 'r1', clave: 'rotacion_personal', nombre: 'Rotación de personal', fuente: 'API' })
+    const EVAL = ind({ id: 'e1', clave: 'evaluacion_sucursal', nombre: 'Evaluación en sucursal' })
+
+    const m = matrizPorSucursal({
+      indicadores: [EVAL, ROTACION],
+      valores: { e1: '90', r1: '50' },
+      // La única fuente de nombres oficiales que sí está: la evaluación.
+      promedios: { evaluacion_sucursal: prom([
+        { sucursal: 'San Diego', promedio: 91 },
+        { sucursal: 'La Mora', promedio: 88 }
+      ]) },
+      metas: null,
+      delivery: null,
+      sucursales: [], // ← el catálogo NO llegó (RPC caída o no-Red)
+      importes: {
+        rotacion_personal: {
+          tipo: 'th',
+          r: { filas: [
+            { nombre: 'EUROMAXX (SAN DIEGO)', valor: 3.76, ok: true },
+            { nombre: 'MORA', valor: 4.55, ok: true }
+          ] }
+        }
+      }
+    })
+
+    const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas]))
+    // Las dos columnas cruzan aunque no haya catálogo…
+    expect(por.get('San Diego')?.[1]).toEqual({ texto: '3,8', ok: true })
+    expect(por.get('La Mora')?.[1]).toEqual({ texto: '4,6', ok: true })
+    expect(por.get('San Diego')?.[0]).toEqual({ texto: '91', ok: false })
+    // …con los nombres oficiales de la evaluación, sin filas de más.
+    expect(m.filas.map((f) => f.sucursal)).toEqual(['La Mora', 'San Diego'])
+  })
 })

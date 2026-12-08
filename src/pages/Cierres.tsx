@@ -1835,8 +1835,21 @@ export function CierresPage() {
       for (const [id, valor] of Object.entries(estado.valores)) crudo[id] = String(valor)
 
       // LOS PROMEDIOS: los puntos con módulo + ítem no se declaran a mano.
-      const prom = await promediosDe(p, d)
+      // EL CATÁLOGO DE SUCURSALES va en la MISMA tanda: la tabla «Por
+      // sucursal» lo usa para nombrar las filas y para cruzar contra él los
+      // nombres de las API («EUROMAXX (SAN DIEGO)» es «San Diego»). Antes
+      // sólo lo cargaba Red de sucursales y en Talento Humano quedaba
+      // vacío: sin oficiales contra qué comparar, el cruce no resolvía
+      // NADA y las columnas de Rotación, Ausentismo, Cobertura y Permisos
+      // salían todas en «—» en el papel.
+      const [prom, catalogo] = await Promise.all([
+        promediosDe(p, d),
+        sucursalesPublicas()
+          .then((lista) => lista.map((s) => s.nombre))
+          .catch(() => [])
+      ])
       setPromedios(prom)
+      setSucursalesCatalogo(catalogo)
       if (estado.cierre?.estado === 'ABIERTO') {
         const aEscribir: Promise<void>[] = []
         for (const i of inds) {
@@ -1903,20 +1916,11 @@ export function CierresPage() {
             .then(async (b) => (b ? deliveryDelMatriz(await leerMatrizXlsx(b.blob)) : null))
             .catch(() => null)
         )
-        // EL CATÁLOGO, para que aparezcan TODAS las tiendas —aunque este
-        // período no traigan datos de ninguna fuente.
-        setSucursalesCatalogo(
-          await sucursalesPublicas()
-            .then((lista) => lista.map((s) => s.nombre))
-            .catch(() => [])
-        )
-
         if (aEscribirExternos.length) await Promise.all(aEscribirExternos)
       } else {
         setDetalleMetas(null)
         setMetasRed(null)
         setDeliveryRed(null)
-        setSucursalesCatalogo([])
       }
 
       setValores(crudo)
