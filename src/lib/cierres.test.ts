@@ -170,9 +170,10 @@ describe('cierres · dónde vive', () => {
 
   it('el desglose se llama «Detalles» y un punto a nivel de módulo abre columnas por ÍTEM', () => {
     // La etiqueta: ya no dice «Por sucursal» (una evaluación de departamento
-    // no es de ninguna sucursal).
+    // no es de ninguna sucursal). Se protege el STRING del botón: la frase
+    // vive en los comentarios de la página del PDF por sucursal.
     expect(pagina).toContain('Detalles')
-    expect(pagina).not.toContain('Por sucursal')
+    expect(pagina).not.toContain("'Por sucursal'")
     expect(pagina).toContain('aria-label={`Ver detalle de ${i.nombre}`}')
     // Un punto MODULO no tiene SKU: sus columnas son los ítems del módulo.
     // Hay DOS formas de llegar —`MODULO` (un módulo con item null) y
@@ -219,6 +220,12 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain("from '../components/PortalCabecera'")
     expect(pagina).toContain('aria-label="Período del cierre"')
     expect(pagina).toContain('aria-label="Departamento del cierre"')
+    // Los dos anulan el estilo de FOCO del componente Select (trae
+    // `focus:border-primary` y con eso quedaba el CUADRO MARCADO al
+    // enfocar el selector); el foco por teclado se sigue viendo con
+    // el outline.
+    expect(pagina.split('focus:border-transparent focus:bg-transparent').length - 1).toBe(2)
+    expect(pagina).toContain('focus-visible:outline-2')
     // La tarjeta superior de la página ya no existe.
     expect(pagina).not.toContain('EL CORTE: período y departamento')
   })
@@ -282,9 +289,10 @@ describe('cierres · dónde vive', () => {
   it('el punto automático se DESPLIEGA con el detalle', () => {
     // El botón en la fila y la fila extendida con la tabla por tienda.
     // La etiqueta ya no dice «Por sucursal»: una evaluación de departamento
-    // no es de ninguna sucursal.
+    // no es de ninguna sucursal (la frase del PDF es OTRA cosa, y ésta
+    // protege el string del botón).
     expect(pagina).toContain('Detalles')
-    expect(pagina).not.toContain('Por sucursal')
+    expect(pagina).not.toContain("'Por sucursal'")
     expect(pagina).toContain('aria-expanded={desplegado === i.clave}')
     expect(pagina).toContain('Detalle · {etiquetaPeriodo(periodo)}')
     expect(pagina).toContain('sucursalesDelPeriodo')
@@ -807,7 +815,14 @@ describe('carga masiva · dónde vive', () => {
     // …el slot se arma con la familia, no con una clave a mano…
     expect(pagina).toContain('const familia = familiaDe(ind.clave)')
     expect(pagina).toContain('esFamilia: !!familia')
-    expect(pagina).toContain('Un archivo para')
+    // …y el de disponibilidad se sube en VARIAS PARTES (el reporte sale
+    // del sistema partido): el slot y el botón de la fila lo permiten y
+    // las partes se unen con UNA cabecera antes de parsear.
+    expect(pagina).toContain('Una o varias partes del mismo reporte')
+    expect(pagina).toContain('multiple={aceptaPartes(slot.id)}')
+    expect(pagina).toContain('multiple={aceptaPartes(i.clave)}')
+    expect(pagina).toContain('async function combinarPartes')
+    expect(pagina).toContain('unirPartes(textos)')
     // …y cada punto lista SU criterio, para que se vea por qué un mismo CSV
     // da tres números distintos.
     expect(pagina).toContain('function criterioDe(clave: string)')
@@ -875,5 +890,90 @@ describe('cómo obtener el reporte', () => {
     expect(pagina).toContain('comoObtenerDe(p.ind.config)')
     // El botón de importar también la muestra al pasar el mouse.
     expect(pagina).toContain('`${tituloDeImportacion(i.clave)} — ${comoObtenerDe(i.config)}')
+  })
+})
+
+
+describe('PDF por sucursal · la segunda cara del cierre', () => {
+  it('la pantalla arma la matriz y el documento la pinta en horizontal', () => {
+    // La pantalla: arma la matriz con las tres fuentes que el loader trae
+    // (promedios, metas por tienda, delivery + catálogo) y sólo la manda
+    // al PDF si hay ALGUNA columna con desglose por tienda.
+    expect(pagina).toContain('matrizPorSucursal({')
+    expect(pagina).toContain('...(conDesglose ? { porSucursal: matriz } : {})')
+    expect(pagina).toContain('setMetasRed(')
+    expect(pagina).toContain('setDeliveryRed(')
+    expect(pagina).toContain('setSucursalesCatalogo(')
+
+    // El papel: el campo opcional y la página nueva, con su guard.
+    const pdf = fuente('./pdf/cierreKpi.ts')
+    expect(pdf).toContain('porSucursal?: MatrizPorSucursal')
+    expect(pdf).toContain('pintarPaginaPorSucursal(pdf, datos.porSucursal')
+
+    const tabla = fuente('./pdf/cierrePorSucursal.ts')
+    expect(tabla).toContain("pdf.addPage('a4', 'landscape')")
+    expect(tabla).toContain("head: [['Sucursal', ...matriz.columnas.map((c) => c.nombre)]]")
+  })
+})
+
+describe('comparativa de precios · se importa del cuadro del Dpto. de Precios', () => {
+  it('el % es el promedio de la ÚLTIMA columna del mes, con todas las columnas para el desglose', () => {
+    const compras = fuente('./cierresCompras.ts')
+    expect(compras).toContain('export function comparativaPreciosDelCsv')
+    expect(compras).toContain('TOTAL PORCENTUAL')
+    expect(compras).toContain('indiceColumna(cabecera, `sem ${n} %`)')
+
+    // La pantalla: es un CSV (NO un Excel: no está en CLAVES_EXCEL) y el
+    // desglose imprime TODAS las columnas por departamento.
+    expect(pagina).toContain("'comparativa_precios'")
+    expect(pagina).not.toContain('HOJA_COMPARATIVA')
+    expect(pagina).toContain('comparativaPreciosDelCsv(texto, periodo)')
+    expect(pagina).toContain("tipo: 'comparativa'")
+    expect(pagina).toContain('<DetalleComparativa r={imp.r}')
+
+    // Se RESTAURA al abrir, por el mismo camino que la importación.
+    expect(pagina).toContain("if (clave === 'comparativa_precios')")
+
+    // Y en la base deja de ser MANUAL (ahora es un CSV).
+    expect(sql).toContain("clave = 'comparativa_precios' and fuente = 'MANUAL'")
+    expect(sql).toContain("fuente = 'CSV', updated_at = now()")
+  })
+})
+
+describe('cierre de Compras · la cara POR COMPRADOR', () => {
+  it('la pantalla arma la tabla con los datos ya importados y el papel la pinta', () => {
+    // La pantalla: por CLAVE, extrae los departamentos del importado con su
+    // número y su «cumple», y arma la matriz con el mapa de compradores.
+    expect(pagina).toContain('function departamentosDe(clave: string)')
+    expect(pagina).toContain('matrizPorComprador({')
+    expect(pagina).toContain("rentabilidad_deptos: departamentosDe('rentabilidad_deptos')")
+    expect(pagina).toContain('...(conComprador ? { porComprador } : {})')
+    // La regla de Comparativa usa el MISMO juez que el punto.
+    expect(pagina).toContain('alcanzaElPunto(indicador, f.totalPorcentual)')
+
+    // El papel: la segunda cara con su título y sus notas.
+    const pdf = fuente('./pdf/cierreKpi.ts')
+    expect(pdf).toContain("rotulo: 'Por comprador'")
+    expect(pdf).toContain('notasPorComprador(datos.porComprador)')
+
+    // Y la regla de cada columna vive en el módulo.
+    const tabla = fuente('./pdf/cierrePorComprador.ts')
+    expect(tabla).toContain("rentabilidad_deptos: 'promedio'")
+    expect(tabla).toContain("comparativa_precios: 'promedio'")
+    expect(tabla).toContain("objetivos_ventas: 'cumplen'")
+    expect(tabla).toContain("devoluciones_centro_depto: 'cumplen'")
+    expect(tabla).toContain("frecuencia_despacho: 'cumplen'")
+
+    // Las Órdenes de compra son de los analistas: fuera de la tabla.
+    expect(tabla).toContain("FUERA_DE_COMPRADORES = new Set(['oc_abiertas', 'oc_no_programadas'])")
+
+    // Armado a prueba de errores: si algo falla se AVISA en pantalla en
+    // vez de perder el PDF en silencio, y sin departamentos importados
+    // también se dice por qué salió sin esa hoja.
+    expect(pagina).toContain('No se pudo armar el PDF del cierre')
+    expect(pagina).toContain('sin la hoja por comprador')
+    // …y un importado guardado con la versión anterior del parser (sin
+    // `departamentos`) no tira el armado entero.
+    expect(pagina).toContain('p.departamentos ?? []')
   })
 })

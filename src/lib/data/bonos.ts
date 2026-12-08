@@ -758,8 +758,13 @@ export async function alternarExclusion(
     return false
   }
 
+  // LA TABLA ES LA DE EXCLUIDOS: sólo lleva la identidad (cargo,
+  // nacionalidad, DNI). `bonos_cargo_ocupante` es la OTRA cara de la
+  // lista —el que no está en la nómina y cobra por excepción— y ése pide
+  // nombre y sucursal: escribir acá tiraba «null value in column
+  // "nombre"» en el insert de la exclusión.
   const { error } = await supabase
-    .from('bonos_cargo_ocupante')
+    .from('bonos_cargo_excluido')
     .insert({ bono_cargo_id: bonoCargoId, nacionalidad, dni })
   if (error) throw new Error(mensajeDeError(error, 'No se pudo excluir al trabajador.'))
   return true

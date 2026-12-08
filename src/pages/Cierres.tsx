@@ -16,6 +16,7 @@ import {
   saldosNegativosDelCsv,
   textoDeCsv,
   transferenciasAbiertasDelCsv,
+  unirPartes,
   type ResultadoCronograma,
   type ResultadoDevoluciones25,
   type ResultadoRotacion,
@@ -24,6 +25,7 @@ import {
 } from '../lib/cierresCsv'
 import {
   bandasDeConfig,
+  comparativaPreciosDelCsv,
   compradoresDeConfig,
   evaluarObjetivos,
   evaluarRentabilidad,
@@ -44,6 +46,7 @@ import {
   llaveDeDepartamento,
   type BandaRentabilidad,
   type PonderacionVentas,
+  type ResultadoComparativa,
   type ResultadoFrecuencia,
   type ResultadoMetasSucursales,
   type ResultadoObjetivos,
@@ -113,7 +116,11 @@ import {
   type CierreIndicador,
   type PromedioAutomatico
 } from '../lib/data/cierres'
+import { sucursalesPublicas } from '../lib/data/menuSucursal'
+import { matrizPorSucursal } from '../lib/pdf/cierrePorSucursal'
+import { matrizPorComprador, type DepartamentoComprador } from '../lib/pdf/cierrePorComprador'
 import {
+  DetalleComparativa,
   DetalleFrecuencia,
   DetalleMetasPorTienda,
   DetalleObjetivos,
@@ -233,6 +240,11 @@ const CLAVES_IMPORTABLES = [
   'frecuencia_despacho',
   'oc_abiertas',
   'oc_no_programadas',
+  // COMPRAS · COMPARATIVA DE PRECIOS: el cuadro semanal del Dpto. de
+  // Precios en CSV (una fila por departamento, semanas y «TOTAL
+  // PORCENTUAL») — el % es el promedio de esa ÚLTIMA columna en el mes
+  // del cierre; TODAS las columnas se muestran en el desglose.
+  'comparativa_precios',
   // MERCADEO: Delivery, con un Excel de una fila por sucursal (META y lo
   // entregado del mes). Los otros nueve puntos se declaran con un
   // formulario, no importando (ver `GRUPOS_FORMULARIO`). IMPORTADOS: la
@@ -260,7 +272,6 @@ const CLAVES_API = ['permisos_vigencia', 'rotacion_personal', 'ausentismo', 'cob
 /** Los puntos cuyo archivo es un `.xlsx` (Delivery y las dos de OC). */
 const CLAVES_EXCEL = ['delivery', 'delivery_red', 'oc_abiertas', 'oc_no_programadas'] as const
 
-
 /** ¿Este punto se importa de un Excel y no de un CSV? */
 function esExcelClave(clave: string): boolean {
   return (CLAVES_EXCEL as readonly string[]).includes(clave)
@@ -287,11 +298,20 @@ const FAMILIAS_DE_ARCHIVO: {
   reporte: string
   /** Las claves de los puntos que leen ESE archivo. */
   claves: readonly string[]
+  /**
+   * ¿Se puede subir en VARIAS PARTES? El sistema parte los reportes
+   * grandes y acá se unen (cabecera única) antes de parsear — el archivo
+   * que queda guardado es el COMBINADO, para que la descarga posterior
+   * traiga lo mismo que se importó.
+   */
+  partes?: boolean
 }[] = [
   {
     id: 'disponibilidad',
     reporte: 'Reporte de disponibilidad de inventario',
-    claves: ['saldos_negativos', 'rotacion_importados', 'rotacion_centro']
+    claves: ['saldos_negativos', 'rotacion_importados', 'rotacion_centro'],
+    // Es el que sale en varios archivos: miles de filas por almacén.
+    partes: true
   },
   {
     id: 'devoluciones',
@@ -314,6 +334,36 @@ const FAMILIAS_DE_ARCHIVO: {
 /** La familia a la que pertenece una clave (null = es un archivo suelto). */
 function familiaDe(clave: string): (typeof FAMILIAS_DE_ARCHIVO)[number] | null {
   return FAMILIAS_DE_ARCHIVO.find((f) => f.claves.includes(clave)) ?? null
+}
+
+/**
+ * ¿Este punto se puede subir EN VARIAS PARTES? La misma regla para el
+ * botón de la fila y para el slot de la carga masiva: los claves de una
+ * familia que declare `partes` (hoy, el reporte de disponibilidad).
+ */
+function aceptaPartes(claveOId: string): boolean {
+  return FAMILIAS_DE_ARCHIVO.some(
+    (f) => f.partes && (f.id === claveOId || f.claves.includes(claveOId))
+  )
+}
+
+/**
+ * VARIAS PARTES de un mismo reporte → UN solo `File`.
+ *
+ * Cada parte se decodifica con el MISMO respaldo de siempre (UTF-8 o
+ * Windows-1252) y `unirPartes` las junta con una sola cabecera. El nombre
+ * deja ver cuántas entraron —es el que se guarda y se descarga después—.
+ */
+async function combinarPartes(archivos: readonly File[]): Promise<File> {
+  if (archivos.length === 1) return archivos[0]
+  const textos = await Promise.all(
+    archivos.map(async (f) => textoDeCsv(new Uint8Array(await f.arrayBuffer())))
+  )
+  const base = archivos[0].name.replace(/\.csv$/i, '')
+  const combinado = unirPartes(textos)
+  return new File([combinado], `${base} (${archivos.length} partes).csv`, {
+    type: 'text/csv'
+  })
 }
 
 /**
@@ -454,7 +504,12 @@ function tituloDeImportacion(clave: string): string {
     case 'devoluciones_centro':
       return 'Importar el reporte de Devoluciones al proveedor (Centro de Distribución)'
     case 'rotacion_centro':
-      return 'Importar el Reporte de disponibilidad de inventario (Centro de Distribución)'
+      return 'Importar el Reporte de disponibilidad de inventario (Centro de Distribución, 1 o varias partes)'
+    case 'saldos_negativos':
+    case 'rotacion_importados':
+      return 'Importar el Reporte de disponibilidad de inventario (1 o varias partes)'
+    case 'comparativa_precios':
+      return 'Importar el CSV de Comparativa de precios (cuadro semanal del Dpto. de Precios)'
     case 'cronograma_despachos':
       return 'Importar el CSV de Pedidos y despachos desde almacén'
     case 'rentabilidad_deptos':
@@ -498,6 +553,9 @@ type Importado =
   // tienda sobre los archivos de Compras — el panel lo arma la misma
   // función que da el %, así que lo que se muestra es lo que se declara.
   | { tipo: 'metas'; r: ResultadoMetasSucursales; nombre: string; ruta: string; creado: string }
+  // COMPRAS · Comparativa de precios: el cuadro semanal del Dpto. de
+  // Precios, con TODAS sus columnas para el desglose.
+  | { tipo: 'comparativa'; r: ResultadoComparativa; nombre: string; ruta: string; creado: string }
 
 /**
  * El resultado de importar o restaurar un CSV de cierre: la MISMA cadena de
@@ -556,6 +614,16 @@ function importadoDeCsv(
       ruta,
       creado
     }
+  // COMPARATIVA DE PRECIOS: el cuadro del Dpto. de Precios, en CSV.
+  if (clave === 'comparativa_precios') {
+    return {
+      tipo: 'comparativa',
+      r: comparativaPreciosDelCsv(texto, periodo),
+      nombre,
+      ruta,
+      creado
+    }
+  }
   if (clave === 'frecuencia_despacho')
     return { tipo: 'frecuencia', r: frecuenciaDespachoDelCsv(texto, periodo), nombre, ruta, creado }
   // Sin clave conocida: Saldos Negativos, el punto por defecto de siempre.
@@ -570,9 +638,16 @@ function avisoDeSinDatos(imp: Importado): string {
   if (imp.tipo === 'frecuencia') return imp.r.resumen
   if (imp.tipo === 'oc') return imp.r.resumen
   if (imp.tipo === 'metas') return imp.r.resumen
+  if (imp.tipo === 'comparativa') return imp.r.resumen
   if (imp.tipo === 'devoluciones') return 'El archivo no trae devoluciones: no hay de dónde calcular el punto.'
   if (imp.tipo === 'transferencias') return 'El archivo no trae transferencias: no hay de dónde calcular el punto.'
-  if (imp.tipo === 'rotacion') return 'El archivo no trae stock con fecha de última recepción: no hay de dónde calcular el punto.'
+  if (imp.tipo === 'rotacion') {
+    // El parser arma el motivo concreto (sin filas del CD, filas rotas,
+    // sin stock…): «no trae stock con fecha» era el síntoma, no la causa.
+    return (
+      imp.r.aviso || 'El archivo no trae stock con fecha de última recepción: no hay de dónde calcular el punto.'
+    )
+  }
   if (imp.tipo === 'cronograma') return 'El archivo no trae despachos en el período: no hay de dónde calcular el punto.'
   return 'El archivo no trae negativos con fecha de última recepción: no hay de dónde calcular el punto.'
 }
@@ -586,6 +661,7 @@ function resumenDeImportacion(imp: Importado): string {
   if (imp.tipo === 'frecuencia') return imp.r.resumen
   if (imp.tipo === 'oc') return imp.r.resumen
   if (imp.tipo === 'metas') return imp.r.resumen
+  if (imp.tipo === 'comparativa') return imp.r.resumen
   if (imp.tipo === 'saldos') {
     const d = imp.r.rezagados === 0 ? 'ninguno con más de 3 días' : `${imp.r.rezagados} con más de 3 días`
     return `CSV importado: ${imp.r.negativos} negativos · ${imp.r.conFecha} con fecha (${imp.r.sinFecha} sin fecha, fuera del cálculo) · ${d} → ${imp.r.porcentaje} %.`
@@ -1103,7 +1179,7 @@ function ImportacionMasiva({
                     <p className="text-sm font-semibold text-slate-800">{slot.titulo}</p>
                     <p className="text-[11px] text-slate-400">
                       {slot.esFamilia
-                        ? `Un archivo para ${slot.puntos.length} puntos de ${cortes.length} ${cortes.length === 1 ? 'corte' : 'cortes'}: cada uno con su criterio.`
+                        ? `${aceptaPartes(slot.id) ? 'Una o varias partes del mismo reporte' : 'Un archivo'} para ${slot.puntos.length} puntos de ${cortes.length} ${cortes.length === 1 ? 'corte' : 'cortes'}: cada uno con su criterio.`
                         : tituloDeImportacion(slot.puntos[0].ind.clave)}
                     </p>
                     {/* CÓMO OBTENER EL REPORTE: la descripción que cargó el
@@ -1131,15 +1207,27 @@ function ImportacionMasiva({
                         .join(' · ') || 'Elegir archivo')
                     }
                   >
-                    <span className="truncate">{elegido ? elegido.name : 'Elegir archivo'}</span>
+                    <span className="truncate">
+                      {elegido
+                        ? elegido.name
+                        : aceptaPartes(slot.id)
+                          ? 'Elegir archivo(s)'
+                          : 'Elegir archivo'}
+                    </span>
                     <input
                       type="file"
                       accept={slot.excel ? '.xlsx' : '.csv,text/csv'}
+                      multiple={aceptaPartes(slot.id)}
                       className="sr-only"
                       onChange={(e) => {
-                        const f = e.target.files?.[0]
+                        const elegidos = Array.from(e.target.files ?? [])
                         e.target.value = ''
-                        if (f) setArchivos((a) => ({ ...a, [slot.id]: f }))
+                        if (elegidos.length === 0) return
+                        // VARIAS PARTES: se unen acá mismo (cabecera única)
+                        // y el slot guarda UN archivo combinado.
+                        void combinarPartes(elegidos).then((f) =>
+                          setArchivos((a) => ({ ...a, [slot.id]: f }))
+                        )
                       }}
                     />
                   </label>
@@ -1303,6 +1391,16 @@ export function CierresPage() {
    * y no sólo el resultado.
    */
   const [detalleMetas, setDetalleMetas] = useState<string | null>(null)
+  /**
+   * RED DE SUCURSALES · Los datos de la página «Por sucursal» del PDF:
+   * el resultado por TIENDA de Metas por ventas, las filas de Delivery y
+   * el catálogo de sucursales. Se cargan al abrir el corte (el mismo
+   * momento en que se cargan los promedios) para que imprimir no tenga
+   * que esperar red.
+   */
+  const [metasRed, setMetasRed] = useState<ResultadoMetasSucursales | null>(null)
+  const [deliveryRed, setDeliveryRed] = useState<ResultadoTH | null>(null)
+  const [sucursalesCatalogo, setSucursalesCatalogo] = useState<string[]>([])
   /**
    * COMPRAS · Los COMPRADORES, para sugerirlos al asignar el comprador de
    * un departamento en «Distribución por comprador». LA FUENTE: los
@@ -1495,6 +1593,23 @@ export function CierresPage() {
         try {
           if (clave === 'objetivos_ventas') {
             await restaurarObjetivos()
+            return
+          }
+          // COMPARATIVA DE PRECIOS: es CSV, así que la lee el mismo camino
+          // de texto que el resto (ver `importadoDeCsv`).
+          if (clave === 'comparativa_precios') {
+            const archivo = await leerCsvCierros(periodo, departamento, clave)
+            if (!archivo) return
+            const texto = textoDeCsv(new Uint8Array(await archivo.blob.arrayBuffer()))
+            const r = comparativaPreciosDelCsv(texto, periodo)
+            if (r.porcentaje === null) return
+            mapa[clave] = {
+              tipo: 'comparativa',
+              r,
+              nombre: archivo.nombre,
+              ruta: archivo.ruta,
+              creado: fechaLocalDe(archivo.creado)
+            }
             return
           }
           if (clave === 'delivery' || clave === 'delivery_red') {
@@ -1767,6 +1882,8 @@ export function CierresPage() {
           // El DETALLE va a la fila: con el número solo no se ve qué se
           // calculó (¿0 % porque ninguna tienda llegó, o porque faltan datos?).
           setDetalleMetas(meta?.resultado.resumen ?? null)
+          // …y el resultado POR TIENDA queda para la página «Por sucursal».
+          setMetasRed(meta?.resultado ?? null)
           const valor = meta?.resultado.porcentaje ?? null
           if (valor !== null && crudo[metas.id] !== String(valor)) {
             crudo[metas.id] = String(valor)
@@ -1776,11 +1893,30 @@ export function CierresPage() {
           }
         } else {
           setDetalleMetas(null)
+          setMetasRed(null)
         }
+
+        // DELIVERY · las FILAS por sucursal del MISMO Excel que le da el
+        // % al punto: es la columna de la página «Por sucursal».
+        setDeliveryRed(
+          await leerCsvCierros(p, 'Mercadeo', 'delivery')
+            .then(async (b) => (b ? deliveryDelMatriz(await leerMatrizXlsx(b.blob)) : null))
+            .catch(() => null)
+        )
+        // EL CATÁLOGO, para que aparezcan TODAS las tiendas —aunque este
+        // período no traigan datos de ninguna fuente.
+        setSucursalesCatalogo(
+          await sucursalesPublicas()
+            .then((lista) => lista.map((s) => s.nombre))
+            .catch(() => [])
+        )
 
         if (aEscribirExternos.length) await Promise.all(aEscribirExternos)
       } else {
         setDetalleMetas(null)
+        setMetasRed(null)
+        setDeliveryRed(null)
+        setSucursalesCatalogo([])
       }
 
       setValores(crudo)
@@ -1832,24 +1968,144 @@ export function CierresPage() {
   const cerrado = cierre?.estado === 'CERRADO'
 
   /**
+   * Los departamentos de UN punto importado, con su número y si cumple:
+   * es lo que la tabla POR COMPRADOR agrupa. Cada tipo trae lo suyo —los
+   * puntos que no tienen departamento (Frecuencia, OC, lo manual) no
+   * dejan nada acá y su columna queda en «—».
+   */
+  function departamentosDe(clave: string): DepartamentoComprador[] {
+    const imp = importes[clave]
+    if (!imp) return []
+    const indicador = indicadores.find((i) => i.clave === clave)
+    if (imp.tipo === 'rentabilidad') {
+      // Cada departamento contra SU banda: `cumple` ya viene juzgado.
+      return imp.r.filas.map((f) => ({
+        departamento: f.departamento,
+        valor: f.utilidad,
+        cumple: f.cumple
+      }))
+    }
+    if (imp.tipo === 'objetivos') {
+      // Binario por la subregla de METAS (el punto combina además el
+      // crecimiento, que es un promedio entre departamentos).
+      return imp.r.filas.map((f) => ({
+        departamento: f.departamento,
+        valor: null,
+        cumple: f.alcanza === true
+      }))
+    }
+    if (imp.tipo === 'devoluciones') {
+      // Sin devoluciones vencidas (> 25 días) el departamento cumple.
+      return imp.r.sucursales.map((s) => ({
+        departamento: s.sucursal,
+        valor: null,
+        cumple: s.vencidas === 0
+      }))
+    }
+    if (imp.tipo === 'comparativa') {
+      // CON NÚMERO: su % total, juzgado con la MISMA regla del punto.
+      return imp.r.filas.map((f) => ({
+        departamento: f.departamento,
+        valor: f.totalPorcentual,
+        cumple:
+          f.totalPorcentual !== null && !!indicador && alcanzaElPunto(indicador, f.totalPorcentual)
+      }))
+    }
+    if (imp.tipo === 'frecuencia') {
+      // POR DEPARTAMENTO: el MISMO par del punto (proveedor × sucursal,
+      // con sus 4 despachos) atribuido a quien lleva el departamento que
+      // pasó por él — un dep cumple si TODOS sus pares cumplen. Los pares
+      // sin departamento o con recepción 0 no aportan.
+      const porDep = new Map<string, { recibio: boolean; cumple: boolean }[]>()
+      for (const p of imp.r.pares) {
+        // `departamentos` es nuevo: un importado guardado con la versión
+        // anterior no lo trae, y sin esto el armado del PDF se caía entero.
+        for (const dep of p.departamentos ?? []) {
+          const lista = porDep.get(dep) ?? []
+          lista.push({ recibio: p.recibio, cumple: p.cumple })
+          porDep.set(dep, lista)
+        }
+      }
+      const salida: DepartamentoComprador[] = []
+      for (const [departamento, pares] of porDep) {
+        const evaluables = pares.filter((p) => p.recibio)
+        if (evaluables.length === 0) continue // recepción 0 de todos: sin dato
+        salida.push({ departamento, valor: null, cumple: evaluables.every((p) => p.cumple) })
+      }
+      return salida
+    }
+    return []
+  }
+
+  /**
    * EL PAPEL del corte: la tabla de la pantalla con cada columna como KPI,
    * más la nota. Si el corte está cerrado imprime la nota con la que cerró
    * (la que escribió la base en los pagos); si no, la que calcula la
    * pantalla, marcada como borrador — el papel nunca promete una nota que
    * todavía no existe.
+   *
+   * LA SEGUNDA PÁGINA (horizontal) es la tabla POR SUCURSAL (Red) o POR
+   * COMPRADOR (Compras): se arma acá con los datos que el loader trajo
+   * y sólo se manda si hay ALGUNA columna con desglose — en un cierre sin
+   * datos el papel sale como siempre, en vez de una hoja llena de «—».
    */
   function imprimirResultado() {
     if (!cierre) return
-    descargarCierreKpi({
-      departamento,
-      periodo,
-      estado: cierre.estado,
-      nota,
-      notaCerrada: cierre.nota,
-      cerradoEn: cierre.cerrado_en,
-      indicadores,
-      valores
-    })
+    // Todo lo de abajo puede lanzar (un archivo importado con una forma
+    // distinta, una clave sin datos): sin este envoltorio el error se
+    // perdía en silencio y el botón no bajaba NADA sin decir por qué.
+    try {
+      const matriz = matrizPorSucursal({
+        indicadores,
+        valores,
+        promedios,
+        metas: metasRed,
+        delivery: deliveryRed,
+        sucursales: sucursalesCatalogo
+      })
+      const conDesglose = matriz.columnas.some((c) => c.fuente !== 'manual')
+
+      // COMPRAS · LA OTRA CARA: la tabla POR COMPRADOR, con los MISMOS
+      // resultados que ya se importaron y el mapa de «Distribución por
+      // comprador». En los demás departamentos sale vacía y no se pinta.
+      const porComprador = matrizPorComprador({
+        indicadores,
+        valores,
+        compradores,
+        porIndicador: {
+          rentabilidad_deptos: departamentosDe('rentabilidad_deptos'),
+          objetivos_ventas: departamentosDe('objetivos_ventas'),
+          devoluciones_centro_depto: departamentosDe('devoluciones_centro_depto'),
+          comparativa_precios: departamentosDe('comparativa_precios'),
+          frecuencia_despacho: departamentosDe('frecuencia_despacho')
+        }
+      })
+      const conComprador =
+        porComprador.filas.length > 0 && porComprador.columnas.some((c) => c.fuente !== 'manual')
+
+      descargarCierreKpi({
+        departamento,
+        periodo,
+        estado: cierre.estado,
+        nota,
+        notaCerrada: cierre.nota,
+        cerradoEn: cierre.cerrado_en,
+        indicadores,
+        valores,
+        ...(conDesglose ? { porSucursal: matriz } : {}),
+        ...(conComprador ? { porComprador } : {})
+      })
+      // COMPRAS SIN LA SEGUNDA CARA: se dice, en vez de bajar un papel
+      // que el usuario espera ver completo.
+      if (departamento === 'Compras' && !conComprador) {
+        avisar(
+          'El PDF salió sin la hoja por comprador: no hay departamentos con datos importados en este corte.',
+          'aviso'
+        )
+      }
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo armar el PDF del cierre.', 'error')
+    }
   }
 
   /**
@@ -1921,11 +2177,17 @@ export function CierresPage() {
    * DELIVERY: el mismo `.xlsx` sirve a Mercadeo y a Red de sucursales.
    */
   const importarCsv = async (indicador: CierreIndicador, e: ChangeEvent<HTMLInputElement>) => {
-    const archivo = e.target.files?.[0]
+    const elegidos = Array.from(e.target.files ?? [])
     e.target.value = '' // así se puede reimportar el mismo archivo
-    if (!archivo) return
+    if (elegidos.length === 0) return
     try {
       let imp: Importado
+      // EL ARCHIVO QUE SE PARSEA Y SE GUARDA: con varias partes, el
+      // combinado (una sola cabecera) — así la descarga posterior trae lo
+      // mismo que se importó; con una, el original tal cual.
+      const archivo = esExcelClave(indicador.clave)
+        ? elegidos[0]
+        : await combinarPartes(elegidos)
       if (esExcelClave(indicador.clave)) {
         const matriz = await leerMatrizXlsx(archivo)
         if (indicador.clave === 'delivery' || indicador.clave === 'delivery_red') {
@@ -2731,7 +2993,7 @@ export function CierresPage() {
               value={periodo}
               onChange={(e) => setPeriodo(e.target.value)}
               aria-label="Período del cierre"
-              className="w-auto min-h-0 border-0 bg-transparent px-0 py-0 text-xs font-bold text-slate-800 focus:ring-0"
+              className="w-auto min-h-0 border-0 bg-transparent px-0 py-0 text-xs font-bold text-slate-800 focus:border-transparent focus:bg-transparent focus:outline-none focus:ring-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/40"
             >
               {periodos.map((p) => (
                 <option key={p} value={p}>
@@ -2751,7 +3013,7 @@ export function CierresPage() {
               value={departamento}
               onChange={(e) => setDepartamento(e.target.value)}
               aria-label="Departamento del cierre"
-              className="w-auto min-h-0 border-0 bg-transparent px-0 py-0 text-xs font-bold text-slate-800 focus:ring-0"
+              className="w-auto min-h-0 border-0 bg-transparent px-0 py-0 text-xs font-bold text-slate-800 focus:border-transparent focus:bg-transparent focus:outline-none focus:ring-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/40"
             >
               {departamentos.map((d) => (
                 <option key={d} value={d}>
@@ -3254,10 +3516,15 @@ export function CierresPage() {
                                   }
                                 >
                                   <Upload className="h-3 w-3" aria-hidden />
-                                  {esExcelClave(i.clave) ? 'Importar Excel' : 'Importar CSV'}
+                                  {esExcelClave(i.clave)
+                                    ? 'Importar Excel'
+                                    : aceptaPartes(i.clave)
+                                      ? 'Importar CSV (1 o más)'
+                                      : 'Importar CSV'}
                                   <input
                                     type="file"
                                     accept={esExcelClave(i.clave) ? '.xlsx' : '.csv,text/csv'}
+                                    multiple={aceptaPartes(i.clave)}
                                     className="sr-only"
                                     aria-label={`Importar el archivo de ${i.nombre}`}
                                     onChange={(e) => void importarCsv(i, e)}
@@ -3388,6 +3655,15 @@ export function CierresPage() {
                                   <>
                                     <b className="font-bold text-slate-700">{imp.r.cumplen}</b> de{' '}
                                     {imp.r.sucursales} tiendas cumplen · {fechaCorta(imp.creado)}
+                                  </>
+                                ) : imp.tipo === 'comparativa' ? (
+                                  <>
+                                    <b className="font-bold text-slate-700">
+                                      {imp.r.porcentaje?.toLocaleString('es-VE', { maximumFractionDigits: 2 }) ?? '—'}
+                                      %
+                                    </b>{' '}
+                                    promedio de {imp.r.departamentos} departamentos · {imp.r.mes} ·{' '}
+                                    {fechaCorta(imp.creado)}
                                   </>
                                 ) : (
                                   <>
@@ -3858,7 +4134,8 @@ export function CierresPage() {
                             imp.tipo === 'objetivos' ||
                             imp.tipo === 'frecuencia' ||
                             imp.tipo === 'oc' ||
-                            imp.tipo === 'metas' ? null : (
+                            imp.tipo === 'metas' ||
+                            imp.tipo === 'comparativa' ? null : (
                               <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                                 {imp.tipo === 'saldos' || imp.tipo === 'rotacion'
                                   ? `Desglose por localización · ${fechaCorta(imp.creado)}`
@@ -3892,6 +4169,8 @@ export function CierresPage() {
                               />
                             ) : imp.tipo === 'metas' ? (
                               <DetalleMetasPorTienda r={imp.r} creado={fechaCorta(imp.creado)} />
+                            ) : imp.tipo === 'comparativa' ? (
+                              <DetalleComparativa r={imp.r} creado={fechaCorta(imp.creado)} />
                             ) : imp.tipo === 'saldos' ? (
                               <>
                             <div className="-mx-1 overflow-x-auto px-1">

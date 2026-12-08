@@ -101,6 +101,42 @@ export function textoDeCsv(bytes: Uint8Array): string {
   }
 }
 
+/**
+ * Une VARIAS PARTES del MISMO reporte en UN solo texto.
+ *
+ * El *Reporte de disponibilidad de inventario* es tan grande que a veces
+ * sale del sistema en VARIOS archivos —la misma exportación, partida—, y
+ * acá se arman en uno: cada parte trae SU cabecera, que queda UNA sola
+ * arriba con TODAS las filas de todas las partes, en el orden en que se
+ * eligieron.
+ *
+ * Si una parte trae otra cabecera no es del mismo reporte: se corta acá
+ * (mezclar columnas daría un % que parece bien y no lo es).
+ */
+export function unirPartes(textos: readonly string[]): string {
+  if (textos.length === 0) return ''
+  if (textos.length === 1) return textos[0]
+
+  const llave = (cabecera: string) => cabecera.toLowerCase().replace(/\s+/g, '')
+  let general = ''
+  const filas: string[] = []
+  for (const [i, texto] of textos.entries()) {
+    const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
+    if (lineas.length === 0) continue
+    const cabecera = lineas[0]
+    if (!general) {
+      general = cabecera
+    } else if (llave(cabecera) !== llave(general)) {
+      throw new Error(
+        `Los archivos no son partes del mismo reporte: la parte ${i + 1} trae «${cabecera}» y la primera «${general}».`
+      )
+    }
+    filas.push(...lineas.slice(1))
+  }
+  if (!general) throw new Error('Los archivos elegidos están vacíos.')
+  return [general, ...filas].join('\n')
+}
+
 /** `2026-11` → `2026-11-30`: el ÚLTIMO DÍA del período del cierre. */
 export function finDePeriodo(periodo: string): string {
   const [a, m] = periodo.split('-').map(Number)
@@ -536,6 +572,12 @@ export interface ResultadoRotacion {
   vencidos: number
   /** 100 si no hay vencidos, 0 si hay al menos uno; null = sin datos. */
   porcentaje: number | null
+  /**
+   * POR QUÉ no hay datos (`porcentaje` en null): la causa concreta de
+   * ESTE archivo — filas sin las columnas, ninguna localización del
+   * punto, o sin stock > 0—. Vacío cuando el punto sí se calculó.
+   */
+  aviso: string
   /** El MISMO conteo partido por localización, de la que más stock viejo. */
   localizaciones: LocalizacionRotacion[]
 }
@@ -667,6 +709,12 @@ export function rotacionDelCsv(
   }
 
   let filas = 0
+  /** Filas descartadas por no tener las columnas de la cabecera. */
+  let fueraDeLargo = 0
+  /** Filas que PASARON el filtro de localización (si hay). */
+  let localizadas = 0
+  /** De esas, descartadas por departamento fuera del cálculo. */
+  let excluidasDepto = 0
   let conStock = 0
   let conFecha = 0
   let sinFecha = 0
@@ -675,13 +723,17 @@ export function rotacionDelCsv(
 
   for (let i = 1; i < lineas.length; i++) {
     const c = lineas[i].split(';')
-    if (c.length !== cabecera.length) continue
+    if (c.length !== cabecera.length) {
+      fueraDeLargo++
+      continue
+    }
     filas++
     const nombre =
       (colLocalizacion === -1 ? '' : c[colLocalizacion] ?? '').trim().replace(/^"|"$/g, '') || 'Sin localización'
     // FILTRO (Almacén y logística): sólo entran las localizaciones que la
     // contengan; el resto ni se cuenta ni se juzga.
     if (opciones.soloLocalizacion && !nombre.includes(opciones.soloLocalizacion)) continue
+    localizadas++
     // FILTRO DE DEPARTAMENTO (Almacén y logística): IMPORTADOS, SERVICIOS
     // GENERALES y MERCADEO no se miden en la Rotación del Centro —tampoco
     // en el cronograma—, así que su renglón ni se cuenta ni se juzga.
@@ -689,6 +741,7 @@ export function rotacionDelCsv(
       colDepartamento !== -1 &&
       departamentoExcluido(c[colDepartamento] ?? '', opciones.excluirDepartamentos)
     ) {
+      excluidasDepto++
       continue
     }
     // Sin stock no hay rotación que medir.
@@ -727,6 +780,24 @@ export function rotacionDelCsv(
     .map(([localizacion, g]) => ({ localizacion, ...g }))
     .sort((a, b) => b.vencidos - a.vencidos || b.conStock - a.conStock)
 
+  // POR QUÉ NO HAY DATOS: la causa de ESTE archivo, en el orden en que se
+  // descarta — sin esto el aviso decía «no trae stock con fecha» aunque
+  // el motivo fuera otro (sin filas del CD, filas rotas, sin stock…).
+  const aviso =
+    conStock > 0
+      ? ''
+      : filas === 0 && fueraDeLargo > 0
+        ? `De las ${fueraDeLargo} filas, ninguna tiene las ${cabecera.length} columnas de la cabecera: revisá que el separador sea «;» y que ningún campo venga con «;» adentro.`
+        : filas === 0
+          ? 'El archivo no tiene filas: exportá el Reporte de disponibilidad de inventario.'
+          : opciones.soloLocalizacion && localizadas === 0
+            ? `De las ${filas} filas, ninguna trae «${opciones.soloLocalizacion}» en la columna Localización: el punto sólo juzga esas localizaciones.`
+            : localizadas === 0
+              ? 'Ninguna fila pasó los filtros del punto: revisá que sea el reporte completo.'
+              : conStock === 0 && excluidasDepto === localizadas
+                ? `Las ${localizadas} filas del punto son de departamentos fuera del cálculo (IMPORTADOS, SERVICIOS GENERALES, MERCADEO).`
+                : `El archivo trae ${localizadas} filas válidas, pero ninguna con stock > 0 en «Cantidad en Mano».`
+
   return {
     filas,
     conStock,
@@ -736,6 +807,7 @@ export function rotacionDelCsv(
     // Sin stock no hay nada que juzgar; con stock, los sin fecha ya
     // cuentan como fuera de tope, así que el corte es `vencidos`.
     porcentaje: conStock === 0 ? null : vencidos === 0 ? 100 : 0,
+    aviso,
     localizaciones
   }
 }

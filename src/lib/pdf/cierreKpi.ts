@@ -18,6 +18,8 @@ import {
   type Geometria
 } from './composicion'
 import { AMBAR, GRIS, ROJO, VERDE, type RGB } from './graficos'
+import { notasPorComprador, type MatrizPorComprador } from './cierrePorComprador'
+import { pintarPaginaPorSucursal, type MatrizPorSucursal } from './cierrePorSucursal'
 import { ponerLogoAlPie, xTextoDelPie } from './marcaPie'
 
 /**
@@ -55,6 +57,14 @@ export interface CierreKpiDatos {
   indicadores: readonly CierreIndicador[]
   /** El % de cada punto, como lo guarda la pantalla (texto crudo). */
   valores: Record<string, string>
+  /**
+   * LA SEGUNDA CARA (opcional): la tabla POR SUCURSAL (Red) o POR
+   * COMPRADOR (Compras) — se pinta en horizontal después del consolidado.
+   * Va armada por la pantalla con `matrizPorSucursal` /
+   * `matrizPorComprador`; sin datos, el papel sale como siempre.
+   */
+  porSucursal?: MatrizPorSucursal
+  porComprador?: MatrizPorComprador
 }
 
 /** Una fila impresa: un punto (o un grupo de formularios) con sus KPI. */
@@ -199,11 +209,29 @@ function colorDeResultado(resultado: FilaCierreKpi['resultado']): RGB {
   return GRIS
 }
 
+/**
+ * El ALTO de una hoja concreta (mm), según el registro de altos que va
+ * llenando `buildCierreKpi` en el orden en que se crean.
+ *
+ * `pdf.internal.pageSize` refleja la ÚLTIMA hoja agregada —con una cara
+ * horizontal quedó en210 y el pie de la VERTICAL salía a media página,
+ * encima de la tabla—, así que el formato sale del registro y no de ahí.
+ *
+ * Una hoja que no está registrada (una tabla partida por autoTable) toma
+ * el de la última conocida.
+ */
+export function altoDePagina(hoja: number, altos: readonly number[]): number {
+  const alto = altos[hoja - 1]
+  if (alto) return alto
+  return altos[altos.length - 1] ?? 297 // el A4 vertical con el que nace
+}
+
 /** El pie de todas las hojas, con la marca a la izquierda. */
-function pintarPie(pdf: jsPDF, texto: string): void {
-  const alto = pdf.internal.pageSize.getHeight()
+function pintarPie(pdf: jsPDF, texto: string, altos: readonly number[]): void {
   for (let hoja = 1; hoja <= pdf.getNumberOfPages(); hoja++) {
     pdf.setPage(hoja)
+    // El alto ES de ESTA hoja: el pie tiene que caer al fondo de la suya.
+    const alto = altoDePagina(hoja, altos)
     pdf.setFont('helvetica', 'normal')
     pdf.setFontSize(7)
     pdf.setTextColor(...GRIS)
@@ -252,6 +280,13 @@ export function buildCierreKpi(datos: CierreKpiDatos): jsPDF {
   const notaFinal = cerrado ? (datos.notaCerrada ?? datos.nota.nota) : datos.nota.nota
   const filas = filasDeCierre(datos.indicadores, datos.valores)
   const periodo = etiquetaPeriodo(datos.periodo)
+  /**
+   * LOS ALTOS DE CADA HOJA, en el orden en que se crean: el pie se pinta
+   * al final y `internal.pageSize` sólo recuerda la ÚLTIMA (con una cara
+   * horizontal se quedó en210 y el de la vertical salía a media página).
+   * La primera es el A4 vertical con el que nace el documento.
+   */
+  const altos: number[] = [pdf.internal.pageSize.getHeight()]
 
   geo.y = pintarBanda(
     pdf,
@@ -370,7 +405,31 @@ export function buildCierreKpi(datos: CierreKpiDatos): jsPDF {
     { size: 9, color: GRIS }
   )
 
-  pintarPie(pdf, `Cierre de KPI - ${datos.departamento} - ${periodo} - ${hoy()}`)
+  /* --- LA SEGUNDA CARA: la misma tabla, POR SUCURSAL o POR COMPRADOR --- */
+  if (datos.porSucursal && datos.porSucursal.filas.length > 0) {
+    altos.push(
+      pintarPaginaPorSucursal(pdf, datos.porSucursal, {
+        departamento: datos.departamento,
+        periodo: datos.periodo,
+        cerradoEn: cerrado ? fechaCorta(datos.cerradoEn) : null,
+        hoy: hoy()
+      })
+    )
+  }
+  if (datos.porComprador && datos.porComprador.filas.length > 0) {
+    altos.push(
+      pintarPaginaPorSucursal(pdf, datos.porComprador, {
+        departamento: datos.departamento,
+        periodo: datos.periodo,
+        cerradoEn: cerrado ? fechaCorta(datos.cerradoEn) : null,
+        hoy: hoy(),
+        rotulo: 'Por comprador',
+        notas: notasPorComprador(datos.porComprador)
+      })
+    )
+  }
+
+  pintarPie(pdf, `Cierre de KPI - ${datos.departamento} - ${periodo} - ${hoy()}`, altos)
   return pdf
 }
 

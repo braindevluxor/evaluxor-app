@@ -7,8 +7,10 @@
  * frecuencia de despacho de proveedores y las dos reglas de órdenes de
  * compra que cruzan el Excel de OC con el reporte de despachos/recepciones.
  *
- * Los puntos MANUALES (Falla de mercancía, Comparativa de precios y Pagos
- * según factura) no traen parser: se declaran a mano desde la pantalla.
+ * Los puntos MANUALES (Falla de mercancía y Pagos según factura) no traen
+ * parser: se declaran a mano desde la pantalla. Comparativa de precios
+ * ANTES era uno de ellos; hoy se importa del CSV del cuadro semanal del
+ * Dpto. de Precios (ver `comparativaPreciosDelCsv`).
  *
  * Todo puro, con el período como parámetro y mensajes de error que dicen
  * QUÉ columna falta y QUÉ reporte hay que exportar — el mismo contrato que
@@ -16,6 +18,7 @@
  */
 
 import { finDePeriodo, isoDe, numeroDe } from './cierresCsv'
+import { canonica, nucleoSucursal } from './sucursalesNombres'
 
 /* --- RENTABILIDAD ---------------------------------------------------------- */
 
@@ -130,6 +133,21 @@ function fueraDeLaRentabilidad(departamento: string): boolean {
  * Se saltean los renglones incompletos (una línea partida por un campo
  * multilínea no es un departamento) y los sin departamento.
  */
+/**
+ * El ÍNDICE de la columna que TRAE uno de los textos — comparando todo en
+ * MINÚSCULAS. Devuelve -1 si ninguna la trae.
+ *
+ * POR QUÉ NO UN `includes` A SECAS: los reportes del sistema salen unas
+ * veces en Title Case («Departamento») y otras TODO EN MAYÚSCULAS
+ * («DEPARTAMENTO;META;ALCANCE;…;SUCURSAL»), según quién los exporte — con
+ * el nombre fijo, el segundo caía en «no tiene la columna «Departamento»»
+ * aunque estuviera ahí.
+ */
+function indiceColumna(cabecera: readonly string[], ...buscados: string[]): number {
+  const limpio = cabecera.map((h) => String(h ?? '').trim().toLowerCase())
+  return limpio.findIndex((h) => buscados.some((b) => h.includes(b.toLowerCase())))
+}
+
 function filasDeRentabilidad(texto: string): {
   filas: { departamento: string; utilidad: number | null }[]
 } {
@@ -138,7 +156,7 @@ function filasDeRentabilidad(texto: string): {
     throw new Error('El archivo está vacío: exportá el reporte de rentabilidad por departamento.')
   }
   const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
-  const colDepto = cabecera.findIndex((h) => h.includes('Departamento'))
+  const colDepto = indiceColumna(cabecera, 'Departamento')
   const normalizada = cabecera.map((h) => h.toLowerCase().replace(/\s+/g, ''))
   const colPct = normalizada.findIndex((h) => h.includes('%utilidad') || h.includes('utilidad%'))
   const colUtilidad = colPct !== -1 ? colPct : normalizada.findIndex((h) => h.includes('utilidad'))
@@ -376,26 +394,6 @@ export interface ResultadoObjetivos {
 }
 
 /**
- * ¿El encabezado contiene el texto, SIN importar mayúsculas?
- *
- * Los reportes salen a veces en MAYÚSCULAS (`DEPARTAMENTO;META;SUCURSAL`) y
- * a veces mezclado (`Departamento;Sucursal`) — el mismo archivo, el mismo
- * parser. La comparación era exacta en mayúsculas, así que una cabecera en
- * MAYÚSCULAS hacía TIRAR el punto entero: «Metas por ventas» se quedaba sin
- * detalle y «Objetivos en las ventas» sin calcular, con el archivo subido y
- * legible a la vista.
- *
- * Devuelve el índice de la PRIMERA columna que contenga cualquiera de los
- * textos, o -1 (el que llama arma su propio mensaje de error).
- */
-function hayColumna(cabecera: readonly string[], ...textos: string[]): number {
-  return cabecera.findIndex((celda) => {
-    const baja = celda.toLowerCase()
-    return textos.some((t) => baja.includes(t.toLowerCase()))
-  })
-}
-
-/**
  * Un mapa departamento → número de un CSV de ventas o de metas (`;`,
  * coma decimal). La columna de valor se busca por su nombre para que el
  * mismo parser sirva con «Ventas», «Unidades vendidas» o «Monto».
@@ -419,8 +417,8 @@ function mapaDelCsv(
     throw new Error(`El archivo está vacío: exportá ${reporte}.`)
   }
   const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
-  const colDepto = hayColumna(cabecera, 'Departamento')
-  const colValor = hayColumna(cabecera, ...columnasValor)
+  const colDepto = indiceColumna(cabecera, 'Departamento')
+  const colValor = indiceColumna(cabecera, ...columnasValor)
   if (colDepto === -1 || colValor === -1) {
     if (colDepto === -1) {
       throw new Error(`El archivo no tiene la columna «Departamento»: usá ${reporte}.`)
@@ -646,6 +644,12 @@ export interface TiendaMetas {
   cumpleUmbral: boolean
   /** El DESGLOSE de la tienda: sus departamentos con venta y meta. */
   detalle: DeptoDeTienda[]
+  /**
+   * VENDIÓ pero el archivo de metas NO la trae: se muestra aparte en el
+   * desglose con «Sin meta», y NO entra ni al numerador ni al
+   * denominador del % — sin meta no hay de qué juzgarla.
+   */
+  sinMeta?: boolean
 }
 
 export interface ResultadoMetasSucursales {
@@ -659,6 +663,8 @@ export interface ResultadoMetasSucursales {
   departamentos: number
   /** De esos, los que llegaron a su meta. */
   departamentosCumplen: number
+  /** Tiendas que VENDIERON pero el archivo de metas no trae (fuera del %). */
+  sinMeta: number
   /** Una fila por tienda: las que cumplen primero y después por % desc. */
   tiendas: TiendaMetas[]
   /** El aviso para `avisar()` y el pie del desglose. */
@@ -680,9 +686,9 @@ function mapaSucursalDepartamento(
   const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== '')
   if (lineas.length === 0) throw new Error(`El archivo está vacío: exportá ${reporte}.`)
   const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
-  const colDepto = hayColumna(cabecera, 'Departamento')
-  const colSucursal = hayColumna(cabecera, 'Sucursal', 'Localizaci')
-  const colValor = hayColumna(cabecera, ...columnasValor)
+  const colDepto = indiceColumna(cabecera, 'Departamento')
+  const colSucursal = indiceColumna(cabecera, 'Sucursal', 'Localizaci')
+  const colValor = indiceColumna(cabecera, ...columnasValor)
   if (colDepto === -1) throw new Error(`El archivo no tiene la columna «Departamento»: usá ${reporte}.`)
   if (colSucursal === -1) {
     throw new Error(
@@ -711,31 +717,6 @@ function mapaSucursalDepartamento(
 }
 
 /**
- * El nombre corto que el reporte de VENTAS escribe ENTRE PARÉNTESIS —
- * «001 Supermercados Luxor C.A. (Acacias)» → «acacias». Es el mismo nombre
- * que usa el archivo de metas («ACACIAS»), pero a medias: «LA MORA» y
- * «VILLAS DE ARAGUA» sólo aparecen como «(Mora)» y «(Villas)» en ventas, y
- * el cruce por contenido mutuo no llegaba hasta ahí — esas tiendas se
- * quedaban con ventas 0 en TODOS sus departamentos y hundían el punto.
- */
-function nombreCorto(sucursal: string): string {
-  const m = sucursal.match(/\(([^)]+)\)/)
-  return m ? llaveDe(m[1]) : ''
-}
-
-/**
- * ¿La tienda del archivo de ventas corresponde a la de metas? Primero el
- * nombre completo contenido en el otro —el criterio de siempre— y sólo si
- * no, contra el nombre corto entre paréntesis. Los dos lados llegan con
- * `llaveDe` aplicada.
- */
-function coincideTienda(deMetas: string, deVentas: string): boolean {
-  if (deVentas.includes(deMetas) || deMetas.includes(deVentas)) return true
-  const corto = nombreCorto(deVentas)
-  return corto !== '' && (corto.includes(deMetas) || deMetas.includes(corto))
-}
-
-/**
  * METAS POR VENTAS (Red de sucursales) — LA REGLA POR TIENDA:
  *
  * 1. Un DEPARTAMENTO de una tienda cumple si sus ventas del mes llegan a
@@ -747,8 +728,7 @@ function coincideTienda(deMetas: string, deVentas: string): boolean {
  * El CRUCE ENTRE ARCHIVOS tolera la escritura distinta de la tienda
  * (`001 Supermercados… (Acacias)` contra `ACACIAS`): primero el par exacto
  * con la llave normalizada, después CONTENIDO MUTUO —el mismo criterio que
- * `parDeOc` de las órdenes de compra—, ganando el nombre más largo, y por
- * último contra el NOMBRE CORTO entre paréntesis (ver `coincideTienda`).
+ * `parDeOc` de las órdenes de compra—, ganando el nombre más largo.
  *
  * Los DOS archivos son los que YA subió Compras en «Objetivos en las
  * ventas» (ventas-actual.csv y metas.csv): no se vuelve a subir nada.
@@ -767,12 +747,20 @@ export function metasSucursalesDelCsv(
   )
   const metas = mapaSucursalDepartamento(metasTexto, ['Meta', 'Objetivo'], 'el archivo de metas por departamento')
 
+  // LOS OFICIALES SON LOS DEL ARCHIVO DE METAS: contra ellos se canoniza
+  // cada nombre de VENTAS, que viene con el rótulo del sistema
+  // (`003 Supermercados Luxor, C.A. (Sta. Rita)` → `sta. rita` →
+  // alias → `santa rita`; `(Mora)` → `mora` → contenido → `la mora`).
+  // Sin esto, tiendas que sí vendieron entraban al cálculo con venta 0.
+  const oficiales = [...new Set(metas.map((m) => nucleoSucursal(m.sucursal)))]
+  const canon = (nombre: string) => canonica(nucleoSucursal(nombre), oficiales)
+
   // Índices de ventas: el par exacto y, por departamento, las tiendas para
   // el cruce por contenido.
   const ventasPorPar = new Map<string, number>()
   const ventasPorDep = new Map<string, { suc: string; valor: number }[]>()
   for (const f of ventas) {
-    const suc = llaveDe(f.sucursal)
+    const suc = canon(f.sucursal)
     ventasPorPar.set(`${suc}|${llaveDe(f.departamento)}`, f.valor)
     const lista = ventasPorDep.get(llaveDe(f.departamento)) ?? []
     lista.push({ suc, valor: f.valor })
@@ -780,12 +768,12 @@ export function metasSucursalesDelCsv(
   }
   /** Las ventas de un par; 0 = no llegó (o la tienda no figura). */
   const ventasDe = (f: { sucursal: string; departamento: string }): number => {
-    const suc = llaveDe(f.sucursal)
+    const suc = canon(f.sucursal)
     const dep = llaveDe(f.departamento)
     const exacto = ventasPorPar.get(`${suc}|${dep}`)
     if (exacto !== undefined) return exacto
     const candidatos = (ventasPorDep.get(dep) ?? [])
-      .filter((v) => coincideTienda(suc, v.suc))
+      .filter((v) => v.suc.includes(suc) || suc.includes(v.suc))
       .sort((a, b) => b.suc.length - a.suc.length)
     return candidatos[0]?.valor ?? 0
   }
@@ -830,14 +818,50 @@ export function metasSucursalesDelCsv(
       b.cumple / b.departamentos - a.cumple / a.departamentos ||
       a.sucursal.localeCompare(b.sucursal, 'es')
   )
+
+  // LAS QUE VENDIERON PERO NO TIENEN META: se muestran DESPUÉS de las
+  // evaluables y marcadas, sin entrar al cálculo — una tienda sin meta no
+  // se puede juzgar, pero tampoco tiene que desaparecer del panel.
+  const conMeta = new Set(
+    metas.filter((m) => m.valor > 0).map((m) => canon(m.sucursal))
+  )
+  const sinMeta = new Map<string, string>()
+  for (const f of ventas) {
+    const suc = canon(f.sucursal)
+    if (!suc || !(f.valor > 0) || conMeta.has(suc) || sinMeta.has(suc)) continue
+    sinMeta.set(suc, f.sucursal)
+  }
+  for (const nombre of sinMeta.values()) {
+    tiendas.push({
+      sucursal: nombre,
+      departamentos: 0,
+      cumple: 0,
+      cumpleUmbral: false,
+      detalle: [],
+      sinMeta: true
+    })
+  }
+
   const cumplen = tiendas.filter((t) => t.cumpleUmbral).length
   const porcentaje = sucursales === 0 ? null : Math.round((cumplen / sucursales) * 10000) / 100
+  const notaSinMeta = sinMeta.size
+    ? ` · ${sinMeta.size} con ventas y sin meta en el archivo, fuera del cálculo`
+    : ''
   const resumen =
     porcentaje === null
       ? 'Los archivos de Compras no traen metas por tienda: importá ventas y metas en «Objetivos en las ventas» de Compras y volvé a cargar este cierre.'
-      : `Metas por tienda: ${cumplen} de ${sucursales} sucursales cumplen (≥${umbral} % de sus departamentos) · ${departamentosCumplen} de ${departamentos} pares tienda-departamento llegaron a su meta → ${porcentaje} %.`
+      : `Metas por tienda: ${cumplen} de ${sucursales} sucursales cumplen (≥${umbral} % de sus departamentos) · ${departamentosCumplen} de ${departamentos} pares tienda-departamento llegaron a su meta${notaSinMeta} → ${porcentaje} %.`
 
-  return { porcentaje, sucursales, cumplen, departamentos, departamentosCumplen, tiendas, resumen }
+  return {
+    porcentaje,
+    sucursales,
+    cumplen,
+    departamentos,
+    departamentosCumplen,
+    sinMeta: sinMeta.size,
+    tiendas,
+    resumen
+  }
 }
 
 /* --- FRECUENCIA DE DESPACHO ------------------------------------------------ */
@@ -855,6 +879,13 @@ export interface ParDespacho {
   recibio: boolean
   /** Despachó al menos `MINIMO_DESPACHOS` veces (sólo si `recibio`). */
   cumple: boolean
+  /**
+   * Los DEPARTAMENTOS que pasaron por este par (el reporte es por
+   * recepción de artículos, así que un par trae varios). Es lo que la
+   * tabla por COMPRADOR usa para atribuirlo a quien lleva ese
+   * departamento — la regla del punto no se toca.
+   */
+  departamentos: string[]
 }
 
 /** Lo que se calcula del reporte de despachos/recepciones de proveedores. */
@@ -895,15 +926,18 @@ export function frecuenciaDespachoDelCsv(texto: string, periodo: string): Result
     throw new Error('El archivo está vacío: exportá el reporte de despachos de proveedores.')
   }
   const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
-  const colProveedor = cabecera.findIndex((h) => h.includes('Proveedor'))
-  const colSucursal = cabecera.findIndex((h) => h.includes('Sucursal') || h.includes('Localizaci'))
+  const colProveedor = indiceColumna(cabecera, 'Proveedor')
+  const colSucursal = indiceColumna(cabecera, 'Sucursal', 'Localizaci')
+  // Opcional: para la tabla POR COMPRADOR (si el reporte no lo trae, los
+  // pares quedan sin departamento y esa columna sale en «—»).
+  const colDepartamento = indiceColumna(cabecera, 'Departamento')
   const colDespacho = cabecera.findIndex(
     (h) => /fecha.*(despacho|env[ií]o)/i.test(h) || (h.startsWith('Fecha') && !/recepci|recibid|solicitud/i.test(h))
   )
   const colRecepcion = cabecera.findIndex(
     (h) => /^fecha/i.test(h.trim()) && h.toLowerCase().includes('recepción')
   )
-  const colCantidad = cabecera.findIndex((h) => h.includes('Cantidad') && h.includes('Recib'))
+  const colCantidad = indiceColumna(cabecera, 'Cantidad', 'Recib')
   if (colProveedor === -1 || colSucursal === -1 || colDespacho === -1) {
     const falta =
       colProveedor === -1 ? 'Proveedor' : colSucursal === -1 ? 'Sucursal' : 'Fecha Despacho'
@@ -921,7 +955,13 @@ export function frecuenciaDespachoDelCsv(texto: string, periodo: string): Result
   const hasta = finDePeriodo(periodo)
   const porPar = new Map<
     string,
-    { proveedor: string; sucursal: string; despachos: number; recibio: boolean }
+    {
+      proveedor: string
+      sucursal: string
+      despachos: number
+      recibio: boolean
+      departamentos: Set<string>
+    }
   >()
 
   for (let i = 1; i < lineas.length; i++) {
@@ -937,10 +977,16 @@ export function frecuenciaDespachoDelCsv(texto: string, periodo: string): Result
     const llave = `${llaveDe(proveedor)}|${llaveDe(sucursal)}`
     let par = porPar.get(llave)
     if (!par) {
-      par = { proveedor, sucursal, despachos: 0, recibio: false }
+      par = { proveedor, sucursal, despachos: 0, recibio: false, departamentos: new Set() }
       porPar.set(llave, par)
     }
     par.despachos++
+    // EL DEPARTAMENTO de esta recepción: es el que la tabla por
+    // comprador usa para atribuir el par (si el reporte lo trae).
+    if (colDepartamento !== -1) {
+      const departamento = (c[colDepartamento] ?? '').trim()
+      if (departamento) par.departamentos.add(departamento)
+    }
     // RECEPCIÓN: la fecha cargada o una cantidad recibida > 0.
     if (colRecepcion !== -1 && (c[colRecepcion] ?? '').trim() !== '') par.recibio = true
     if (colCantidad !== -1 && numeroDe(c[colCantidad] ?? '') > 0) par.recibio = true
@@ -964,7 +1010,8 @@ export function frecuenciaDespachoDelCsv(texto: string, periodo: string): Result
       despachos: p.despachos,
       recibio: p.recibio,
       // La recepción 0 no se contempla: sólo evalúa al que recibió algo.
-      cumple: p.recibio && p.despachos >= MINIMO_DESPACHOS
+      cumple: p.recibio && p.despachos >= MINIMO_DESPACHOS,
+      departamentos: [...p.departamentos]
     }))
     .sort((a, b) => Number(b.recibio) - Number(a.recibio) || a.despachos - b.despachos || a.proveedor.localeCompare(b.proveedor))
 
@@ -982,6 +1029,186 @@ export function frecuenciaDespachoDelCsv(texto: string, periodo: string): Result
         } · ${cumplen} con al menos ${MINIMO_DESPACHOS} despachos${faltan ? `, ${faltan} por debajo` : ''} → ${porcentaje} %.`
 
   return { pares, evaluados, excluidos, cumplen, porcentaje, resumen }
+}
+
+/* --- COMPARATIVA DE PRECIOS ------------------------------------------------ */
+
+/**
+ * UNA SEMANA del cuadro comparativo: lo que se investigó ese período.
+ * Los porcentajes van ya en ESCALA 0–100 (el archivo los trae como
+ * fracción: `0,387` = `38,7 %`).
+ */
+export interface SemanaComparativa {
+  /** `TOTAL COMP`: productos comparados esa semana. */
+  total: number
+  /** `SKU POR DEBAJO`: los que estuvieron más baratos que el competidor. */
+  debajo: number
+  /** `SEM n %`: la fracción de la semana; null = esa columna vino vacía. */
+  porcentaje: number | null
+}
+
+/** Un departamento del cuadro, con SUS semanas y su % final. */
+export interface FilaComparativa {
+  departamento: string
+  /** Hasta CUATRO semanas, en el orden en que vienen del archivo. */
+  semanas: SemanaComparativa[]
+  /** `TOTAL PORCENTUAL`: la ÚLTIMA columna, en % (null = no la trae). */
+  totalPorcentual: number | null
+}
+
+export interface ResultadoComparativa {
+  /**
+   * EL % DEL PUNTO: el PROMEDIO de la ÚLTIMA columna (`TOTAL PORCENTUAL`)
+   * entre los departamentos del mes del cierre. Las semanas no se
+   * recalculan acá —el cuadro del Dpto. de Precios ya promedió las que
+   * cargó—, que es exactamente lo que se firma.
+   */
+  porcentaje: number | null
+  /** Departamentos del mes que trajo el archivo. */
+  departamentos: number
+  /** De esos, sin `TOTAL PORCENTUAL`: quedan fuera del promedio. */
+  sinTotal: number
+  /** El mes evaluado, como se escribe en el archivo (`NOV-2026`). */
+  mes: string
+  /** Las filas DEL MES, para el desglose por departamento. */
+  filas: FilaComparativa[]
+  /** Una línea para el aviso de la importación y para «sin datos». */
+  resumen: string
+}
+
+/** Los meses del cuadro, en el mismo orden que los escribe el Excel. */
+const MESES_CORTOS = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC']
+
+/** Una celda numérica del cuadro: null si vino vacía o ilegible. */
+function celdaNumero(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null
+  const limpio = typeof v === 'number' ? String(v) : String(v).replace(/%/g, '').trim()
+  if (!limpio) return null
+  const n = numeroDe(limpio)
+  return Number.isFinite(n) ? n : null
+}
+
+/**
+ * El número del cuadro en ESCALA 0–100: el archivo guarda fracciones
+ * (`0,5`), pero un archivo ya en porcentaje (`50`) también sirve — sólo
+ * se escala lo que no pasa de 1.
+ */
+function aPorcentaje(v: unknown): number | null {
+  const n = celdaNumero(v)
+  if (n === null) return null
+  return Math.round((Math.abs(n) <= 1 ? n * 100 : n) * 100) / 100
+}
+
+/**
+ * EL PUNTO, del **CSV** del cuadro comparativo del Dpto. de Precios
+ * (separador `;`, la misma hoja que el Excel, exportada a texto).
+ *
+ * UNA FILA POR DEPARTAMENTO con cuatro bloques de semana (TOTAL COMP,
+ * SKU POR DEBAJO, SEM n %) y, al final, `MES`, `AÑO` y
+ * `TOTAL PORCENTUAL`. Se toman SÓLO las filas del MES DEL CIERRE y el % es
+ * el promedio de esa última columna — la que ya viene calculada con las
+ * semanas que el Dpto. de Precios cargó (si una semana no se cargó, su
+ * % sale vacío y no cuenta).
+ *
+ * El desglose imprime TODAS las columnas de esas filas, como vienen.
+ */
+export function comparativaPreciosDelCsv(texto: string, periodo: string): ResultadoComparativa {
+  const matriz = texto
+    .split(/\r?\n/)
+    .filter((l) => l.trim() !== '')
+    .map((l) => l.split(';').map((c) => c.trim().replace(/^"|"$/g, '')))
+  const [anioTxt, mesTxt] = periodo.split('-')
+  const anio = Number(anioTxt)
+  const mes = MESES_CORTOS[Number(mesTxt) - 1] ?? ''
+  if (!mes || !anio || Number.isNaN(anio)) {
+    throw new Error('Período inválido: se espera como 2026-11.')
+  }
+  const etiquetaMes = `${mes} ${anio}`
+  if (matriz.length < 2) {
+    throw new Error('El archivo está vacío: exportá el cuadro comparativo de precios a CSV.')
+  }
+
+  const cabecera = (matriz[0] ?? []).map((c) => String(c ?? '').trim().toLowerCase())
+  const colDepto = indiceColumna(cabecera, 'departamento')
+  const colMes = indiceColumna(cabecera, 'mes')
+  const colAnio = indiceColumna(cabecera, 'año', 'ano')
+  const colTotal = indiceColumna(cabecera, 'total porcentual')
+  const colsSemana = [1, 2, 3, 4].map((n) => indiceColumna(cabecera, `sem ${n} %`))
+  if (colDepto === -1) {
+    throw new Error('El archivo no tiene la columna «Departamento»: usá el cuadro comparativo de precios.')
+  }
+  if (colMes === -1 || colAnio === -1) {
+    throw new Error(
+      'El archivo no tiene las columnas «MES» y «AÑO»: no se sabe de qué mes es cada fila.'
+    )
+  }
+  if (colsSemana.every((c) => c === -1)) {
+    throw new Error('El archivo no tiene ninguna columna «SEM n %»: usá el cuadro comparativo de precios.')
+  }
+
+  const filas: FilaComparativa[] = []
+  let otrasFilas = 0
+  for (let i = 1; i < matriz.length; i++) {
+    const f = matriz[i] ?? []
+    const mesFila = String(f[colMes] ?? '').trim().toUpperCase()
+    const anioFila = Number(f[colAnio])
+    if (mesFila !== mes || anioFila !== anio) {
+      otrasFilas++
+      continue
+    }
+    const departamento = String(f[colDepto] ?? '').trim()
+    if (!departamento) continue
+
+    // Las semanas son las columnas que el archivo TRAE (puede venir con
+    // menos de cuatro); el TOTAL COMP y el SKU POR DEBAJO de cada una
+    // son las dos que están justo antes de su «SEM n %».
+    const semanas: SemanaComparativa[] = []
+    for (const col of colsSemana) {
+      if (col === -1) continue
+      semanas.push({
+        total: (col >= 2 ? celdaNumero(f[col - 2]) : null) ?? 0,
+        debajo: (col >= 1 ? celdaNumero(f[col - 1]) : null) ?? 0,
+        porcentaje: aPorcentaje(f[col])
+      })
+    }
+    filas.push({
+      departamento,
+      semanas,
+      totalPorcentual: colTotal === -1 ? null : aPorcentaje(f[colTotal])
+    })
+  }
+
+  if (filas.length === 0) {
+    throw new Error(
+      `El archivo no trae filas de ${etiquetaMes}${
+        otrasFilas ? ` (trae ${otrasFilas} de otro mes)` : ''
+      }: exportá el cuadro comparativo de precios de ese mes.`
+    )
+  }
+
+  const conTotal = filas.filter((f) => f.totalPorcentual !== null)
+  const promedio =
+    conTotal.length === 0
+      ? null
+      : Math.round(
+          (conTotal.reduce((s, f) => s + (f.totalPorcentual ?? 0), 0) / conTotal.length) * 100
+        ) / 100
+  const sinTotal = filas.length - conTotal.length
+  const resumen =
+    promedio === null
+      ? `El cuadro de ${etiquetaMes} trae ${filas.length} departamentos pero ninguno con «TOTAL PORCENTUAL»: no hay de dónde calcular el punto.`
+      : `Excel importado: ${filas.length} departamentos de ${etiquetaMes}${
+          sinTotal ? ` (${sinTotal} sin % total, fuera del promedio)` : ''
+        } · promedio de la última columna → ${promedio} %.`
+
+  return {
+    porcentaje: promedio,
+    departamentos: filas.length,
+    sinTotal,
+    mes: `${mes}-${anio}`,
+    filas,
+    resumen
+  }
 }
 
 /* --- LA CONFIG GUARDADA DEL PUNTO (columna `config`) ----------------------- */
@@ -1181,8 +1408,8 @@ export function leerDespachosDelCsv(texto: string, periodo: string): DespachosPr
     throw new Error('El archivo de despachos está vacío.')
   }
   const cabecera = lineas[0].split(';').map((c) => c.trim().replace(/^"|"$/g, ''))
-  const colProveedor = cabecera.findIndex((h) => h.includes('Proveedor'))
-  const colSucursal = cabecera.findIndex((h) => h.includes('Sucursal') || h.includes('Localizaci'))
+  const colProveedor = indiceColumna(cabecera, 'Proveedor')
+  const colSucursal = indiceColumna(cabecera, 'Sucursal', 'Localizaci')
   const colDespacho = cabecera.findIndex(
     (h) => /fecha.*(despacho|env[ií]o)/i.test(h) || (h.startsWith('Fecha') && !/recepci|recibid|solicitud/i.test(h))
   )
@@ -1351,12 +1578,12 @@ function columnasOc(cabecera: unknown[]): {
   estatus: number
   fecha: number
 } {
-  const nombre = (i: unknown) => String(i ?? '').trim()
-  const orden = cabecera.findIndex((h) => nombre(h).includes('Orden de Compra'))
-  const proveedor = cabecera.findIndex((h) => nombre(h).includes('Proveedor'))
-  const localizacion = cabecera.findIndex((h) => nombre(h).includes('Localizaci'))
-  const estatus = cabecera.findIndex((h) => nombre(h).includes('Estatus'))
-  const fecha = cabecera.findIndex((h) => nombre(h).toLowerCase().includes('fecha'))
+  const limpio = cabecera.map((i) => String(i ?? '').trim())
+  const orden = indiceColumna(limpio, 'Orden de Compra')
+  const proveedor = indiceColumna(limpio, 'Proveedor')
+  const localizacion = indiceColumna(limpio, 'Localizaci')
+  const estatus = indiceColumna(limpio, 'Estatus')
+  const fecha = indiceColumna(limpio, 'Fecha')
   if (orden === -1 || proveedor === -1 || localizacion === -1 || estatus === -1 || fecha === -1) {
     const falta =
       orden === -1

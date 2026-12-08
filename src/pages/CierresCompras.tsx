@@ -23,6 +23,7 @@ import {
   resumenDeCompradores,
   UMBRAL_DEPARTAMENTOS_POR_SUCURSAL,
   type FilaObjetivos,
+  type ResultadoComparativa,
   type ResultadoFrecuencia,
   type ResultadoMetasSucursales,
   type ResultadoObjetivos,
@@ -467,37 +468,42 @@ export function DetalleMetasPorTienda({
                 <tr className="border-t border-slate-100">
                   <td className="py-1.5 pr-4">
                     <span className="font-semibold text-slate-700">{t.sucursal}</span>
-                    {/* EL DESPLEGABLE: cada sucursal abre SUS
-                        departamentos con su venta y su meta — el usuario
-                        necesita ver, tienda por tienda, cuál llegó y cuál
-                        no. El mismo modelo de «Detalles» del resto. */}
-                    <button
-                      type="button"
-                      onClick={() => setAbierta((a) => (a === t.sucursal ? null : t.sucursal))}
-                      aria-expanded={abierta === t.sucursal}
-                      aria-label={`Ver los departamentos de ${t.sucursal}`}
-                      title="Ver los departamentos de la sucursal"
-                      className="ml-2 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-primary-700 transition-colors hover:bg-primary-100"
-                    >
-                      <ChevronDown
-                        className={cn('h-3.5 w-3.5 transition-transform', abierta === t.sucursal && 'rotate-180')}
-                      />
-                      Departamentos
-                    </button>
+                    {/* VENDIÓ PERO NO TIENE META: la tienda existe en el
+                        archivo de ventas y no en el de metas — se muestra
+                        con su aviso y sin nada que juzgar. */}
+                    {t.sinMeta ? (
+                      <Badge color={0}>Sin meta en el archivo</Badge>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setAbierta((a) => (a === t.sucursal ? null : t.sucursal))}
+                        aria-expanded={abierta === t.sucursal}
+                        aria-label={`Ver los departamentos de ${t.sucursal}`}
+                        title="Ver los departamentos de la sucursal"
+                        className="ml-2 inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-primary-700 transition-colors hover:bg-primary-100"
+                      >
+                        <ChevronDown
+                          className={cn('h-3.5 w-3.5 transition-transform', abierta === t.sucursal && 'rotate-180')}
+                        />
+                        Departamentos
+                      </button>
+                    )}
                   </td>
                   <td className="py-1.5 pr-4 text-right tabular-nums text-slate-600">
-                    {t.cumple} de {t.departamentos}
+                    {t.sinMeta ? '—' : `${t.cumple} de ${t.departamentos}`}
                   </td>
                   <td
                     className={cn(
                       'py-1.5 pr-4 text-right font-bold tabular-nums',
-                      t.cumpleUmbral ? 'text-emerald-600' : 'text-red-600'
+                      t.sinMeta ? 'text-slate-400' : t.cumpleUmbral ? 'text-emerald-600' : 'text-red-600'
                     )}
                   >
                     {pctDe(t)}
                   </td>
                   <td className="py-1.5 text-right">
-                    {t.cumpleUmbral ? (
+                    {t.sinMeta ? (
+                      <Badge color={0}>Sin meta</Badge>
+                    ) : t.cumpleUmbral ? (
                       <Badge color={2}>Cumple</Badge>
                     ) : (
                       <Badge color={4}>No cumple</Badge>
@@ -840,6 +846,120 @@ export function DistribucionPorComprador({
         más los trabajadores <b>asignados a mano</b> en Config → Bonos— y también acepta texto escrito
         a mano. Los chips de arriba dicen cuántos departamentos lleva cada uno; «Sin asignar» en rojo es
         lo que falta antes de cerrar.
+      </p>
+    </>
+  )
+}
+
+
+/**
+ * COMPARATIVA DE PRECIOS: TODAS las columnas del cuadro del Dpto. de
+ * Precios, una fila por departamento — los bloques de semana (comparados,
+ * cuántos estuvieron más baratos y su %) y el TOTAL PORCENTUAL, que es el
+ * que alimenta el punto (el promedio de esa última columna).
+ */
+export function DetalleComparativa({ r, creado }: { r: ResultadoComparativa; creado: string }) {
+  /** Las semanas que el archivo trae (puede venir con menos de cuatro). */
+  const porSemana = Math.max(1, ...r.filas.map((f) => f.semanas.length))
+  const pct = (n: number | null) =>
+    n === null ? '—' : `${n.toLocaleString('es-VE', { maximumFractionDigits: 2 })}%`
+  const num = (n: number) => n.toLocaleString('es-VE', { maximumFractionDigits: 2 })
+  /** El promedio de la semana entre los departamentos que la traen. */
+  const promSemana = (k: number): number | null => {
+    const valores = r.filas
+      .map((f) => f.semanas[k]?.porcentaje)
+      .filter((v): v is number => typeof v === 'number')
+    if (valores.length === 0) return null
+    return Math.round((valores.reduce((a, b) => a + b, 0) / valores.length) * 100) / 100
+  }
+
+  return (
+    <>
+      <Titulo creado={creado}>Comparativa por departamento · {r.mes}</Titulo>
+      <div className="-mx-1 overflow-x-auto px-1">
+        <table className="w-full min-w-[780px] text-xs">
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+              <th rowSpan={2} className="py-1 pr-4 align-bottom">
+                Departamento
+              </th>
+              {Array.from({ length: porSemana }, (_, k) => (
+                <th key={k} colSpan={3} className="py-1 pr-4 text-center align-bottom">
+                  Semana {k + 1}
+                </th>
+              ))}
+              <th rowSpan={2} className="py-1 pr-4 text-right align-bottom">
+                Total %
+              </th>
+            </tr>
+            <tr className="text-left text-[11px] uppercase tracking-wide text-slate-400">
+              {Array.from({ length: porSemana }, (_, k) => (
+                <Fragment key={k}>
+                  <th className="py-1 pr-2 text-right">Comp.</th>
+                  <th className="py-1 pr-2 text-right">Debajo</th>
+                  <th className="py-1 pr-4 text-right">%</th>
+                </Fragment>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {/* EL PROMEDIO: los MISMOS números de la fila del punto. */}
+            <tr className="border-b-2 border-slate-300">
+              <td className="py-1.5 pr-4 font-black text-slate-900">Promedio del mes</td>
+              {Array.from({ length: porSemana }, (_, k) => (
+                <Fragment key={k}>
+                  <td />
+                  <td />
+                  <td className="py-1.5 pr-4 text-right font-bold tabular-nums text-slate-900">
+                    {pct(promSemana(k))}
+                  </td>
+                </Fragment>
+              ))}
+              <td className="py-1.5 pr-4 text-right font-black tabular-nums text-slate-900">
+                {pct(r.porcentaje)}
+              </td>
+            </tr>
+            {r.filas.map((f) => (
+              <tr key={f.departamento} className="border-t border-slate-100">
+                <td className="py-1.5 pr-4 font-semibold text-slate-700">{f.departamento}</td>
+                {Array.from({ length: porSemana }, (_, k) => {
+                  const s = f.semanas[k]
+                  return (
+                    <Fragment key={k}>
+                      <td className="py-1.5 pr-2 text-right tabular-nums text-slate-600">
+                        {s ? num(s.total) : '—'}
+                      </td>
+                      <td className="py-1.5 pr-2 text-right tabular-nums text-slate-600">
+                        {s ? num(s.debajo) : '—'}
+                      </td>
+                      <td className="py-1.5 pr-4 text-right font-semibold tabular-nums text-slate-800">
+                        {s ? pct(s.porcentaje) : '—'}
+                      </td>
+                    </Fragment>
+                  )
+                })}
+                <td
+                  className={cn(
+                    'py-1.5 pr-4 text-right font-bold tabular-nums',
+                    f.totalPorcentual === null
+                      ? 'text-slate-400'
+                      : f.totalPorcentual >= 40
+                        ? 'text-emerald-600'
+                        : 'text-red-600'
+                  )}
+                >
+                  {pct(f.totalPorcentual)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+        <b>Total %</b> es la última columna del cuadro —la que promedia las semanas que cargó el
+        Dpto. de Precios— y de ahí sale el <b>promedio del mes</b>, que es el % del punto. Un
+        departamento en <b>verde</b> llegó al 40 % de productos más económicos que el competidor;
+        en rojo, no llegó.
       </p>
     </>
   )

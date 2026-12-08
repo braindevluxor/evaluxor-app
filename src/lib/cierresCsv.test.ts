@@ -8,7 +8,8 @@ import {
   rotacionDelCsv,
   saldosNegativosDelCsv,
   textoDeCsv,
-  transferenciasAbiertasDelCsv
+  transferenciasAbiertasDelCsv,
+  unirPartes
 } from './cierresCsv'
 
 /**
@@ -204,6 +205,8 @@ describe('rotacionDelCsv', () => {
       // La de 31 días Y la que no trae fecha.
       vencidos: 2,
       porcentaje: 0,
+      // Con datos no hay nada que explicar.
+      aviso: '',
       localizaciones: [{ localizacion: ACACIAS, conStock: 3, conFecha: 2, sinFecha: 1, vencidos: 2 }]
     })
   })
@@ -257,6 +260,36 @@ describe('rotacionDelCsv', () => {
     })
   })
 
+  it('CUANDO no hay datos, el aviso dice LA CAUSA del archivo', () => {
+    // 1) Filas que no tienen las columnas de la cabecera (otro separador
+    //    o campos con «;» adentro): ninguna entra al cálculo.
+    const rotas = [CABECERA, 'sólo;tres;campos', 'otra;fila;que'].join('\n')
+    expect(rotacionDelCsv(rotas, CORTE)).toMatchObject({
+      porcentaje: null,
+      aviso: expect.stringContaining('ninguna tiene las')
+    })
+
+    // 2) El archivo no trae NINGUNA localización del punto.
+    const sinCd = [CABECERA, fila('10', '01/11/2026', ACACIAS)].join('\n')
+    expect(rotacionCentroDelCsv(sinCd, CORTE)).toMatchObject({
+      porcentaje: null,
+      aviso: expect.stringContaining('ninguna trae «Centro de Distribución»')
+    })
+
+    // 3) Sí trae las filas del punto, pero ninguna con stock.
+    const sinStock = [CABECERA, fila('0', '01/11/2026', ACACIAS)].join('\n')
+    expect(rotacionDelCsv(sinStock, CORTE)).toMatchObject({
+      porcentaje: null,
+      aviso: 'El archivo trae 1 filas válidas, pero ninguna con stock > 0 en «Cantidad en Mano».'
+    })
+
+    // 4) Sin filas.
+    expect(rotacionDelCsv(CABECERA, CORTE)).toMatchObject({
+      porcentaje: null,
+      aviso: 'El archivo no tiene filas: exportá el Reporte de disponibilidad de inventario.'
+    })
+  })
+
   it('desglosa por localización, de la que más stock fuera de tope tiene', () => {
     const texto = [
       CABECERA,
@@ -299,6 +332,39 @@ describe('textoDeCsv y finDePeriodo', () => {
     expect(finDePeriodo('2026-02')).toBe('2026-02-28')
     expect(finDePeriodo('2028-02')).toBe('2028-02-29') // bisiesto
     expect(() => finDePeriodo('noviembre')).toThrow(/Período inválido/)
+  })
+})
+
+describe('unirPartes · el reporte que sale en VARIOS archivos', () => {
+  /** La cabecera REAL del reporte de disponibilidad (las 4 columnas que se usan). */
+  const cabecera = 'Localización;SKU;Cantidad en Mano;Ult. Cant. Recibida'
+  const parte1 = [cabecera, 'Acacias;1;-5;01/11/2026', 'Acacias;2;-7;02/11/2026'].join('\n')
+  const parte2 = [cabecera, 'Bosque;3;-1;03/11/2026'].join('\n')
+
+  it('une las partes con UNA sola cabecera y TODAS las filas', () => {
+    const lineas = unirPartes([parte1, parte2]).split('\n')
+    expect(lineas.filter((l) => l.startsWith('Localización'))).toHaveLength(1) // cabecera única
+    expect(lineas).toHaveLength(4)
+    expect(lineas[3]).toBe('Bosque;3;-1;03/11/2026')
+  })
+
+  it('una sola parte pasa tal cual, y las vacías se saltean', () => {
+    expect(unirPartes([parte1])).toBe(parte1)
+    expect(unirPartes([parte1, '', parte2])).toBe(unirPartes([parte1, parte2]))
+  })
+
+  it('corta si no son partes del mismo reporte', () => {
+    expect(() => unirPartes([parte1, 'Otra;Cabecera\na;b'])).toThrow(/partes del mismo reporte/)
+  })
+
+  it('el punto de saldos se calcula sobre TODAS las partes juntas', () => {
+    const r = saldosNegativosDelCsv(unirPartes([parte1, parte2]), '2026-11-10')
+    // Los 3 negativos (de las DOS partes), los 3 con fecha y los 3
+    // rezagados (última recepción antes del 07/11): 0 %.
+    expect(r.negativos).toBe(3)
+    expect(r.conFecha).toBe(3)
+    expect(r.rezagados).toBe(3)
+    expect(r.porcentaje).toBe(0)
   })
 })
 

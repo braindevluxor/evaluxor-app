@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { devolucionesCentroDelDepartamentoCsv } from './cierresCsv'
 import {
   bandasDeConfig,
+  comparativaPreciosDelCsv,
   compradoresDeConfig,
   evaluarObjetivos,
   evaluarRentabilidad,
@@ -477,6 +478,85 @@ describe('metasSucursalesDelCsv · la regla por tienda', () => {
     expect(r2.departamentosCumplen).toBe(0)
     expect(r2.tiendas[0].sucursal).toBe('LA MORA')
   })
+
+  it('los nombres RÓTULOS del reporte de ventas cruzan con los de metas', () => {
+    // El formato REAL: número, cadena y la tienda entre paréntesis — sin
+    // esto, «(Mora)» no cruzaba con «LA MORA» ni «(Sta. Rita)» con
+    // «SANTA RITA», y esas tiendas entraban al cálculo con VENTA CERO.
+    const ventas = [
+      'Departamento;Localización;Ventas',
+      'CESTA BASICA;006 Supermercados Luxor C.A.(Mora);150',
+      'CESTA BASICA;003 Supermercados Luxor, C.A. (Sta. Rita);120',
+      'CESTA BASICA;008 Supermercados Luxor, C.A (Villas);90'
+    ].join('\n')
+    const metas = [
+      'Departamento;Sucursal;Meta',
+      'CESTA BASICA;LA MORA;100',
+      'CESTA BASICA;SANTA RITA;100',
+      'CESTA BASICA;VILLAS DE ARAGUA;100'
+    ].join('\n')
+
+    const r = metasSucursalesDelCsv(ventas, metas)
+
+    // Las TRES cruzaron: ninguna quedó con venta 0 (VILLAS no CUMPLE —
+    // 90 < 100—, pero su venta SÍ se le asignó).
+    expect(r.departamentos).toBe(3)
+    expect(r.departamentosCumplen).toBe(2)
+    const p = new Map(r.tiendas.map((t) => [t.sucursal, t]))
+    expect(p.get('LA MORA')?.cumple).toBe(1)
+    expect(p.get('SANTA RITA')?.cumple).toBe(1)
+    expect(p.get('VILLAS DE ARAGUA')?.cumple).toBe(0)
+    expect(p.get('VILLAS DE ARAGUA')?.detalle[0]).toMatchObject({ ventas: 90, meta: 100 })
+    expect(r.sinMeta).toBe(0)
+  })
+
+  it('la tienda que VENDIÓ pero no tiene meta se muestra, sin entrar al cálculo', () => {
+    const ventas = [
+      'Departamento;Localización;Ventas',
+      'CESTA BASICA;005 Supermercados Luxor, C.A (San Diego);150',
+      'CESTA BASICA;001 Supermercados Luxor C.A. (Acacias);150'
+    ].join('\n')
+    const metas = ['Departamento;Sucursal;Meta', 'CESTA BASICA;ACACIAS;100'].join('\n')
+
+    const r = metasSucursalesDelCsv(ventas, metas)
+
+    // El % sólo mira las que tienen meta: San Diego no lo mueve.
+    expect(r.sucursales).toBe(1)
+    expect(r.departamentos).toBe(1)
+    expect(r.departamentosCumplen).toBe(1)
+    expect(r.porcentaje).toBe(100)
+    // …pero APARECE al final del desglose, marcada y sin nada que juzgar.
+    expect(r.sinMeta).toBe(1)
+    const ultima = r.tiendas[r.tiendas.length - 1]
+    expect(ultima).toMatchObject({
+      sucursal: '005 Supermercados Luxor, C.A (San Diego)',
+      sinMeta: true,
+      departamentos: 0,
+      detalle: []
+    })
+    expect(r.resumen).toContain('1 con ventas y sin meta')
+  })
+
+  it('EUROMAXX en metas es San Diego en ventas: el grupo une en las dos direcciones', () => {
+    // La misma tienda con distinto nombre según el archivo: en metas sale
+    // como EUROMAXX y en el catálogo/ventas como San Diego.
+    const ventas = [
+      'Departamento;Localización;Ventas',
+      'CESTA BASICA;005 Supermercados Luxor, C.A (San Diego);150'
+    ].join('\n')
+    const metas = ['Departamento;Sucursal;Meta', 'CESTA BASICA;EUROMAXX;100'].join('\n')
+
+    const r = metasSucursalesDelCsv(ventas, metas)
+
+    // UNA sola tienda, con la venta de San Diego asignada a su meta.
+    expect(r.sucursales).toBe(1)
+    expect(r.departamentosCumplen).toBe(1)
+    expect(r.tiendas[0].sucursal).toBe('EUROMAXX')
+    expect(r.tiendas[0].detalle[0]).toMatchObject({ ventas: 150, meta: 100 })
+    // Y NO aparece como «sin meta»: sus ventas sí tienen dónde caer.
+    expect(r.sinMeta).toBe(0)
+    expect(r.resumen).not.toContain('sin meta')
+  })
 })
 
 /* --- OBJETIVOS EN LAS VENTAS ----------------------------------------------- */
@@ -529,6 +609,31 @@ describe('ventas y metas por departamento', () => {
       'carnicería;5,5'
     ].join('\n')
     expect(ventasDelCsv(texto).get('CARNICERIA')).toBe(15.5)
+  })
+
+  it('lee la cabecera en MAYÚSCULAS, como la exporta el sistema', () => {
+    // El archivo real de metas sale TODO en mayúsculas:
+    // `DEPARTAMENTO;META;ALCANCE;PORCENTAJE;STATUS;SUCURSAL;…` — con la
+    // columna escrita a mano se rechazaba con «no tiene la columna
+    // «Departamento»» aunque estuviera ahí.
+    const metas = [
+      'DEPARTAMENTO;META;ALCANCE;PORCENTAJE;STATUS;SUCURSAL;FECHA;MES;AÑO',
+      'CESTA BASICA;140759;116245;-17,42%;;ACACIAS;01/11/2026;NOVIEMBRE;2026',
+      'CESTA BASICA;20000;18000;-10%;;EL BOSQUE;01/11/2026;NOVIEMBRE;2026',
+      'FRUTAS VERDURAS Y HORTALIZAS;70356;62765,487;-10,79%;;ACACIAS;01/11/2026;NOVIEMBRE;2026'
+    ].join('\n')
+
+    // Una fila POR SUCURSAL: la meta del departamento es SU SUMA.
+    const porDepto = metasDelCsv(metas)
+    expect(porDepto.get('CESTA BASICA')).toBe(160759)
+    expect(porDepto.get('FRUTAS VERDURAS Y HORTALIZAS')).toBe(70356)
+
+    // …y el mismo archivo sirve para el punto POR SUCURSAL (tienda + dep).
+    const ventas = 'DEPARTAMENTO;SUCURSAL;VENTAS\nCESTA BASICA;ACACIAS;100000\nCESTA BASICA;EL BOSQUE;50000'
+    const r = metasSucursalesDelCsv(ventas, metas)
+    expect(r.sucursales).toBe(2) // ACACIAS y EL BOSQUE
+    expect(r.departamentos).toBe(3) // CESTA×ACACIAS, CESTA×BOSQUE, FRUTAS×ACACIAS
+    expect(r.departamentosCumplen).toBe(1) // sólo CESTA×EL BOSQUE llega
   })
 })
 
@@ -1088,5 +1193,96 @@ describe('cierres de Compras · dónde vive', () => {
     )
     expect(rentabilidad).not.toContain('CampoComprador')
     expect(rentabilidad).not.toContain('>Comprador</th>')
+  })
+})
+
+describe('comparativaPreciosDelCsv · el cuadro del Dpto. de Precios', () => {
+  /** La cabecera REAL de la hoja (16 columnas), como sale a CSV. */
+  const CAB = [
+    'DEPARTAMENTO',
+    'TOTAL COMP',
+    'SKU POR DEBAJO',
+    'SEM 1 %',
+    'TOTAL COMP',
+    'SKU POR DEBAJO',
+    'SEM 2 %',
+    'TOTAL COMP',
+    'SKU POR DEBAJO',
+    'SEM 3 %',
+    'TOTAL COMP',
+    'SKU POR DEBAJO',
+    'SEM 4 %',
+    'MES',
+    'AÑO',
+    'TOTAL PORCENTUAL'
+  ]
+
+  /** Las filas del cuadro como el CSV que sube el Dpto. de Precios. */
+  const csv = (filas: unknown[][]) => filas.map((f) => f.join(';')).join('\n')
+
+  it('toma sólo las filas del MES y promedia la ÚLTIMA columna', () => {
+    const r = comparativaPreciosDelCsv(
+      csv([
+        CAB,
+        ['CESTA BASICA', 46, 12, 0.26, 46, 20, 0.43, 48, 17, 0.35, 48, 24, 0.5, 'NOV', 2026, 0.3875],
+        ['CARNICERIA', 18, 6, 0.33, 18, 4, 0.22, 18, 12, 0.67, 18, 10, 0.55, 'NOV', 2026, 0.4425],
+        // Sin TOTAL PORCENTUAL: queda fuera del promedio, pero se cuenta.
+        ['LIMPIEZA', 7, 3, 0.42, 7, 4, 0.57, 7, 4, 0.57, 7, 5, 0.71, 'NOV', 2026, null],
+        // OTRO MES: no entra.
+        ['PAPELERIA', 7, 3, 0.42, 7, 4, 0.57, 7, 4, 0.57, 7, 5, 0.71, 'OCT', 2026, 0.57]
+      ]),
+      '2026-11'
+    )
+    // (38,75 + 44,25) / 2 = 41,5 — la de LIMPIEZA no cuenta.
+    expect(r.porcentaje).toBe(41.5)
+    expect(r.departamentos).toBe(3)
+    expect(r.sinTotal).toBe(1)
+    expect(r.mes).toBe('NOV-2026')
+    expect(r.filas.map((f) => f.departamento)).toEqual(['CESTA BASICA', 'CARNICERIA', 'LIMPIEZA'])
+    // Y TODAS las columnas quedan para el desglose, en %.
+    expect(r.filas[0].semanas).toEqual([
+      { total: 46, debajo: 12, porcentaje: 26 },
+      { total: 46, debajo: 20, porcentaje: 43 },
+      { total: 48, debajo: 17, porcentaje: 35 },
+      { total: 48, debajo: 24, porcentaje: 50 }
+    ])
+    expect(r.filas[0].totalPorcentual).toBe(38.75)
+    expect(r.filas[2].totalPorcentual).toBeNull()
+    expect(r.resumen).toContain('3 departamentos de NOV 2026')
+    expect(r.resumen).toContain('1 sin % total')
+    expect(r.resumen).toContain('41.5 %')
+  })
+
+  it('si el archivo no trae el mes del cierre, corta con el nombre del mes', () => {
+    const r = csv([
+      CAB,
+      ['PAPELERIA', 7, 3, 0.42, 7, 4, 0.57, 7, 4, 0.57, 7, 5, 0.71, 'OCT', 2026, 0.57]
+    ])
+    expect(() => comparativaPreciosDelCsv(r, '2026-11')).toThrow(/NOV 2026/)
+    expect(() => comparativaPreciosDelCsv(r, '2026-11')).toThrow(/otro mes/)
+  })
+
+  it('con la columna «SEM 4 %» ausente se quedan las tres que haya', () => {
+    // La cabecera sin el bloque COMPLETO de la semana 4 (su %, su total
+    // y su «SKU por debajo»): quedan tres semanas.
+    const sin4 = [...CAB.slice(0, 10), ...CAB.slice(13)]
+    const r = comparativaPreciosDelCsv(
+      csv([
+        sin4,
+        ['CESTA BASICA', 46, 12, 0.26, 46, 20, 0.43, 48, 17, 0.35, 'NOV', 2026, 0.3467]
+      ]),
+      '2026-11'
+    )
+    expect(r.filas[0].semanas).toHaveLength(3)
+    expect(r.porcentaje).toBe(34.67)
+  })
+
+  it('los errores dicen qué falta y qué reporte hay que exportar', () => {
+    expect(() => comparativaPreciosDelCsv('', '2026-11')).toThrow(/exportá el cuadro comparativo/)
+    // Dos filas para que llegue a mirar la cabecera (con una sólo avisa
+    // que el archivo está vacío)…
+    expect(() => comparativaPreciosDelCsv(csv([['OTRA'], ['X']]), '2026-11')).toThrow(/Departamento/)
+    // …y sólo cabecera, sin datos.
+    expect(() => comparativaPreciosDelCsv(csv([CAB]), '2026-11')).toThrow(/vacío/)
   })
 })

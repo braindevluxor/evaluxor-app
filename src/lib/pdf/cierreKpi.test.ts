@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { jsPDF } from 'jspdf'
 import { notaDeCierre, type CierreIndicador } from '../data/cierres'
-import { buildCierreKpi, filasDeCierre, type CierreKpiDatos } from './cierreKpi'
+import { buildCierreKpi, filasDeCierre, altoDePagina, type CierreKpiDatos } from './cierreKpi'
+import type { MatrizPorSucursal } from './cierrePorSucursal'
+import type { MatrizPorComprador } from './cierrePorComprador'
 
 /**
  * EL CIERRE DE KPI EN PAPEL.
@@ -251,5 +253,91 @@ describe('buildCierreKpi · el papel', () => {
       buildCierreKpi(datos({ indicadores: [], valores: {}, nota: notaDeCierre([], {}) }))
     )
     expect(t).toContain('no tiene puntos cargados')
+  })
+
+  /** La matriz por sucursal, armada a mano (el armado se prueba aparte). */
+  const MATRIZ: MatrizPorSucursal = {
+    columnas: [
+      { clave: 'gestion_operativa', nombre: 'Gestión operativa', fuente: 'evaluacion', declarado: 92 },
+      { clave: 'distribucion_carnes', nombre: 'Distribución de carnes', fuente: 'manual', declarado: 80 }
+    ],
+    filas: [
+      { sucursal: 'Acacias', celdas: [{ texto: '96', ok: true }, { texto: '—', ok: null }] },
+      { sucursal: 'El Bosque', celdas: [{ texto: '70', ok: false }, { texto: '—', ok: null }] }
+    ],
+    sinDesglose: 1
+  }
+
+  it('con porSucursal, el documento agrega la SEGUNDA cara: la tabla por tienda', () => {
+    const pdf = buildCierreKpi(datos({ porSucursal: MATRIZ }))
+    expect(pdf.getNumberOfPages()).toBe(2)
+    const t = texto(pdf)
+    expect(t).toContain('Por sucursal')
+    expect(t).toContain('Acacias')
+    expect(t).toContain('El Bosque')
+    // La fila de pie con el % DECLARADO de cada punto.
+    expect(t).toContain('Corte (declarado)')
+    expect(t).toContain('92%')
+  })
+
+  it('sin porSucursal sale como siempre: una sola hoja', () => {
+    const pdf = buildCierreKpi(datos())
+    expect(pdf.getNumberOfPages()).toBe(1)
+    expect(texto(pdf)).not.toContain('Por sucursal')
+  })
+
+  it('con la matriz vacía no se pinta la hoja de más', () => {
+    const pdf = buildCierreKpi(datos({ porSucursal: { ...MATRIZ, filas: [] } }))
+    expect(pdf.getNumberOfPages()).toBe(1)
+  })
+
+  /** La tabla de Compras, armada a mano (el armado se prueba aparte). */
+  const MATRIZ_COMPRADOR: MatrizPorComprador = {
+    columnas: [
+      { clave: 'rentabilidad_deptos', nombre: 'Rentabilidad', fuente: 'departamento', declarado: 80 },
+      { clave: 'frecuencia_despacho', nombre: 'Frecuencia de despachos', fuente: 'manual', declarado: null }
+    ],
+    filas: [
+      { sucursal: 'Ana Pérez', celdas: [{ texto: '30%', ok: true }, { texto: '—', ok: null }] },
+      { sucursal: 'Sin asignar', celdas: [{ texto: '10%', ok: false }, { texto: '—', ok: null }] }
+    ],
+    sinDesglose: 1
+  }
+
+  it('con porComprador, el documento agrega la cara de COMPRAS', () => {
+    const pdf = buildCierreKpi(datos({ porComprador: MATRIZ_COMPRADOR }))
+    expect(pdf.getNumberOfPages()).toBe(2)
+    const t = texto(pdf)
+    expect(t).toContain('Por comprador')
+    expect(t).toContain('Ana P')
+    expect(t).toContain('Sin asignar')
+    // La fila de total, con el % declarado del punto.
+    expect(t).toContain('80%')
+    // Las notas explican qué es el promedio y qué el % de departamentos.
+    expect(t).toContain('PROMEDIO')
+  })
+
+  it('porComprador sin filas no abre la hoja', () => {
+    const pdf = buildCierreKpi(datos({ porComprador: { ...MATRIZ_COMPRADOR, filas: [] } }))
+    expect(pdf.getNumberOfPages()).toBe(1)
+  })
+
+  it('el alto de cada hoja sale del REGISTRO, no de la última agregada', () => {
+    // `internal.pageSize` queda en210 con una cara horizontal: sin el
+    // registro, el pie de la vertical salía a media página.
+    expect(altoDePagina(1, [297, 210])).toBe(297)
+    expect(altoDePagina(2, [297, 210])).toBe(210)
+    // Una hoja que no se registró (una tabla partida) toma la última
+    // conocida; sin nada, el A4 vertical con el que nace el documento.
+    expect(altoDePagina(3, [297, 210])).toBe(210)
+    expect(altoDePagina(1, [])).toBe(297)
+  })
+
+  it('con porComprador el documento queda con sus tres hojas', () => {
+    const pdf = buildCierreKpi(datos({ porSucursal: MATRIZ, porComprador: MATRIZ_COMPRADOR }))
+    expect(pdf.getNumberOfPages()).toBe(3)
+    expect(texto(pdf)).toContain('Por comprador')
+    // …y con sólo el consolidado, una.
+    expect(buildCierreKpi(datos()).getNumberOfPages()).toBe(1)
   })
 })
