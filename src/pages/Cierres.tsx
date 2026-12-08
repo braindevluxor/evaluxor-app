@@ -2969,7 +2969,7 @@ export function CierresPage() {
               value={periodo}
               onChange={(e) => setPeriodo(e.target.value)}
               aria-label="Período del cierre"
-              className="w-auto min-h-0 border-0 bg-transparent px-0 py-0 text-xs font-bold text-slate-800 focus:ring-0"
+              className="w-auto min-h-0 border-0 bg-transparent px-0 py-0 text-xs font-bold text-slate-800 focus:border-transparent focus:bg-transparent focus:outline-none focus:ring-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/40"
             >
               {periodos.map((p) => (
                 <option key={p} value={p}>
@@ -2989,7 +2989,7 @@ export function CierresPage() {
               value={departamento}
               onChange={(e) => setDepartamento(e.target.value)}
               aria-label="Departamento del cierre"
-              className="w-auto min-h-0 border-0 bg-transparent px-0 py-0 text-xs font-bold text-slate-800 focus:ring-0"
+              className="w-auto min-h-0 border-0 bg-transparent px-0 py-0 text-xs font-bold text-slate-800 focus:border-transparent focus:bg-transparent focus:outline-none focus:ring-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary/40"
             >
               {departamentos.map((d) => (
                 <option key={d} value={d}>

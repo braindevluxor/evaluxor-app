@@ -194,6 +194,12 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain("from '../components/PortalCabecera'")
     expect(pagina).toContain('aria-label="Período del cierre"')
     expect(pagina).toContain('aria-label="Departamento del cierre"')
+    // Los dos anulan el estilo de FOCO del componente Select (trae
+    // `focus:border-primary` y con eso quedaba el CUADRO MARCADO al
+    // enfocar el selector); el foco por teclado se sigue viendo con
+    // el outline.
+    expect(pagina.split('focus:border-transparent focus:bg-transparent').length - 1).toBe(2)
+    expect(pagina).toContain('focus-visible:outline-2')
     // La tarjeta superior de la página ya no existe.
     expect(pagina).not.toContain('EL CORTE: período y departamento')
   })
