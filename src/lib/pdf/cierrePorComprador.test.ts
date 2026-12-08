@@ -88,10 +88,10 @@ describe('matrizPorComprador · una fila por comprador, una columna por indicado
 
     const ana = m.filas.find((f) => f.sucursal === 'Ana Pérez')
     // (30 + 25) / 2 = 27,5 — y en rojo porque Lácteos no está en su banda.
-    expect(ana?.celdas[0]).toEqual({ texto: '27,5%', ok: false })
+    expect(ana?.celdas[0]).toMatchObject({ texto: '27,5%', ok: false })
     // Beto: sólo Pescadería (40) y todo cumpliendo.
     const beto = m.filas.find((f) => f.sucursal === 'Beto')
-    expect(beto?.celdas[0]).toEqual({ texto: '40%', ok: true })
+    expect(beto?.celdas[0]).toMatchObject({ texto: '40%', ok: true })
   })
 
   it('BINARIO muestra el % de SUS departamentos que cumplen', () => {
@@ -109,9 +109,9 @@ describe('matrizPorComprador · una fila por comprador, una columna por indicado
 
     const ana = m.filas.find((f) => f.sucursal === 'Ana Pérez')
     // Objetivos: 1 de 2 → 50 %, en rojo (no es el 100 %).
-    expect(ana?.celdas[1]).toEqual({ texto: '50%', ok: false })
+    expect(ana?.celdas[1]).toMatchObject({ texto: '50%', ok: false })
     // Devoluciones: 1 de 1 → 100 %, en verde.
-    expect(ana?.celdas[2]).toEqual({ texto: '100%', ok: true })
+    expect(ana?.celdas[2]).toMatchObject({ texto: '100%', ok: true })
   })
 
   it('lo que no tiene departamento queda en «—», las OC no entran y la fila de total usa el declarado', () => {
@@ -143,7 +143,7 @@ describe('matrizPorComprador · una fila por comprador, una columna por indicado
     )
 
     expect(m.filas.map((f) => f.sucursal)).toEqual(['Ana Pérez', 'Sin asignar'])
-    expect(m.filas[1].celdas[0]).toEqual({ texto: '10%', ok: false })
+    expect(m.filas[1].celdas[0]).toMatchObject({ texto: '10%', ok: false })
   })
 
   it('los grupos y sus notas dicen qué significa cada columna', () => {

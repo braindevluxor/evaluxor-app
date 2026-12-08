@@ -107,6 +107,7 @@ import {
   notaDeCierre,
   pagosPendientesDe,
   promediosDe,
+  sinObjetivo,
   subirCsvCierros,
   subirImagenCierros,
   subirJsonCierros,
@@ -119,6 +120,7 @@ import {
 import { sucursalesPublicas } from '../lib/data/menuSucursal'
 import { matrizPorSucursal, type ImportadoTh } from '../lib/pdf/cierrePorSucursal'
 import type { ConciliacionPorTienda } from '../lib/pdf/cierreConciliacion'
+import { DetalleCarnes } from '../components/DetalleCarnes'
 import {
   CLAVES_DESGLOSE_MANUAL,
   cuentaDeDesglose,
@@ -126,8 +128,13 @@ import {
   parsearDesglose,
   promedioDeDesglose,
   serializarDesglose,
+  sucursalesEvaluadas,
   type PorcentajePorSucursal
 } from '../lib/cierresDesglose'
+import {
+  distribucionCarnesDelXlsx,
+  type ResultadoCarnes
+} from '../lib/cierresCarnes'
 import { matrizPorComprador, type DepartamentoComprador } from '../lib/pdf/cierrePorComprador'
 import {
   DetalleComparativa,
@@ -255,6 +262,11 @@ const CLAVES_IMPORTABLES = [
   // PORCENTUAL») — el % es el promedio de esa ÚLTIMA columna en el mes
   // del cierre; TODAS las columnas se muestran en el desglose.
   'comparativa_precios',
+  // RED DE SUCURSALES · DISTRIBUCIÓN DE CARNES: un `.xlsx` con DOS hojas
+  // —la de porcentajes (segmento · PTOS · sugerido) y la de distribución
+  // (el % de cada tienda en cada segmento)—, juzgado contra la banda del
+  // sugerido con ±1,5 puntos.
+  'distribucion_carnes',
   // MERCADEO: Delivery, con un Excel de una fila por sucursal (META y lo
   // entregado del mes). Los otros nueve puntos se declaran con un
   // formulario, no importando (ver `GRUPOS_FORMULARIO`). IMPORTADOS: la
@@ -279,8 +291,14 @@ const CLAVES_IMPORTABLES = [
  */
 const CLAVES_API = ['permisos_vigencia', 'rotacion_personal', 'ausentismo', 'cobertura_plantilla'] as const
 
-/** Los puntos cuyo archivo es un `.xlsx` (Delivery y las dos de OC). */
-const CLAVES_EXCEL = ['delivery', 'delivery_red', 'oc_abiertas', 'oc_no_programadas'] as const
+/** Los puntos cuyo archivo es un `.xlsx` (Delivery, OC y Distribución de carnes). */
+const CLAVES_EXCEL = [
+  'delivery',
+  'delivery_red',
+  'oc_abiertas',
+  'oc_no_programadas',
+  'distribucion_carnes'
+] as const
 
 /** ¿Este punto se importa de un Excel y no de un CSV? */
 function esExcelClave(clave: string): boolean {
@@ -566,6 +584,9 @@ type Importado =
   // COMPRAS · Comparativa de precios: el cuadro semanal del Dpto. de
   // Precios, con TODAS sus columnas para el desglose.
   | { tipo: 'comparativa'; r: ResultadoComparativa; nombre: string; ruta: string; creado: string }
+  // RED DE SUCURSALES · Distribución de carnes: el `.xlsx` con DOS hojas
+  // (los sugeridos con sus PTOS y el % de cada tienda en cada segmento).
+  | { tipo: 'carnes'; r: ResultadoCarnes; nombre: string; ruta: string; creado: string }
 
 /**
  * El resultado de importar o restaurar un CSV de cierre: la MISMA cadena de
@@ -643,6 +664,7 @@ function importadoDeCsv(
 /** Qué avisar cuando el archivo no da de dónde calcular el % del punto. */
 function avisoDeSinDatos(imp: Importado): string {
   if (imp.tipo === 'th') return imp.r.resumen
+  if (imp.tipo === 'carnes') return imp.r.resumen
   if (imp.tipo === 'rentabilidad') return imp.r.resumen
   if (imp.tipo === 'objetivos') return imp.r.resumen
   if (imp.tipo === 'frecuencia') return imp.r.resumen
@@ -665,6 +687,7 @@ function avisoDeSinDatos(imp: Importado): string {
 /** El aviso de la importación, con la cuenta de SU punto. */
 function resumenDeImportacion(imp: Importado): string {
   if (imp.tipo === 'th') return imp.r.resumen
+  if (imp.tipo === 'carnes') return imp.r.resumen
   // Los puntos de Compras ya traen su resumen armado por el parser.
   if (imp.tipo === 'rentabilidad') return imp.r.resumen
   if (imp.tipo === 'objetivos') return imp.r.resumen
@@ -1645,6 +1668,28 @@ export function CierresPage() {
             }
             return
           }
+          // DISTRIBUCIÓN DE CARNES: el MISMO `.xlsx` de dos hojas que en
+          // la importación —el archivo guardado en el bucket es el mismo.
+          if (clave === 'distribucion_carnes') {
+            const archivo = await leerCsvCierros(periodo, departamento, clave)
+            if (!archivo || !/\.xlsx$/i.test(archivo.nombre)) return
+            const r = distribucionCarnesDelXlsx(
+              {
+                porcentaje: await leerMatrizXlsx(archivo.blob, 'porcentaje'),
+                distribucion: await leerMatrizXlsx(archivo.blob, 'distribucion')
+              },
+              periodo
+            )
+            if (r.porcentaje === null) return
+            mapa[clave] = {
+              tipo: 'carnes',
+              r,
+              nombre: archivo.nombre,
+              ruta: archivo.ruta,
+              creado: fechaLocalDe(archivo.creado)
+            }
+            return
+          }
           if (clave === 'oc_abiertas' || clave === 'oc_no_programadas') {
             const archivo = await leerCsvCierros(periodo, departamento, clave)
             if (!archivo || !/\.xlsx$/i.test(archivo.nombre)) return
@@ -2043,12 +2088,15 @@ export function CierresPage() {
   }
 
   /**
-   * Los % POR SUCURSAL cargados a mano (Reporte de monitores), ya como
-   * números: es lo que la tabla «Por sucursal» lee para llenar SU columna
-   * — sin esto, esa columna salía en «—» en el papel.
+   * LOS % POR SUCURSAL que van en la cara «Por sucursal» del PDF, ya como
+   * números. De DOS orígenes: la carga a mano (Reporte de monitores) y el
+   * importado con SU regla (Distribución de carnes, cuyo desglose ya viene
+   * calculado contra la banda). Sin esto, esas columnas salían en «—».
    */
-  function manualesDe(): Record<string, Record<string, number>> {
+  function porTiendaDe(): Record<string, Record<string, number>> {
     const salida: Record<string, Record<string, number>> = {}
+
+    // LA CARGA A MANO: sucursal → lo que tecleó el Líder.
     for (const [clave, porcentajes] of Object.entries(desgloses)) {
       if (!esDesgloseManual(clave)) continue
       const fila: Record<string, number> = {}
@@ -2058,6 +2106,15 @@ export function CierresPage() {
       }
       if (Object.keys(fila).length > 0) salida[clave] = fila
     }
+
+    // LOS IMPORTADOS CON SU REGLA: la tienda, su % después de la banda.
+    const carnes = importes['distribucion_carnes']
+    if (carnes?.tipo === 'carnes') {
+      const fila: Record<string, number> = {}
+      for (const s of carnes.r.sucursales) fila[s.sucursal] = s.porcentaje
+      if (Object.keys(fila).length > 0) salida.distribucion_carnes = fila
+    }
+
     return salida
   }
 
@@ -2169,12 +2226,12 @@ export function CierresPage() {
         promedios,
         metas: metasRed,
         delivery: deliveryRed,
-        sucursales: sucursalesCatalogo,
+        sucursales: sucursalesEvaluadas(sucursalesCatalogo),
         // Las API de TH traen una fila por tienda: con esto sus columnas
         // dejan de salir vacías en el papel.
         importes: importesThDe(importes),
-        // …y Reporte de monitores carga SU % por tienda a mano.
-        manuales: manualesDe()
+        // …y los % por tienda de Reporte de monitores y Distribución de carnes.
+        porSucursal: porTiendaDe()
       })
       const conDesglose = matriz.columnas.some((c) => c.fuente !== 'manual')
 
@@ -2351,6 +2408,18 @@ export function CierresPage() {
           // tipo 'th': MISMA forma de resultado (total/cumplen/filas) y
           // MISMO panel de desglose que los puntos de Talento Humano.
           imp = { tipo: 'th', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
+        } else if (indicador.clave === 'distribucion_carnes') {
+          // DISTRIBUCIÓN DE CARNES: el `.xlsx` tiene DOS hojas — la de
+          // porcentajes (cuánto sugiere cada segmento y cuántos PTOS paga)
+          // y la de distribución (el % de cada tienda en cada segmento).
+          const r = distribucionCarnesDelXlsx(
+            {
+              porcentaje: await leerMatrizXlsx(archivo, 'porcentaje'),
+              distribucion: await leerMatrizXlsx(archivo, 'distribucion')
+            },
+            periodo
+          )
+          imp = { tipo: 'carnes', r, nombre: archivo.name, ruta: '', creado: hoyISO() }
         } else {
           // ÓRDENES DE COMPRA: EL CRUCE con el reporte de despachos que
           // ya está guardado en `frecuencia_despacho`.
@@ -3402,6 +3471,14 @@ export function CierresPage() {
                     ? todosDeclarados && numeros.every((n, k) => n !== null && alcanzaElPunto(miembros[k], n))
                     : numero !== null && alcanzaElPunto(i, numero)
                   const sinDeclarar = enGrupo ? !todosDeclarados : numero === null
+                  // LOS PRORRATEADOS SIN META (Reporte de monitores y
+                  // Distribución de carnes): su resultado es EL APORTE —
+                  //72 % de un peso de5 =3,6— y no «Aprobado / No aprueba»,
+                  // que contra una meta inexistente no significa nada.
+                  const aporteFila =
+                    !enGrupo && sinObjetivo(i) && numero !== null
+                      ? Math.round(((Number(i.peso) || 0) * numero * 100) / 100) / 100
+                      : null
                   // La fila de grupo muestra la SUMA de los pesos y el nombre
                   // del grupo, sin la métrica («Redes sociales», no «· Cuentas
                   // alcanzadas»).
@@ -3844,6 +3921,15 @@ export function CierresPage() {
                                     promedio de {imp.r.departamentos} departamentos · {imp.r.mes} ·{' '}
                                     {fechaCorta(imp.creado)}
                                   </>
+                                ) : imp.tipo === 'carnes' ? (
+                                  <>
+                                    <b className="font-bold text-slate-700">
+                                      {imp.r.porcentaje ?? '—'}%
+                                    </b>{' '}
+                                    promedio de {imp.r.sucursales.length} sucursales ·{' '}
+                                    {imp.r.segmentos.length} segmentos ({imp.r.totalPtos} puntos) ·{' '}
+                                    {fechaCorta(imp.creado)}
+                                  </>
                                 ) : (
                                   <>
                                     <b className="font-bold text-slate-700">{imp.r.faltas}</b> de{' '}
@@ -3978,13 +4064,15 @@ export function CierresPage() {
                                   `crecimiento_min`, no `objetivo`: el % que se
                                   declara ya viene escalado contra esa meta, así
                                   que el objetivo es llegar al 100 %. */}
-                              {conBanda
-                                ? `${i.banda_min}–${i.banda_max}%`
-                                : i.crecimiento_min !== null
-                                  ? i.crecimiento_min > 0
-                                    ? `+${i.crecimiento_min} % crec.`
-                                    : 'Que no baje'
-                                  : `${i.objetivo}%`}
+                              {sinObjetivo(i)
+                                ? 'Prorrateado'
+                                : conBanda
+                                  ? `${i.banda_min}–${i.banda_max}%`
+                                  : i.crecimiento_min !== null
+                                    ? i.crecimiento_min > 0
+                                      ? `+${i.crecimiento_min} % crec.`
+                                      : 'Que no baje'
+                                    : `${i.objetivo}%`}
                             </span>
                             {toleranciaEditable ? (
                               <span
@@ -3998,13 +4086,19 @@ export function CierresPage() {
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {esAutomatico(i) || importable || esApi || esFormulario || saleDeFuenteExterna ? (
+                        {esAutomatico(i) ||
+                        importable ||
+                        esApi ||
+                        esFormulario ||
+                        saleDeFuenteExterna ||
+                        esDesgloseManual(i.clave) ? (
                           // SIN campo que tipear: el valor sale del promedio
                           // del período (automático), del resultado de la
                           // importación (CSV/Excel), de la consulta a la API,
-                          // del FORMULARIO del punto o —los dos de Red de
-                          // sucursales— de SU FUENTE externa: es el que lee
-                          // la nota y el que se congela al cerrar.
+                          // del FORMULARIO del punto, de SU FUENTE externa o
+                          // —Reporte de monitores— del PROMEDIO de su lista
+                          // por sucursal: es el que lee la nota y el que se
+                          // congela al cerrar.
                           <span
                             className={cn(
                               'text-xs font-bold tabular-nums',
@@ -4023,7 +4117,9 @@ export function CierresPage() {
                                   ? 'Se declara sólo al consultar la API: no se edita a mano.'
                                   : esFormulario
                                     ? 'Se declara con el formulario del punto: no se edita a mano.'
-                                    : 'Se declara sólo con la importación del CSV: no se edita a mano.'
+                                    : esDesgloseManual(i.clave)
+                                      ? 'Se declara con el promedio de la lista por sucursal: no se edita a mano.'
+                                      : 'Se declara sólo con la importación del CSV: no se edita a mano.'
                             }
                           >
                             {crudo || '—'}
@@ -4053,6 +4149,16 @@ export function CierresPage() {
                       <td className="px-4 py-3">
                         {sinDeclarar ? (
                           <Badge color={0}>Sin declarar</Badge>
+                        ) : aporteFila !== null ? (
+                          <span
+                            className={cn(
+                              'text-xs font-bold tabular-nums',
+                              aporteFila > 0 ? 'text-emerald-600' : 'text-red-600'
+                            )}
+                            title="Puntos que aporta al peso del KPI (prorrateado: no tiene meta que juzgar)."
+                          >
+                            {aporteFila}
+                          </span>
                         ) : aprobado ? (
                           <Badge color={2}>Aprobado</Badge>
                         ) : (
@@ -4350,6 +4456,8 @@ export function CierresPage() {
                               <DetalleMetasPorTienda r={imp.r} creado={fechaCorta(imp.creado)} />
                             ) : imp.tipo === 'comparativa' ? (
                               <DetalleComparativa r={imp.r} creado={fechaCorta(imp.creado)} />
+                            ) : imp.tipo === 'carnes' ? (
+                              <DetalleCarnes r={imp.r} creado={fechaCorta(imp.creado)} />
                             ) : imp.tipo === 'saldos' ? (
                               <>
                             <div className="-mx-1 overflow-x-auto px-1">
@@ -4977,7 +5085,10 @@ export function CierresPage() {
                                           {promedioManual === null ? '—' : `${promedioManual}%`}
                                         </td>
                                       </tr>
-                                      {sucursalesCatalogo.map((s) => (
+                                      {/* Oficina Central no está: no es
+                                          una tienda y no se le pide
+                                          número (ver SUCURSALES_EXCLUIDAS). */}
+                                      {sucursalesEvaluadas(sucursalesCatalogo).map((s) => (
                                         <tr key={s} className="border-t border-slate-100">
                                           <td className="py-1.5 pr-4 font-semibold text-slate-700">{s}</td>
                                           <td className="py-1.5 text-right">

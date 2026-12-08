@@ -6008,8 +6008,11 @@ create table if not exists public.cierre_indicador (
   -- Los pesos de un departamento suman 100. Se guardan acá y no en el
   -- código para que el Líder los pueda ajustar sin tocar el SQL.
   peso numeric(5,2) not null default 0 check (peso >= 0 and peso <= 100),
-  -- El % mínimo que hay que declarar para que el punto apruebe.
-  objetivo numeric(5,2) not null default 100 check (objetivo > 0 and objetivo <= 100),
+  -- El % mínimo que hay que declarar para que el punto apruebe. 0 = «este
+  -- punto NO tiene meta»: es lo de los PRORRATEADOS a secas (Reporte de
+  -- monitores y Distribución de carnes), cuyo % ES el aporte y no se juzga
+  -- contra un rango. Ver `sinObjetivo`.
+  objetivo numeric(5,2) not null default 100 check (objetivo >= 0 and objetivo <= 100),
   orden integer not null default 0,
   activo boolean not null default true,
   created_at timestamptz not null default now(),
@@ -6037,6 +6040,14 @@ alter table public.cierre_indicador add column if not exists banda_min numeric(5
   check (banda_min is null or (banda_min >= 0 and banda_min <= 100));
 alter table public.cierre_indicador add column if not exists banda_max numeric(5,2)
   check (banda_max is null or (banda_max >= 0 and banda_max <= 100));
+-- OBJETIVO SIN MÍNIMO: 0 = «este punto NO tiene meta», que es como quedan
+-- los DOS PRORRATEADOS de Red (Reporte de monitores y Distribución de
+-- carnes): su % es el aporte y no hay rango contra el que juzgarlo. El
+-- check original exigía `> 0` y no dejaba marcarlo — éste lo reemplaza,
+-- sólo si todavía es el viejo (el `drop` + `add` es idempotente).
+alter table public.cierre_indicador drop constraint if exists cierre_indicador_objetivo_check;
+alter table public.cierre_indicador add constraint cierre_indicador_objetivo_check
+  check (objetivo >= 0 and objetivo <= 100);
 -- CONFIG LIBRE DEL PUNTO, en JSON: lo que un indicador necesita guardar
 -- además de peso/objetivo y que NO es una regla de la nota. Hoy lo usan dos
 -- puntos de Compras —
@@ -6682,8 +6693,8 @@ values
   ('Red de sucursales', 'devoluciones_red', 'Devoluciones', 'EVALUACION', 10, 95, 4, false),
   ('Red de sucursales', 'delivery_red', 'Delivery', 'CSV', 5, 1, 5, true),
   ('Red de sucursales', 'inventario_red', 'Inventario', 'EVALUACION', 15, 95, 6, false),
-  ('Red de sucursales', 'distribucion_carnes', 'Distribución de carnes', 'MANUAL', 10, 100, 7, false),
-  ('Red de sucursales', 'reporte_monitores', 'Reporte de monitores', 'MANUAL', 5, 100, 8, true)
+  ('Red de sucursales', 'distribucion_carnes', 'Distribución de carnes', 'CSV', 10, 0, 7, true),
+  ('Red de sucursales', 'reporte_monitores', 'Reporte de monitores', 'MANUAL', 5, 0, 8, true)
 on conflict (departamento, clave) do nothing;
 
 -- EL REPORTE DE MONITORES SE PRORRATEA: el Líder carga EL % DE CADA
@@ -6700,6 +6711,45 @@ update public.cierre_indicador
  where departamento = 'Red de sucursales'
    and clave = 'reporte_monitores'
    and proporcional = false;
+
+-- DISTRIBUCIÓN DE CARNES PASA A IMPORTARSE: el `.xlsx` de DOS hojas (los
+-- sugeridos con sus PTOS y el % de cada tienda en cada segmento) reemplaza
+-- el % que se tecleaba a mano. La regla vive en `cierresCarnes.ts`: cada
+-- celda contra la banda de SU sugerido con ±1,5 puntos, los PTOS que se
+-- ganan y el promedio de las tiendas del archivo.
+--
+-- El `where` sólo toca el que todavía está en MANUAL, así una corrida no
+-- pisa un cambio hecho después.
+update public.cierre_indicador
+   set fuente = 'CSV', updated_at = now()
+ where departamento = 'Red de sucursales'
+   and clave = 'distribucion_carnes'
+   and fuente = 'MANUAL';
+
+-- …y TAMBIÉN SE PRORRATEA: su % es el promedio de las tiendas del archivo
+-- y el peso se paga `peso × % / 100` —los PTOS que cada tienda se gana se
+-- notan en la nota—. Antes era «todo o nada» contra el objetivo 100, con
+-- lo cual un punto que hoy da 28,67 % no aportaba NADA de sus 10.
+--
+-- El `where` sólo toca el que todavía no está en proporcional.
+update public.cierre_indicador
+   set proporcional = true, updated_at = now()
+ where departamento = 'Red de sucursales'
+   and clave = 'distribucion_carnes'
+   and proporcional = false;
+
+-- SIN META: los DOS puntos PRORRATEADOS no llevan objetivo ni banda —
+-- su % ES el aporte (72 % de un peso de5 =3,6), no hay rango contra el
+-- que juzgarlo. Con `objetivo = 0` la nota sigue prorrateando igual
+-- (`alcanzaElPunto` con0 siempre es true) y la pantalla y el papel dejan
+-- de mostrar «Objetivo:100% / No aprueba», que contradice la regla.
+--
+-- El `where` sólo toca los que todavía tengan meta puesta.
+update public.cierre_indicador
+   set objetivo = 0, updated_at = now()
+ where departamento = 'Red de sucursales'
+   and clave in ('reporte_monitores', 'distribucion_carnes')
+   and objetivo <> 0;
 
 -- EL PUNTO DE MÓDULO: la lista `modulos` (todas las evaluaciones de tienda
 -- que contestaron el módulo), con el MISMO `where ... is null` que usan los

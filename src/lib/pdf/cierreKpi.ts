@@ -3,6 +3,7 @@ import autoTable from 'jspdf-autotable'
 import {
   alcanzaElPunto,
   leerPorcentaje,
+  sinObjetivo,
   type CierreIndicador,
   type NotaCierre
 } from '../data/cierres'
@@ -82,11 +83,18 @@ export interface FilaCierreKpi {
   punto: string
   fuente: string
   peso: number
-  /** `100%` · `31–34%` · `+5 % crec.` · `Que no baje`. */
+  /** `100%` · `31–34%` · `+5 % crec.` · `Que no baje` · `Prorrateado`. */
   objetivo: string
   /** `85,5` o vacío (sin declarar). */
   declarado: number | null
   resultado: 'Aprobado' | 'No aprueba' | 'Sin declarar'
+  /**
+   * El APORTE de un punto PRORRATEADO SIN META (3,6 para72 % sobre un
+   * peso de5): es lo que sustituye al «Aprobado / No aprueba», porque
+   * éstos no se juzgan contra una meta — el % ES el aporte. null = el
+   * punto tiene meta y su resultado manda.
+   */
+  aporte: number | null
 }
 
 /**
@@ -129,6 +137,9 @@ function numero(n: number): string {
  * hay que cumplir para que el papel no prometa de más.
  */
 function textoObjetivo(indicador: CierreIndicador): string {
+  // LOS PRORRATEADOS SIN META no llevan objetivo ni banda: su % es el
+  // aporte, no hay rango contra el que juzgarlo (ver `sinObjetivo`).
+  if (sinObjetivo(indicador)) return 'Prorrateado'
   const conBanda = indicador.banda_min !== null && indicador.banda_max !== null
   const base = conBanda
     ? `${indicador.banda_min}–${indicador.banda_max}%`
@@ -178,6 +189,13 @@ export function filasDeCierre(
     const aprobado = esPrimeroDeGrupo && g
       ? todosDeclarados && numeros.every((n, k) => n !== null && alcanzaElPunto(miembros[k], n))
       : declarado !== null && alcanzaElPunto(i, declarado)
+    // EL APORTE de los puntos prorrateados SIN META:72 % de un peso de5
+    // =3,6. Va en la columna «Resultado» en vez de «Aprobado / No
+    // aprueba», que para éstos no significa nada.
+    const aporte =
+      declarado !== null && !esPrimeroDeGrupo && sinObjetivo(i)
+        ? Math.round(((Number(i.peso) || 0) * declarado * 100) / 100) / 100
+        : null
 
     filas.push({
       // La fila de grupo muestra el nombre SIN la métrica («Redes sociales»,
@@ -188,7 +206,8 @@ export function filasDeCierre(
       peso: esPrimeroDeGrupo && g ? Math.round(miembros.reduce((s, m) => s + m.peso, 0) * 100) / 100 : i.peso,
       objetivo: textoObjetivo(i),
       declarado,
-      resultado: declarado === null ? 'Sin declarar' : aprobado ? 'Aprobado' : 'No aprueba'
+      resultado: declarado === null ? 'Sin declarar' : aprobado ? 'Aprobado' : 'No aprueba',
+      aporte
     })
   }
   return filas
@@ -372,8 +391,19 @@ export function buildCierreKpi(datos: CierreKpiDatos): jsPDF {
           styles: { halign: 'right' as const, fontStyle: 'bold' as const }
         },
         {
-          content: f.resultado,
-          styles: { halign: 'center' as const, textColor: colorDeResultado(f.resultado), fontStyle: 'bold' as const }
+          // Los PRORRATEADOS sin meta muestran SU APORTE («3,6») en vez
+          // de «Aprobado / No aprueba»: no tienen meta que juzgar y su
+          // número ya es el peso que aporta.
+          content: f.aporte !== null ? numero(f.aporte) : f.resultado,
+          styles: {
+            halign: 'center' as const,
+            // El aporte se colorea por si APORTA: verde con número, rojo
+            // en0 — no hay meta que juzgar, pero sí que decir si algo
+            // está aportando o no.
+            textColor:
+              f.aporte !== null ? (f.aporte > 0 ? VERDE : ROJO) : colorDeResultado(f.resultado),
+            fontStyle: 'bold' as const
+          }
         }
       ]),
       foot: [

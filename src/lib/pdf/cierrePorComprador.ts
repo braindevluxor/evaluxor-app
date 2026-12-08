@@ -1,6 +1,11 @@
 import { leerPorcentaje, type CierreIndicador } from '../data/cierres'
 import { llaveDeDepartamento, resumenDeCompradores } from '../cierresCompras'
-import type { CeldaPorSucursal, ColumnaPorSucursal, MatrizPorSucursal } from './cierrePorSucursal'
+import {
+  puntosDe,
+  type CeldaPorSucursal,
+  type ColumnaPorSucursal,
+  type MatrizPorSucursal
+} from './cierrePorSucursal'
 
 /**
  * EL CIERRE DE COMPRAS, POR COMPRADOR — la segunda cara del PDF.
@@ -79,12 +84,16 @@ export function matrizPorComprador(entrada: EntradaPorComprador): MatrizPorCompr
   const activos = entrada.indicadores.filter(
     (i) => i.activo && !FUERA_DE_COMPRADORES.has(i.clave)
   )
-  const columnas: ColumnaPorSucursal[] = activos.map((i) => ({
-    clave: i.clave,
-    nombre: i.nombre.split(' · ')[0],
-    fuente: MODO_POR_CLAVE[i.clave] ? 'departamento' : 'manual',
-    declarado: leerPorcentaje(entrada.valores[i.id] ?? '')
-  }))
+  const columnas: ColumnaPorSucursal[] = activos.map((i) => {
+    const declarado = leerPorcentaje(entrada.valores[i.id] ?? '')
+    return {
+      clave: i.clave,
+      nombre: i.nombre.split(' · ')[0],
+      fuente: MODO_POR_CLAVE[i.clave] ? 'departamento' : 'manual',
+      declarado,
+      puntos: puntosDe(i, declarado)
+    }
+  })
 
   // Los departamentos que traen ALGÚN indicador, y quién los lleva.
   const departamentos = [
@@ -92,10 +101,9 @@ export function matrizPorComprador(entrada: EntradaPorComprador): MatrizPorCompr
   ]
   const grupos = resumenDeCompradores(departamentos, entrada.compradores)
 
-  const sinDato: CeldaPorSucursal = { texto: '—', ok: null }
-  const filas = grupos.map((g) => ({
-    sucursal: g.comprador || 'Sin asignar',
-    celdas: activos.map((i) => {
+  const sinDato: CeldaPorSucursal = { texto: '—', ok: null, puntos: null }
+  const filas = grupos.map((g) => {
+    const celdas = activos.map((i) => {
       const modo = MODO_POR_CLAVE[i.clave]
       // Los departamentos DE ESTE comprador que trae el indicador.
       const mios = (entrada.porIndicador[i.clave] ?? []).filter((d) =>
@@ -107,14 +115,22 @@ export function matrizPorComprador(entrada: EntradaPorComprador): MatrizPorCompr
         const numeros = mios.map((d) => d.valor).filter((v): v is number => v !== null)
         if (numeros.length === 0) return sinDato
         const promedio = Math.round((numeros.reduce((a, b) => a + b, 0) / numeros.length) * 100) / 100
-        return { texto: pct(promedio), ok: mios.every((d) => d.cumple) }
+        return { texto: pct(promedio), ok: mios.every((d) => d.cumple), puntos: puntosDe(i, promedio) }
       }
 
       const cumplen = mios.filter((d) => d.cumple).length
       const porcentaje = Math.round((cumplen / mios.length) * 100)
-      return { texto: pct(porcentaje), ok: porcentaje === 100 }
+      return { texto: pct(porcentaje), ok: porcentaje === 100, puntos: puntosDe(i, porcentaje) }
     })
-  }))
+    // LOS PUNTOS TOTALES de la fila: la suma de sus celdas —el mismo
+    // cálculo que en la tabla por sucursal—.
+    const conDato = celdas.filter((c) => c.puntos !== null)
+    const puntos =
+      conDato.length === 0
+        ? null
+        : Math.round(conDato.reduce((s, c) => s + (c.puntos ?? 0), 0) * 100) / 100
+    return { sucursal: g.comprador || 'Sin asignar', celdas, puntos }
+  })
 
   return {
     columnas,

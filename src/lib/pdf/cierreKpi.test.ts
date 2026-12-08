@@ -70,12 +70,41 @@ describe('filasDeCierre · la tabla que se imprime', () => {
         peso: 25,
         objetivo: '95%',
         declarado: 100,
-        resultado: 'Aprobado'
+        resultado: 'Aprobado',
+        aporte: null
       },
       // 80 < 100: no aprueba, y con el campo vacío es «Sin declarar» y no 0.
-      { punto: 'Saldos negativos', fuente: 'Importación CSV', peso: 15, objetivo: '100%', declarado: 80, resultado: 'No aprueba' },
-      { punto: 'Gestión de botes', fuente: 'Importación CSV', peso: 60, objetivo: '95%', declarado: null, resultado: 'Sin declarar' }
+      { punto: 'Saldos negativos', fuente: 'Importación CSV', peso: 15, objetivo: '100%', declarado: 80, resultado: 'No aprueba', aporte: null },
+      { punto: 'Gestión de botes', fuente: 'Importación CSV', peso: 60, objetivo: '95%', declarado: null, resultado: 'Sin declarar', aporte: null }
     ])
+  })
+
+  it('los puntos PRORRATEADOS sin meta llevan su APORTE en vez de «Aprobado»', () => {
+    // Objetivo0 = no hay meta:72 % de un peso de5 =3,6 y28,67 % de un
+    // peso de10 =2,87. Es el número que el equipo está calculando a mano.
+    const monitores = ind({
+      id: 'm',
+      clave: 'reporte_monitores',
+      nombre: 'Reporte de monitores',
+      peso: 5,
+      objetivo: 0
+    })
+    const carnes = ind({
+      id: 'c',
+      clave: 'distribucion_carnes',
+      nombre: 'Distribución de carnes',
+      peso: 10,
+      objetivo: 0
+    })
+    const filas = filasDeCierre([monitores, carnes], { m: '72', c: '28,67' })
+
+    // La columna «Objetivo o banda» dice «Prorrateado»…
+    expect(filas.map((f) => f.objetivo)).toEqual(['Prorrateado', 'Prorrateado'])
+    // …el aporte va en su campo…
+    expect(filas.map((f) => f.aporte)).toEqual([3.6, 2.87])
+    // …y sin declarar no hay aporte que mostrar.
+    const sinDato = filasDeCierre([monitores], { m: '' })
+    expect(sinDato[0].aporte).toBeNull()
   })
 
   it('la columna «Objetivo o banda» es la MISMA que pinta la pantalla', () => {
@@ -258,12 +287,38 @@ describe('buildCierreKpi · el papel', () => {
   /** La matriz por sucursal, armada a mano (el armado se prueba aparte). */
   const MATRIZ: MatrizPorSucursal = {
     columnas: [
-      { clave: 'gestion_operativa', nombre: 'Gestión operativa', fuente: 'evaluacion', declarado: 92 },
-      { clave: 'distribucion_carnes', nombre: 'Distribución de carnes', fuente: 'manual', declarado: 80 }
+      {
+        clave: 'gestion_operativa',
+        nombre: 'Gestión operativa',
+        fuente: 'evaluacion',
+        declarado: 92,
+        puntos: 27.6
+      },
+      {
+        clave: 'distribucion_carnes',
+        nombre: 'Distribución de carnes',
+        fuente: 'manual',
+        declarado: 80,
+        puntos: 8
+      }
     ],
     filas: [
-      { sucursal: 'Acacias', celdas: [{ texto: '96', ok: true }, { texto: '—', ok: null }] },
-      { sucursal: 'El Bosque', celdas: [{ texto: '70', ok: false }, { texto: '—', ok: null }] }
+      {
+        sucursal: 'Acacias',
+        celdas: [
+          { texto: '96', ok: true, puntos: 28.8 },
+          { texto: '—', ok: null, puntos: null }
+        ],
+        puntos: 28.8
+      },
+      {
+        sucursal: 'El Bosque',
+        celdas: [
+          { texto: '70', ok: false, puntos: 21 },
+          { texto: '—', ok: null, puntos: null }
+        ],
+        puntos: 21
+      }
     ],
     sinDesglose: 1
   }
@@ -278,6 +333,14 @@ describe('buildCierreKpi · el papel', () => {
     // La fila de pie con el % DECLARADO de cada punto.
     expect(t).toContain('Corte (declarado)')
     expect(t).toContain('92%')
+    // …y los DOS números de cada celda: el % de la tienda y, debajo, los
+    // PUNTOS que ese % vale para el indicador (el pie, también).
+    expect(t).toContain('28,8') // Acacias en Gestión operativa:30 ×96/100
+    expect(t).toContain('27,6') // el pie:30 ×92/100
+    // …y el formato completo, en UNA línea.
+    expect(t).toContain('96% / 28,8')
+    // …y la columna del TOTAL de la fila, al final.
+    expect(t).toContain('Puntos totales')
   })
 
   it('sin porSucursal sale como siempre: una sola hoja', () => {
@@ -291,15 +354,72 @@ describe('buildCierreKpi · el papel', () => {
     expect(pdf.getNumberOfPages()).toBe(1)
   })
 
+  it('con 16 tiendas la tabla cabe en UNA hoja y deja sitio para la nota', () => {
+    // La cara por sucursal imprime «66% / 4» en cada celda: con16
+    // filas la tabla se estira y, si no cabe, autoTable la parte en dos
+    // hojas y la nota del pie se queda sin espacio.
+    const sucursales = [
+      'Circulo Militar', 'El Bosque', 'El Castaño', 'Euromaxx Villas de Aragua', 'Guacara',
+      'IPSFA Barquisimeto', 'IPSFA Maracay', 'La Mora', 'La Victoria', 'Las Acacias',
+      'Naguanagua', 'Oficina Central', 'San Diego', 'San Juan', 'Santa Rita', 'Tucacas'
+    ]
+    const columnas = MATRIZ.columnas.concat(
+      MATRIZ.columnas.map((c, i) => ({ ...c, clave: `x${i}`, nombre: `Otro punto ${i}` }))
+    )
+    const matriz: MatrizPorSucursal = {
+      columnas,
+      filas: sucursales.map((s) => ({
+        sucursal: s,
+        celdas: columnas.map(() => ({ texto: '96', ok: true, puntos: 28.8 })),
+        puntos: Math.round(28.8 * columnas.length * 100) / 100
+      })),
+      sinDesglose: 0
+    }
+
+    const pdf = buildCierreKpi(datos({ porSucursal: matriz }))
+    // El consolidado y la tabla, juntos: la cara NO se parte.
+    expect(pdf.getNumberOfPages()).toBe(2)
+    const finalY = (pdf as jsPDF & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 0
+    // La hoja horizontal tiene196 mm hasta el fondo (210 −14 de margen) y
+    // la nota ocupa hasta ~22 mm: si la tabla pasa de174, se le pega.
+    expect(finalY).toBeLessThan(174)
+  })
+
   /** La tabla de Compras, armada a mano (el armado se prueba aparte). */
   const MATRIZ_COMPRADOR: MatrizPorComprador = {
     columnas: [
-      { clave: 'rentabilidad_deptos', nombre: 'Rentabilidad', fuente: 'departamento', declarado: 80 },
-      { clave: 'frecuencia_despacho', nombre: 'Frecuencia de despachos', fuente: 'manual', declarado: null }
+      {
+        clave: 'rentabilidad_deptos',
+        nombre: 'Rentabilidad',
+        fuente: 'departamento',
+        declarado: 80,
+        puntos: 16
+      },
+      {
+        clave: 'frecuencia_despacho',
+        nombre: 'Frecuencia de despachos',
+        fuente: 'manual',
+        declarado: null,
+        puntos: null
+      }
     ],
     filas: [
-      { sucursal: 'Ana Pérez', celdas: [{ texto: '30%', ok: true }, { texto: '—', ok: null }] },
-      { sucursal: 'Sin asignar', celdas: [{ texto: '10%', ok: false }, { texto: '—', ok: null }] }
+      {
+        sucursal: 'Ana Pérez',
+        celdas: [
+          { texto: '30%', ok: true, puntos: 6 },
+          { texto: '—', ok: null, puntos: null }
+        ],
+        puntos: 6
+      },
+      {
+        sucursal: 'Sin asignar',
+        celdas: [
+          { texto: '10%', ok: false, puntos: 2 },
+          { texto: '—', ok: null, puntos: null }
+        ],
+        puntos: 2
+      }
     ],
     sinDesglose: 1
   }

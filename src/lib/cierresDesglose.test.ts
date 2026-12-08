@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   cuentaDeDesglose,
   esDesgloseManual,
+  esSucursalExcluida,
   parsearDesglose,
   promedioDeDesglose,
-  serializarDesglose
+  serializarDesglose,
+  sucursalesEvaluadas
 } from './cierresDesglose'
 
 /**
@@ -81,5 +83,23 @@ describe('esDesgloseManual', () => {
     // total y los automáticos salen de su fuente.
     expect(esDesgloseManual('distribucion_carnes')).toBe(false)
     expect(esDesgloseManual('')).toBe(false)
+  })
+})
+
+describe('Oficina Central queda fuera de la lista', () => {
+  const CATÁLOGO = ['Acacias', 'La Mora', 'Oficina Central', 'San Diego']
+
+  it('no se le pide número: sale de la lista y del promedio', () => {
+    expect(sucursalesEvaluadas(CATÁLOGO)).toEqual(['Acacias', 'La Mora', 'San Diego'])
+    expect(esSucursalExcluida('Oficina Central')).toBe(true)
+    expect(esSucursalExcluida('La Mora')).toBe(false)
+  })
+
+  it('aunque tenga número cargado, no entra al cálculo', () => {
+    // Con las tres tiendas cargadas al100, Oficina Central NO suma ni
+    // divide: el promedio sigue siendo sobre las que SÍ se evalúan.
+    const cargado = { Acacias: '100', 'La Mora': '100', 'Oficina Central': '100', 'San Diego': '100' }
+    expect(promedioDeDesglose(CATÁLOGO, cargado)).toBe(100)
+    expect(cuentaDeDesglose(CATÁLOGO, cargado)).toEqual({ conDato: 3, faltan: 0 })
   })
 })

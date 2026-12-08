@@ -218,6 +218,22 @@ export function alcanzaElPunto(
 }
 
 /**
+ * ¿Este punto NO tiene meta que alcanzar? Son los PRORRATEADOS A SECAS —
+ * Reporte de monitores y Distribución de carnes: su % ES el aporte
+ * (72 % de un peso de 5 = 3,6), así que no existe «aprueba / no aprueba»
+ * ni hay banda contra la que juzgar.
+ *
+ * La marca en la base es `objetivo = 0` sin banda: con eso la nota sigue
+ * prorrateando bien (`alcanzaElPunto` con0 siempre es true) y la pantalla
+ * y el papel dejan de mostrar una meta que el punto no tiene.
+ */
+export function sinObjetivo(
+  indicador: Pick<CierreIndicador, 'objetivo' | 'banda_min' | 'banda_max'>
+): boolean {
+  return indicador.objetivo === 0 && indicador.banda_min === null && indicador.banda_max === null
+}
+
+/**
  * El porcentaje escrito en un campo: 0 a 100 o vacío.
  *
  * Va con `notaDeCierre` porque es la OTRA mitad de la misma cuenta: ella

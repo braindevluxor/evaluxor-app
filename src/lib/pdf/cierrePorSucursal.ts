@@ -3,6 +3,7 @@ import type { jsPDF } from 'jspdf'
 import {
   alcanzaElPunto,
   leerPorcentaje,
+  sinObjetivo,
   type CierreIndicador,
   type PromedioAutomatico
 } from '../data/cierres'
@@ -69,18 +70,67 @@ export interface ColumnaPorSucursal {
   fuente: FuenteColumna
   /** El % DECLARADO del punto: es lo que imprime la fila «Corte». */
   declarado: number | null
+  /** Los puntos de ese % declarado (la segunda línea de la fila «Corte»). */
+  puntos: number | null
 }
 
 /** Una celda: el texto a imprimir y si cumple (null = sin dato o sin regla). */
 export interface CeldaPorSucursal {
   texto: string
   ok: boolean | null
+  /**
+   * LOS PUNTOS que ese % representa para ESTE indicador: la segunda línea
+   * de la celda. null = sin dato.
+   */
+  puntos: number | null
+}
+
+/**
+ * LOS PUNTOS de un % para UN indicador: la MISMA regla de la nota.
+ *
+ * Proporcional: `peso × % / 100` —85 % sobre un peso de 5 aporta 4,25.
+ * No proporcional: el peso ENTERO si alcanza su objetivo y 0 si no, que es
+ * lo que `notaDeCierre` suma. Con la misma fórmula, sumar la hoja no puede
+ * dar una nota distinta de la del cierre.
+ *
+ * La usa también la cara «Por comprador», que es el mismo papel.
+ */
+export function puntosDe(i: CierreIndicador, pct: number | null): number | null {
+  if (pct === null) return null
+  const puntos = i.proporcional ? (i.peso * pct) / 100 : alcanzaElPunto(i, pct) ? i.peso : 0
+  return Math.round(puntos * 100) / 100
+}
+
+/**
+ * El `ok` de una celda: `null` (gris, sin regla) para los puntos
+ * PRORRATEADOS SIN META —no hay objetivo contra el que juzgar el número
+ * de una tienda, sólo su aporte—. Los demás siguen verde/rojo como
+ * siempre.
+ */
+function okDe(i: CierreIndicador, cumple: boolean): boolean | null {
+  return sinObjetivo(i) ? null : cumple
+}
+
+/**
+ * El número de vuelta de una celda, para poder compararla con el promedio
+ * de su columna: `«3,8»` →3,8. Las que no traen dato («—», «S/D») dan
+ * null y no entran a la cuenta.
+ */
+function numeroDeCelda(celda: CeldaPorSucursal): number | null {
+  const n = Number(celda.texto.replace(/\s/g, '').replace(',', '.'))
+  return Number.isFinite(n) ? n : null
 }
 
 /** La fila de una tienda: su nombre y una celda por indicador. */
 export interface FilaPorSucursal {
   sucursal: string
   celdas: CeldaPorSucursal[]
+  /**
+   * LA SUMA de los puntos de sus celdas: lo que esa tienda aportaría al
+   * cierre si cada indicador se juzgara con SU número. null = ninguna
+   * celda trae dato, y entonces la columna sale en «—».
+   */
+  puntos: number | null
 }
 
 export interface MatrizPorSucursal {
@@ -110,11 +160,12 @@ export interface EntradaMatriz {
    */
   importes?: Readonly<Record<string, ImportadoTh>>
   /**
-   * Los % POR SUCURSAL que se cargan A MANO (Reporte de monitores): clave
-   * del indicador → sucursal → número. Es la fuente de SU columna en la
-   * tabla; sin nada cargado, la columna sigue en «—».
+   * LOS % POR SUCURSAL que van en la columna de un punto sin otra fuente:
+   * la carga a mano (Reporte de monitores) o el resultado de un importado
+   * con SU regla (Distribución de carnes). Clave del indicador → sucursal →
+   * número; sin nada, la columna sigue en «—».
    */
-  manuales?: Readonly<Record<string, Readonly<Record<string, number>>>>
+  porSucursal?: Readonly<Record<string, Readonly<Record<string, number>>>>
 }
 
 /** La fuente de una columna, según lo que el punto trae. */
@@ -122,13 +173,13 @@ function fuenteDe(
   i: CierreIndicador,
   promedios: Record<string, PromedioAutomatico>,
   importes?: Readonly<Record<string, ImportadoTh>>,
-  manuales?: Readonly<Record<string, Readonly<Record<string, number>>>>
+  porSucursal?: Readonly<Record<string, Readonly<Record<string, number>>>>
 ): FuenteColumna {
   if (i.clave === 'metas_ventas') return 'metas'
   if (i.clave === 'delivery_red') return 'delivery'
   if (promedios[i.clave]) return 'evaluacion'
-  // Los % cargados a mano por tienda (Reporte de monitores).
-  if (manuales?.[i.clave] && Object.keys(manuales[i.clave]).length > 0) return 'desglose'
+  // Los % por tienda que trae el punto (carga a mano o importado).
+  if (porSucursal?.[i.clave] && Object.keys(porSucursal[i.clave]).length > 0) return 'desglose'
   // Las API de TH (y el presupuesto) traen sus filas en el importado.
   if (importes?.[i.clave]?.tipo === 'th') return 'th'
   return 'manual'
@@ -159,12 +210,16 @@ function sucursalDeFilaTh(nombre: string): string {
  */
 export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
   const activos = entrada.indicadores.filter((i) => i.activo)
-  const columnas: ColumnaPorSucursal[] = activos.map((i) => ({
-    clave: i.clave,
-    nombre: nombreColumna(i),
-    fuente: fuenteDe(i, entrada.promedios, entrada.importes, entrada.manuales),
-    declarado: leerPorcentaje(entrada.valores[i.id] ?? '')
-  }))
+  const columnas: ColumnaPorSucursal[] = activos.map((i) => {
+    const declarado = leerPorcentaje(entrada.valores[i.id] ?? '')
+    return {
+      clave: i.clave,
+      nombre: nombreColumna(i),
+      fuente: fuenteDe(i, entrada.promedios, entrada.importes, entrada.porSucursal),
+      declarado,
+      puntos: puntosDe(i, declarado)
+    }
+  })
 
   // LOS OFICIALES: los nombres del catálogo son los que se IMPRIMEN, y lo
   // demás se cruza contra ellos (ver `canonica`).
@@ -213,8 +268,16 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
   // ÍNDICES por columna, cruzando por la MISMA llave canónica.
   const porColumna = activos.map((i) => {
     const mapa = new Map<string, CeldaPorSucursal>()
-    const fuente = fuenteDe(i, entrada.promedios, entrada.importes, entrada.manuales)
-    const sinDato: CeldaPorSucursal = { texto: '—', ok: null }
+    const fuente = fuenteDe(i, entrada.promedios, entrada.importes, entrada.porSucursal)
+    // SIN DATO: la raya genérica, o «S/D» en las columnas que se cargan
+    // POR TIENDA (Reporte de monitores, Distribución de carnes) — ahí «S/D»
+    // dice «sin cargar», que es más claro que una raya para quien reparte
+    // la lista entre los encargados.
+    const sinDato: CeldaPorSucursal = {
+      texto: fuente === 'desglose' ? 'S/D' : '—',
+      ok: null,
+      puntos: null
+    }
     if (fuente === 'evaluacion') {
       const lista = entrada.promedios[i.clave]?.sucursales ?? []
       for (const s of lista) {
@@ -223,7 +286,11 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
           canon(s.sucursal),
           valor === null
             ? sinDato
-            : { texto: numeroPor(valor), ok: alcanzaElPunto(i, valor) }
+            : {
+                texto: numeroPor(valor),
+                ok: okDe(i, alcanzaElPunto(i, valor)),
+                puntos: puntosDe(i, valor)
+              }
         )
       }
     } else if (fuente === 'metas') {
@@ -233,14 +300,18 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
           t.departamentos > 0 ? Math.round((t.cumple / t.departamentos) * 1000) / 10 : null
         mapa.set(
           canon(t.sucursal),
-          pct === null ? sinDato : { texto: numeroPor(pct), ok: t.cumpleUmbral }
+          pct === null
+            ? sinDato
+            : { texto: numeroPor(pct), ok: okDe(i, t.cumpleUmbral), puntos: puntosDe(i, pct) }
         )
       }
     } else if (fuente === 'delivery') {
       for (const f of entrada.delivery?.filas ?? []) {
         mapa.set(
           canon(f.nombre),
-          f.valor === null ? sinDato : { texto: numeroPor(f.valor), ok: f.ok }
+          f.valor === null
+            ? sinDato
+            : { texto: numeroPor(f.valor), ok: okDe(i, f.ok), puntos: puntosDe(i, f.valor) }
         )
       }
     } else if (fuente === 'th') {
@@ -261,31 +332,76 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
         if (g.valores.length > 0) {
           const promedio =
             Math.round((g.valores.reduce((a, b) => a + b, 0) / g.valores.length) * 100) / 100
-          mapa.set(suc, { texto: numeroPor(promedio), ok: g.cumplen === g.total })
+          mapa.set(suc, {
+            texto: numeroPor(promedio),
+            ok: okDe(i, g.cumplen === g.total),
+            puntos: puntosDe(i, promedio)
+          })
         } else {
           const pct = Math.round((g.cumplen / g.total) * 100)
-          mapa.set(suc, { texto: `${pct}%`, ok: pct === 100 })
+          // SIN el '%' en el texto: lo pone el formato de la celda
+          // («50% / 5»), igual que en las demás.
+          mapa.set(suc, { texto: numeroPor(pct), ok: okDe(i, pct === 100), puntos: puntosDe(i, pct) })
         }
       }
     } else if (fuente === 'desglose') {
-      // Los % que cargó el Líder A MANO (Reporte de monitores): uno por
-      // tienda, tal cual se teclearon, juzgados con la MISMA regla que la
-      // fila —el objetivo del punto—. Una tienda sin número no abre celda.
-      for (const [suc, valor] of Object.entries(entrada.manuales?.[i.clave] ?? {})) {
+      // Los % por tienda que trae el punto (la carga a mano de Reporte de
+      // monitores o el importado de Distribución de carnes): juzgados con
+      // la MISMA regla que la fila —el objetivo del punto—. Una tienda
+      // sin número no abre celda.
+      for (const [suc, valor] of Object.entries(entrada.porSucursal?.[i.clave] ?? {})) {
         const llave = canon(suc)
         if (!llave) continue
-        mapa.set(llave, { texto: numeroPor(valor), ok: alcanzaElPunto(i, valor) })
+        mapa.set(llave, {
+          texto: numeroPor(valor),
+          ok: okDe(i, alcanzaElPunto(i, valor)),
+          puntos: puntosDe(i, valor)
+        })
+      }
+    }
+
+    // LOS PRORRATEADOS SIN META no se juzgan contra una meta: van contra
+    // el PROMEDIO de SU columna —arriba verde, abajo rojo—. Es la única
+    // regla posible cuando el % ES el aporte y no hay rango que comparar.
+    if (sinObjetivo(i)) {
+      const numeros = [...mapa.values()]
+        .map(numeroDeCelda)
+        .filter((n): n is number => n !== null)
+      if (numeros.length > 0) {
+        const promedio = numeros.reduce((a, b) => a + b, 0) / numeros.length
+        for (const [llave, celda] of mapa) {
+          const valor = numeroDeCelda(celda)
+          if (valor === null) continue
+          mapa.set(llave, { ...celda, ok: valor >= promedio })
+        }
       }
     }
     return { fuente, mapa, sinDato }
   })
 
   const filas: FilaPorSucursal[] = [...nombres.entries()]
-    .sort((a, b) => a[1].localeCompare(b[1], 'es'))
-    .map(([llave, sucursal]) => ({
-      sucursal,
-      celdas: porColumna.map((c) => c.mapa.get(llave) ?? c.sinDato)
-    }))
+    .map(([llave, sucursal]) => {
+      const celdas = porColumna.map((c) => c.mapa.get(llave) ?? c.sinDato)
+      // LOS PUNTOS TOTALES DE LA FILA: suma de los de sus celdas. Las que
+      // no traen dato no aportan nada (no se les inventa un0 ni se les
+      // resta el peso), y si NINGUNA trae dato la fila queda en «—».
+      const conDato = celdas.filter((c) => c.puntos !== null)
+      const puntos =
+        conDato.length === 0
+          ? null
+          : Math.round(conDato.reduce((s, c) => s + (c.puntos ?? 0), 0) * 100) / 100
+      return { sucursal, celdas, puntos }
+    })
+    // DE MAYOR A MENOR puntaje: así la tabla se lee como el ranking que
+    // es — quién jala arriba, quién no abajo. Las SIN DATO quedan al
+    // final (su puntaje es null) y con el mismo puntaje —o sin ninguno—
+    // manda el alfabético, que es como se listan siempre.
+    .sort((a, b) => {
+      const pa = a.puntos ?? -1
+      const pb = b.puntos ?? -1
+      if (pa !== pb) return pb - pa
+      return a.sucursal.localeCompare(b.sucursal, 'es')
+    })
 
   return {
     columnas,
@@ -297,6 +413,14 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
 /** `85.5` → `85,5`: el % como se escribe en todo el repo. */
 function numeroPor(n: number): string {
   return n.toLocaleString('es-VE', { maximumFractionDigits: 1 })
+}
+
+/**
+ * Los puntos como se imprimen: hasta DOS decimales, porque un peso chico
+ * se parte —4,25 de un peso de 5 se perdería redondeando a uno.
+ */
+function numeroPuntos(n: number): string {
+  return n.toLocaleString('es-VE', { maximumFractionDigits: 2 })
 }
 
 /** El color de una celda: verde si cumple, rojo si no, gris sin dato. */
@@ -345,40 +469,74 @@ export function pintarPaginaPorSucursal(
   )
 
   const anchoSucursal = 52
-  const anchoColumna = (geo.anchoUtil - anchoSucursal) / Math.max(matriz.columnas.length, 1)
+  // La ÚLTIMA columna es el TOTAL de la fila: entra en el reparto.
+  const anchoColumna =
+    (geo.anchoUtil - anchoSucursal) / Math.max(matriz.columnas.length + 1, 1)
 
   autoTable(pdf, {
     ...ESTILO_TABLA,
-    head: [['Sucursal', ...matriz.columnas.map((c) => c.nombre)]],
+    head: [['Sucursal', ...matriz.columnas.map((c) => c.nombre), 'Puntos totales']],
     body: matriz.filas.map((f) => [
       { content: f.sucursal, styles: { fontStyle: 'bold' as const } },
-      ...f.celdas.map((celda) => ({
-        content: celda.texto,
-        styles: {
-          halign: 'right' as const,
-          textColor: colorDeCelda(celda),
-          fontStyle: (celda.ok === false ? 'bold' : 'normal') as 'bold' | 'normal'
+      ...f.celdas.map((celda) => {
+        // UNA línea: «66% / 4» —el % de la tienda y, después de la barra,
+        // los PUNTOS que ese % vale para este indicador. El % se agrega
+        // sólo si la celda no lo trae ya (Compras lo imprime con).
+        const pct = celda.texto.endsWith('%') ? celda.texto : `${celda.texto}%`
+        return {
+          content:
+            celda.puntos === null ? celda.texto : `${pct} / ${numeroPuntos(celda.puntos)}`,
+          styles: {
+            halign: 'right' as const,
+            textColor: colorDeCelda(celda),
+            fontStyle: (celda.ok === false ? 'bold' : 'normal') as 'bold' | 'normal'
+          }
         }
-      }))
+      }),
+      // LOS PUNTOS TOTALES de la fila: la suma de sus celdas.
+      {
+        content: f.puntos === null ? '—' : numeroPuntos(f.puntos),
+        styles: { halign: 'right' as const, fontStyle: 'bold' as const }
+      }
     ]),
     foot: [
       [
         { content: 'Corte (declarado)', styles: { fontStyle: 'bold' as const } },
         ...matriz.columnas.map((c) => ({
-          content: c.declarado === null ? '—' : `${numeroPor(c.declarado)}%`,
+          content:
+            c.declarado === null || c.puntos === null
+              ? // El pie dice «S/D» en las columnas que se cargan por tienda,
+                // igual que sus celdas.
+                c.fuente === 'desglose'
+                ? 'S/D'
+                : '—'
+              : `${numeroPor(c.declarado)}% / ${numeroPuntos(c.puntos)}`,
           styles: { halign: 'right' as const, fontStyle: 'bold' as const }
-        }))
+        })),
+        // LOS PUNTOS TOTALES DEL CORTE: la suma de la fila del pie —los
+        // puntos de cada % declarado—, que es la misma cuenta con la que
+        // sale la nota.
+        {
+          content: matriz.columnas.some((c) => c.puntos !== null)
+            ? numeroPuntos(matriz.columnas.reduce((s, c) => s + (c.puntos ?? 0), 0))
+            : '—',
+          styles: { halign: 'right' as const, fontStyle: 'bold' as const }
+        }
       ]
     ],
     startY: geo.y + 2,
     margin: { top: MARGEN, right: MARGEN, bottom: MARGEN, left: MARGEN },
-    styles: { ...ESTILO_TABLA.styles, fontSize: 8, cellPadding: [2, 2.5] },
+    // El relleno vertical va en1,5 (no2) para que las16 tiendas terminen
+    // en ~159 mm y debajo siga habiendo sitio para la nota del pie.
+    styles: { ...ESTILO_TABLA.styles, fontSize: 8, cellPadding: [1.5, 2.5] },
     headStyles: { ...ESTILO_TABLA.headStyles, fontSize: 8 },
     columnStyles: {
       0: { cellWidth: anchoSucursal },
       ...Object.fromEntries(
         matriz.columnas.map((_, i) => [i + 1, { cellWidth: anchoColumna, halign: 'right' as const }])
-      )
+      ),
+      // La columna del TOTAL, al final.
+      [matriz.columnas.length + 1]: { cellWidth: anchoColumna, halign: 'right' as const }
     }
   })
 
@@ -389,11 +547,13 @@ export function pintarPaginaPorSucursal(
   pdf.setFontSize(7.5)
   pdf.setTextColor(...GRIS)
   const notas = datos.notas ?? [
-    'Cada indicador en su columna: verde cumple, rojo no cumple y «—» es sin dato para esa tienda en este período.',
+    'Cada indicador en su columna: verde cumple, rojo no cumple, «—» es sin dato y «S/D» es la sucursal sin cargar en esa columna.',
+    'Cada celda va como «66% / 4»: el % de esa tienda y, después de la barra, los PUNTOS que ese % vale para el indicador —peso × % / 100, o el peso entero si el indicador no es proporcional y llega a su objetivo (la misma regla de la nota).',
     matriz.sinDesglose > 0
       ? `${matriz.sinDesglose} indicador(es) no traen dato por sucursal (se declaran a mano o sus filas no son por tienda): quedan en «—».`
       : '',
-    'Las columnas de evaluación salen del promedio de las tiendas; las de API, de su fila por tienda.'
+    'Las columnas de evaluación salen del promedio de las tiendas; las de API, de su fila por tienda.',
+    'La última columna («Puntos totales») suma los puntos de esa fila: las celdas sin dato no aportan nada, y en la fila del pie es la misma cuenta con la que sale la nota.'
   ].filter(Boolean)
   let notaY = y + 5
   for (const nota of notas) {

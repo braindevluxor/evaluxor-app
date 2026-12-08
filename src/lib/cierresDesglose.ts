@@ -1,4 +1,5 @@
 import { leerPorcentaje } from './data/cierres'
+import { llaveSucursal } from './sucursalesNombres'
 
 /**
  * EL DESGLOSE POR SUCURSAL DE UN PUNTO DECLARADO A MANO
@@ -7,7 +8,8 @@ import { leerPorcentaje } from './data/cierres'
  * sucursales del catálogo con un % por tienda que carga el Líder. El % del
  * PUNTO —el que va a la nota— es el PROMEDIO SIMPLE de las tiendas que
  * trajeron número: cada tienda pesa lo mismo y las que quedaron en blanco
- * no cuentan (cargar 8 de 16 promedia esas 8).
+ * no cuentan (cargar 8 de 15 promedia esas 8). Oficina Central ni entra:
+ * no es una tienda y no se le pide número (ver `SUCURSALES_EXCLUIDAS`).
  *
  * Como el punto es `proporcional`, la nota le da `peso × % / 100`: si
  * Reporte de monitores vale 5 y las tiendas promedian 85, aporta 4,25.
@@ -28,6 +30,30 @@ export function esDesgloseManual(clave: string): boolean {
 export type PorcentajePorSucursal = Record<string, string>
 
 /**
+ * SUCURSALES QUE NO SE EVALÚAN en este punto: **Oficina Central no es una
+ * tienda** —no tiene % que cargar— pero está en el catálogo, así que
+ * aparece en las demás tablas del cierre. Se queda FUERA de la lista de
+ * Reporte de monitores: no se le pide número, no entra al promedio y no
+ * aparece en su desglose.
+ */
+export const SUCURSALES_EXCLUIDAS: readonly string[] = ['Oficina Central']
+
+/** ¿Esta sucursal del catálogo queda FUERA de las tablas por tienda? */
+export function esSucursalExcluida(sucursal: string): boolean {
+  const llave = llaveSucursal(sucursal)
+  return SUCURSALES_EXCLUIDAS.some((s) => llaveSucursal(s) === llave)
+}
+
+/**
+ * Las sucursales que SÍ entran: a la lista de Reporte de monitores y a la
+ * tabla «Por sucursal» del PDF — Oficina Central no es tienda y no se
+ * muestra en ninguna de las dos.
+ */
+export function sucursalesEvaluadas(sucursales: readonly string[]): string[] {
+  return sucursales.filter((s) => !esSucursalExcluida(s))
+}
+
+/**
  * EL PROMEDIO DEL PUNTO: las tiendas de la lista con número, sin las
  * blancas y sin inventar un 0. `null` si todavía no hay ninguna — con eso
  * el punto queda «Sin declarar» en vez de un 0 % que no cargó nadie.
@@ -36,7 +62,7 @@ export function promedioDeDesglose(
   sucursales: readonly string[],
   porcentajes: Readonly<PorcentajePorSucursal>
 ): number | null {
-  const numeros = sucursales
+  const numeros = sucursalesEvaluadas(sucursales)
     .map((s) => leerPorcentaje(porcentajes[s] ?? ''))
     .filter((n): n is number => n !== null)
   if (numeros.length === 0) return null
@@ -49,8 +75,9 @@ export function cuentaDeDesglose(
   sucursales: readonly string[],
   porcentajes: Readonly<PorcentajePorSucursal>
 ): { conDato: number; faltan: number } {
-  const conDato = sucursales.filter((s) => leerPorcentaje(porcentajes[s] ?? '') !== null).length
-  return { conDato, faltan: sucursales.length - conDato }
+  const lista = sucursalesEvaluadas(sucursales)
+  const conDato = lista.filter((s) => leerPorcentaje(porcentajes[s] ?? '') !== null).length
+  return { conDato, faltan: lista.length - conDato }
 }
 
 /** Lo que se guarda en el bucket para volver a ver el desglose. */

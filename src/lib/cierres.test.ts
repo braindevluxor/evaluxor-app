@@ -345,7 +345,13 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain('no se edita a mano')
     // El punto de API tampoco tiene campo: su % sale de la consulta y no
     // se teclea (la condición de sólo-lectura lo incluye).
-    expect(pagina).toContain('esAutomatico(i) || importable || esApi')
+    // El campo % declarado es de sólo lectura para los que NO se
+    // teclean: automático, importado, API, formulario, fuente externa y
+    // (desde ahora) el desglose por sucursal. Va en varias líneas, por
+    // eso el regex y no un `toContain`.
+    expect(pagina).toMatch(
+      /esAutomatico\(i\) \|\|\s*importable \|\|\s*esApi \|\|\s*esFormulario \|\|\s*saleDeFuenteExterna \|\|\s*esDesgloseManual\(i\.clave\) \? \(/
+    )
     // Y la fila DESPLEGABLE por localización —el mismo modelo del detalle
     // por sucursal de las conciliaciones—: SKU, unidades, no cumplen y
     // resultado, con el total del período arriba.
@@ -604,7 +610,9 @@ describe('cierres · dónde vive', () => {
     // claves importables/de Excel y su desglose explica la regla
     // PROMEDIADA en vez de la binaria.
     expect(merc).toContain('export function deliveryDelMatriz')
-    expect(pagina).toContain("CLAVES_EXCEL = ['delivery'")
+    // El array puede ir en varias líneas: lo que importa es que Delivery
+    // esté DENTRO de `CLAVES_EXCEL` (los `.xlsx`).
+    expect(pagina).toMatch(/const CLAVES_EXCEL = \[[^\]]*'delivery'[^\]]*\] as const/)
     // El cierre del array, con `\r?\n` porque el archivo puede venir en CRLF
     // (autocrlf de Windows) y un `toContain` con `\n` sólo no encontraría.
     expect(pagina).toMatch(/'rentabilidad'\r?\n\] as const/)
@@ -715,8 +723,21 @@ describe('red de sucursales · dónde vive', () => {
     expect(porClave.gestion_operativa).toEqual({ fuente: 'EVALUACION', peso: 30, objetivo: 95, proporcional: false })
     expect(porClave.devoluciones_red).toEqual({ fuente: 'EVALUACION', peso: 10, objetivo: 95, proporcional: false })
     expect(porClave.inventario_red).toEqual({ fuente: 'EVALUACION', peso: 15, objetivo: 95, proporcional: false })
-    expect(porClave.distribucion_carnes).toEqual({ fuente: 'MANUAL', peso: 10, objetivo: 100, proporcional: false })
-    expect(porClave.reporte_monitores).toEqual({ fuente: 'MANUAL', peso: 5, objetivo: 100, proporcional: true })
+    expect(porClave.distribucion_carnes).toEqual({ fuente: 'CSV', peso: 10, objetivo: 0, proporcional: true })
+    expect(porClave.reporte_monitores).toEqual({ fuente: 'MANUAL', peso: 5, objetivo: 0, proporcional: true })
+  })
+
+  it('los puntos prorrateados quedan SIN META: objetivo 0, sin banda', () => {
+    // Objetivo0 = «no hay rango contra el que juzgar»: el % ES el aporte
+    // (72 % de un peso de5 =3,6) y ni la pantalla ni el papel muestran
+    // «Objetivo:100% / No aprueba» para un punto que no se juzga así.
+    expect(sql).toMatch(
+      /set objetivo = 0, updated_at = now\(\)\s+where\s+departamento = 'Red de sucursales'\s+and clave in \('reporte_monitores', 'distribucion_carnes'\)\s+and objetivo <> 0;/
+    )
+    // …y el CHECK de la tabla deja de exigir >0 (si no, el update no
+    // podría aplicarse ni en la base real).
+    expect(sql).toContain('check (objetivo >= 0 and objetivo <= 100)')
+    expect(sql).toContain('drop constraint if exists cierre_indicador_objetivo_check')
   })
 
   it('las bases viejas migran Reporte de monitores a PRORRATEAR', () => {
@@ -925,7 +946,9 @@ describe('PDF por sucursal · la segunda cara del cierre', () => {
 
     const tabla = fuente('./pdf/cierrePorSucursal.ts')
     expect(tabla).toContain("pdf.addPage('a4', 'landscape')")
-    expect(tabla).toContain("head: [['Sucursal', ...matriz.columnas.map((c) => c.nombre)]]")
+    expect(tabla).toContain(
+      "head: [['Sucursal', ...matriz.columnas.map((c) => c.nombre), 'Puntos totales']]"
+    )
   })
 
   it('el catálogo de sucursales se carga en TODOS los departamentos', () => {
@@ -968,7 +991,7 @@ describe('PDF por sucursal · la segunda cara del cierre', () => {
     expect(pagina).toContain('title="Cargar el % de cada sucursal"')
     expect(pagina).toContain('Por sucursal · ')
     // …son las sucursales del CATÁLOGO, una fila con su input…
-    expect(pagina).toContain('{sucursalesCatalogo.map((s) => (')
+    expect(pagina).toContain('{sucursalesEvaluadas(sucursalesCatalogo).map((s) => (')
     expect(pagina).toContain('onBlur={() => void guardarDesglose(i, porcentajesManual)}')
     // …y al salir del campo se declara el PROMEDIO de las cargadas.
     expect(pagina).toContain('promedioDeDesglose(sucursalesCatalogo, porcentajes)')
@@ -978,13 +1001,57 @@ describe('PDF por sucursal · la segunda cara del cierre', () => {
     expect(pagina).toContain("declarar(indicador, promedio === null ? '' : String(promedio))")
 
     // La columna del PDF sale de esos mismos números…
-    expect(pagina).toContain('manuales: manualesDe()')
+    expect(pagina).toContain('porSucursal: porTiendaDe()')
+    // …y el catálogo que va a la tabla NO trae Oficina Central.
+    expect(pagina).toContain('sucursales: sucursalesEvaluadas(sucursalesCatalogo)')
     const tabla = fuente('./pdf/cierrePorSucursal.ts')
-    expect(tabla).toContain("if (manuales?.[i.clave] && Object.keys(manuales[i.clave]).length > 0) return 'desglose'")
+    expect(tabla).toContain(
+      "if (porSucursal?.[i.clave] && Object.keys(porSucursal[i.clave]).length > 0) return 'desglose'"
+    )
 
     // …y el punto paga PROPORCIONAL: 85 % sobre 5 puntos aporta 4,25
     // (el update de `proporcional` ya lo cubre el test de la semilla).
-    expect(pagina).toContain('function manualesDe')
+    expect(pagina).toContain('function porTiendaDe')
+
+    // El % NO se teclea: sale del promedio de la lista, así que el campo
+    // de la fila es de sólo lectura como los automáticos y los de API.
+    expect(pagina).toContain('esDesgloseManual(i.clave) ? (')
+    expect(pagina).toContain(
+      "'Se declara con el promedio de la lista por sucursal: no se edita a mano.'"
+    )
+  })
+
+  it('Distribución de carnes se importa de su `.xlsx` de DOS hojas', () => {
+    // Está en las dos listas: es importable y su archivo es Excel.
+    expect(pagina).toMatch(
+      /const CLAVES_IMPORTABLES = \[[\s\S]*?'distribucion_carnes'[\s\S]*?\] as const/
+    )
+    expect(pagina).toMatch(/const CLAVES_EXCEL = \[[\s\S]*?'distribucion_carnes'[\s\S]*?\] as const/)
+
+    // La importación lee las DOS hojas y le pasa el período…
+    expect(pagina).toContain("indicador.clave === 'distribucion_carnes'")
+    expect(pagina).toContain("porcentaje: await leerMatrizXlsx(archivo, 'porcentaje')")
+    expect(pagina).toContain("distribucion: await leerMatrizXlsx(archivo, 'distribucion')")
+    // …se restaura igual al abrir, desde el archivo guardado…
+    expect(pagina).toContain("if (clave === 'distribucion_carnes')")
+    // …el panel muestra la matriz tienda × segmento…
+    expect(pagina).toContain('<DetalleCarnes r={imp.r}')
+    // …y la columna del PDF sale de SU desglose, ya calculado.
+    expect(pagina).toContain('salida.distribucion_carnes = fila')
+
+    // La regla, en su propio módulo con la tolerancia del equipo.
+    const carnes = fuente('./cierresCarnes.ts')
+    expect(carnes).toContain('export const TOLERANCIA_CARNES = 1.5')
+    expect(carnes).toContain('bandaMin: Math.round((sugerido - TOLERANCIA_CARNES) * 100) / 100')
+
+    // Y el punto deja de ser MANUAL: su % sale del archivo.
+    expect(sql).toMatch(
+      /set fuente = 'CSV', updated_at = now\(\)\s+where\s+departamento = 'Red de sucursales'\s+and clave = 'distribucion_carnes'\s+and fuente = 'MANUAL'/
+    )
+    // …y paga PROPORCIONAL: los PTOS que se ganan se notan en la nota.
+    expect(sql).toMatch(
+      /set proporcional = true, updated_at = now\(\)\s+where\s+departamento = 'Red de sucursales'\s+and clave = 'distribucion_carnes'\s+and proporcional = false/
+    )
   })
 })
 

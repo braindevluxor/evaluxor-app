@@ -136,7 +136,7 @@ describe('matrizPorSucursal · una fila por tienda, una columna por indicador', 
     expect(m.filas.map((f) => f.sucursal)).toEqual(['ACACIAS', 'El Bosque', 'Naguánagua'])
     // La de Acacias tiene dato de evaluación (96 contra el objetivo 95:
     // cumple); Metas y Delivery son OTRAS columnas.
-    expect(m.filas[0].celdas).toEqual([
+    expect(m.filas[0].celdas).toMatchObject([
       { texto: '96', ok: true },
       { texto: '—', ok: null }
     ])
@@ -158,7 +158,7 @@ describe('matrizPorSucursal · una fila por tienda, una columna por indicador', 
       delivery: null,
       sucursales: []
     })
-    expect(m.filas).toEqual([
+    expect(m.filas).toMatchObject([
       { sucursal: 'Acacias', celdas: [{ texto: '75', ok: true }] },
       { sucursal: 'El Bosque', celdas: [{ texto: '25', ok: false }] }
     ])
@@ -176,7 +176,7 @@ describe('matrizPorSucursal · una fila por tienda, una columna por indicador', 
       ]),
       sucursales: ['Acacias']
     })
-    expect(m.filas).toEqual([
+    expect(m.filas).toMatchObject([
       { sucursal: 'Acacias', celdas: [{ texto: '92,5', ok: true }, { texto: '—', ok: null }] },
       { sucursal: 'El Bosque', celdas: [{ texto: '—', ok: null }, { texto: '—', ok: null }] }
     ])
@@ -193,7 +193,7 @@ describe('matrizPorSucursal · una fila por tienda, una columna por indicador', 
       sucursales: []
     })
     expect(m.columnas).toHaveLength(1)
-    expect(m.filas[0].celdas).toEqual([{ texto: '96', ok: true }])
+    expect(m.filas[0].celdas).toMatchObject([{ texto: '96', ok: true }])
   })
 })
 
@@ -230,27 +230,29 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
     })
 
     // UNA FILA POR OFICIAL (el catálogo completo), con el nombre del
-    // catálogo — ni «ACACIAS» ni «Las Acacias» sueltas.
+    // catálogo — ni «ACACIAS» ni «Las Acacias» sueltas. El ORDEN es de
+    // mayor a menor puntaje: las6 con dato empatan, y los dos IPSFA
+    // —que no traen metas— se van al final.
     expect(m.filas.map((f) => f.sucursal)).toEqual([
       'Circulo Militar',
       'El Bosque',
       'El Castaño',
       'Euromaxx Villas de Aragua',
-      'IPSFA Barquisimeto',
-      'IPSFA Maracay',
       'La Mora',
-      'Las Acacias'
+      'Las Acacias',
+      'IPSFA Barquisimeto',
+      'IPSFA Maracay'
     ])
     // …y sus datos cayeron en la fila OFICIAL.
     const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas[0]]))
-    expect(por.get('Las Acacias')).toEqual({ texto: '75', ok: true })
-    expect(por.get('El Bosque')).toEqual({ texto: '75', ok: true })
-    expect(por.get('El Castaño')).toEqual({ texto: '75', ok: true })
-    expect(por.get('Circulo Militar')).toEqual({ texto: '75', ok: true })
+    expect(por.get('Las Acacias')).toMatchObject({ texto: '75', ok: true })
+    expect(por.get('El Bosque')).toMatchObject({ texto: '75', ok: true })
+    expect(por.get('El Castaño')).toMatchObject({ texto: '75', ok: true })
+    expect(por.get('Circulo Militar')).toMatchObject({ texto: '75', ok: true })
     // EUROMAXX y VILLAS DE ARAGUA son la MISMA tienda del catálogo: gana
     // la última fila cargada de esa tienda.
-    expect(por.get('Euromaxx Villas de Aragua')).toEqual({ texto: '75', ok: false })
-    expect(por.get('La Mora')).toEqual({ texto: '75', ok: true })
+    expect(por.get('Euromaxx Villas de Aragua')).toMatchObject({ texto: '75', ok: false })
+    expect(por.get('La Mora')).toMatchObject({ texto: '75', ok: true })
     // Los dos IPSFA no traen metas en este archivo: quedan en «—», que es
     // lo esperado — lo que NO pasa es que se abran filas de más.
     expect(por.get('IPSFA Barquisimeto')?.texto).toBe('—')
@@ -274,21 +276,23 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
       delivery: null,
       sucursales: CATALOGO
     })
+    // Las dos IPSFA son las ÚNICAS con dato: van arriba; el resto, que
+    // no trae metas, se queda sin puntaje y se lista en alfabético.
     expect(m.filas.map((f) => f.sucursal)).toEqual([
+      'IPSFA Barquisimeto',
+      'IPSFA Maracay',
       'Circulo Militar',
       'El Bosque',
       'El Castaño',
       'Euromaxx Villas de Aragua',
-      'IPSFA Barquisimeto',
-      'IPSFA Maracay',
       'La Mora',
       'Las Acacias'
     ])
     const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas[0]]))
     // «IPSFA» es Maracay (alias) y «BARQUISIMETO»/«BQTO» son Barquisimeto
     // (alias el uno, contenido el otro)…
-    expect(por.get('IPSFA Maracay')).toEqual({ texto: '75', ok: true })
-    expect(por.get('IPSFA Barquisimeto')).toEqual({ texto: '75', ok: false })
+    expect(por.get('IPSFA Maracay')).toMatchObject({ texto: '75', ok: true })
+    expect(por.get('IPSFA Barquisimeto')).toMatchObject({ texto: '75', ok: false })
     // …y ninguna fila se abrió de más.
     expect(m.filas).toHaveLength(8)
   })
@@ -327,14 +331,16 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
     const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas[0]]))
 
     // EUROMAXX cae en San Diego…
-    expect(por.get('San Diego')).toEqual({ texto: '75', ok: true })
+    expect(por.get('San Diego')).toMatchObject({ texto: '75', ok: true })
     // …y VILLAS DE ARAGUA en Euromaxx Villas de Aragua (por contenido).
-    expect(por.get('Euromaxx Villas de Aragua')).toEqual({ texto: '75', ok: false })
+    expect(por.get('Euromaxx Villas de Aragua')).toMatchObject({ texto: '75', ok: false })
     // Con una fila por oficial, sin abrirlas de más.
+    // Euromaxx y San Diego empatan (75 % de metas); La Mora, sin datos,
+    // se va al final.
     expect(m.filas.map((f) => f.sucursal)).toEqual([
       'Euromaxx Villas de Aragua',
-      'La Mora',
-      'San Diego'
+      'San Diego',
+      'La Mora'
     ])
   })
 
@@ -378,16 +384,16 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
 
     const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas]))
     // Rotación: el número de SU fila…
-    expect(por.get('Acacias')?.[0]).toEqual({ texto: '3', ok: true })
-    expect(por.get('La Mora')?.[0]).toEqual({ texto: '7', ok: false })
+    expect(por.get('Acacias')?.[0]).toMatchObject({ texto: '3', ok: true })
+    expect(por.get('La Mora')?.[0]).toMatchObject({ texto: '7', ok: false })
     // Permisos: sin número → el % de SUS filas (1 de 2 = 50 %)…
-    expect(por.get('Acacias')?.[1]).toEqual({ texto: '50%', ok: false })
-    expect(por.get('La Mora')?.[1]).toEqual({ texto: '100%', ok: true })
+    expect(por.get('Acacias')?.[1]).toMatchObject({ texto: '50', ok: false })
+    expect(por.get('La Mora')?.[1]).toMatchObject({ texto: '100', ok: true })
     // …y el presupuesto (áreas) no se mezcla con ninguna tienda.
-    expect(por.get('Acacias')?.[2]).toEqual({ texto: '—', ok: null })
-    expect(por.get('La Mora')?.[2]).toEqual({ texto: '—', ok: null })
-    // Sin filas de más, y las tres columnas con fuente real.
-    expect(m.filas.map((f) => f.sucursal)).toEqual(['Acacias', 'La Mora'])
+    expect(por.get('Acacias')?.[2]).toMatchObject({ texto: '—', ok: null })
+    expect(por.get('La Mora')?.[2]).toMatchObject({ texto: '—', ok: null })
+    // Sin filas de más: La Mora jala (10 de sus puntos), Acacias no.
+    expect(m.filas.map((f) => f.sucursal)).toEqual(['La Mora', 'Acacias'])
     expect(m.sinDesglose).toBe(0)
   })
 
@@ -418,10 +424,10 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
 
     const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas[0]]))
     // Las cuatro caen en SU fila oficial con el nombre del catálogo…
-    expect(por.get('San Diego')).toEqual({ texto: '3', ok: true })
-    expect(por.get('Euromaxx Villas de Aragua')).toEqual({ texto: '4', ok: true })
-    expect(por.get('IPSFA Maracay')).toEqual({ texto: '2', ok: false })
-    expect(por.get('IPSFA Barquisimeto')).toEqual({ texto: '1', ok: true })
+    expect(por.get('San Diego')).toMatchObject({ texto: '3', ok: true })
+    expect(por.get('Euromaxx Villas de Aragua')).toMatchObject({ texto: '4', ok: true })
+    expect(por.get('IPSFA Maracay')).toMatchObject({ texto: '2', ok: false })
+    expect(por.get('IPSFA Barquisimeto')).toMatchObject({ texto: '1', ok: true })
     // …sin abrir filas de más (en orden alfabético, como se imprimen).
     expect(m.filas.map((f) => f.sucursal)).toEqual([
       'Euromaxx Villas de Aragua',
@@ -463,9 +469,9 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
 
     const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas]))
     // Las dos columnas cruzan aunque no haya catálogo…
-    expect(por.get('San Diego')?.[1]).toEqual({ texto: '3,8', ok: true })
-    expect(por.get('La Mora')?.[1]).toEqual({ texto: '4,6', ok: true })
-    expect(por.get('San Diego')?.[0]).toEqual({ texto: '91', ok: false })
+    expect(por.get('San Diego')?.[1]).toMatchObject({ texto: '3,8', ok: true })
+    expect(por.get('La Mora')?.[1]).toMatchObject({ texto: '4,6', ok: true })
+    expect(por.get('San Diego')?.[0]).toMatchObject({ texto: '91', ok: false })
     // …con los nombres oficiales de la evaluación, sin filas de más.
     expect(m.filas.map((f) => f.sucursal)).toEqual(['La Mora', 'San Diego'])
   })
@@ -489,7 +495,7 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
 
     const m = matrizPorSucursal({
       ...entrada,
-      manuales: { reporte_monitores: { Acacias: 85, 'San Diego': 100 } }
+      porSucursal: { reporte_monitores: { Acacias: 85, 'San Diego': 100 } }
     })
     // La columna deja de ser «manual»: tiene de dónde leer.
     expect(m.columnas[0].fuente).toBe('desglose')
@@ -497,15 +503,155 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
 
     const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas[0]]))
     // La que cargó sale con SU número, juzgada contra el objetivo…
-    expect(por.get('Acacias')).toEqual({ texto: '85', ok: false })
-    expect(por.get('San Diego')).toEqual({ texto: '100', ok: true })
-    // …y la que no cargó sigue en «—»: no se le inventa un 0.
-    expect(por.get('La Mora')).toEqual({ texto: '—', ok: null })
+    expect(por.get('Acacias')).toMatchObject({ texto: '85', ok: false })
+    expect(por.get('San Diego')).toMatchObject({ texto: '100', ok: true })
+    // …y la que no cargó se marca «S/D»: sin número, pero se ve que falta.
+    expect(por.get('La Mora')).toMatchObject({ texto: 'S/D', ok: null })
 
     // Sin nada cargado, la columna vuelve a «—» como cualquier manual.
-    const vacia = matrizPorSucursal({ ...entrada, manuales: {} })
+    const vacia = matrizPorSucursal({ ...entrada, porSucursal: {} })
     expect(vacia.columnas[0].fuente).toBe('manual')
     expect(vacia.sinDesglose).toBe(1)
-    expect(vacia.filas[0].celdas[0]).toEqual({ texto: '—', ok: null })
+    expect(vacia.filas[0].celdas[0]).toMatchObject({ texto: '—', ok: null })
+  })
+
+  it('cada celda trae los PUNTOS de su % con la MISMA regla de la nota', () => {
+    // Uno PRORRATEA y el otro es «todo o nada»: los dos casos de la nota.
+    const PROPORCIONAL = ind({
+      id: 'p1',
+      clave: 'distribucion_carnes',
+      nombre: 'Distribución de carnes',
+      fuente: 'MANUAL',
+      proporcional: true,
+      peso: 10,
+      objetivo: 100
+    })
+    const BINARIO = ind({
+      id: 'b1',
+      clave: 'gestion_operativa',
+      nombre: 'Gestión operativa',
+      fuente: 'EVALUACION',
+      proporcional: false,
+      peso: 30,
+      objetivo: 95
+    })
+
+    const m = matrizPorSucursal({
+      indicadores: [PROPORCIONAL, BINARIO],
+      valores: { p1: '40', b1: '96' },
+      promedios: {
+        gestion_operativa: prom([
+          { sucursal: 'Acacias', promedio: 96 }, // llega a95 → peso entero
+          { sucursal: 'El Bosque', promedio: 70 } // no llega →0
+        ])
+      },
+      metas: null,
+      delivery: null,
+      sucursales: ['Acacias', 'El Bosque'],
+      porSucursal: { distribucion_carnes: { Acacias: 40, 'El Bosque': 65 } }
+    })
+
+    const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas]))
+    // PRORRATEA:10 ×40/100 =4 y10 ×65/100 =6,5.
+    expect(por.get('Acacias')?.[0]).toEqual({ texto: '40', ok: false, puntos: 4 })
+    expect(por.get('El Bosque')?.[0]).toEqual({ texto: '65', ok: false, puntos: 6.5 })
+    // BINARIO: quien llega se lleva el peso ENTERO (30, no 28,8)…
+    expect(por.get('Acacias')?.[1]).toEqual({ texto: '96', ok: true, puntos: 30 })
+    // …y quien no,0 puntos aunque tenga70 %.
+    expect(por.get('El Bosque')?.[1]).toEqual({ texto: '70', ok: false, puntos: 0 })
+
+    // La fila «Corte» lleva los puntos del % DECLARADO, con la misma regla.
+    expect(m.columnas.map((c) => [c.declarado, c.puntos])).toEqual([
+      [40, 4],
+      [96, 30]
+    ])
+
+    // LOS PUNTOS TOTALES POR SUCURSAL: la suma de sus celdas.
+    const porTienda = new Map(m.filas.map((f) => [f.sucursal, f.puntos]))
+    expect(porTienda.get('Acacias')).toBe(34) //4 (carnes) +30 (gestión)
+    expect(porTienda.get('El Bosque')).toBe(6.5) //6,5 +0
+  })
+
+  it('sin dato no hay puntos: la celda no promete lo que no se calculó', () => {
+    const m = matrizPorSucursal({
+      indicadores: [GESTION],
+      valores: { g1: '' },
+      promedios: { gestion_operativa: prom([{ sucursal: 'Acacias', promedio: null }]) },
+      metas: null,
+      delivery: null,
+      sucursales: ['Acacias']
+    })
+    expect(m.filas[0].celdas[0]).toEqual({ texto: '—', ok: null, puntos: null })
+    expect(m.columnas[0].puntos).toBeNull()
+  })
+
+  it('los prorrateados sin meta se colorean contra el PROMEDIO de su columna', () => {
+    // No hay objetivo que juzgar, así que la única regla posible es
+    // relativa: arriba del promedio de la columna, verde; abajo, rojo.
+    const CARNES = ind({
+      id: 'c1',
+      clave: 'distribucion_carnes',
+      nombre: 'Distribución de carnes',
+      fuente: 'MANUAL',
+      proporcional: true,
+      peso: 10,
+      objetivo: 0 // ← sin meta
+    })
+    const m = matrizPorSucursal({
+      indicadores: [CARNES],
+      valores: { c1: '50' },
+      promedios: {},
+      metas: null,
+      delivery: null,
+      // La Delta no carga: su celda no se colorea.
+      sucursales: ['Alfa', 'Beta', 'Gamma', 'Delta'],
+      porSucursal: { distribucion_carnes: { Alfa: 80, Beta: 50, Gamma: 20 } }
+    })
+
+    const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas[0]]))
+    // El promedio de la columna es50: Alfa y Beta quedan en verde…
+    expect(por.get('Alfa')?.ok).toBe(true)
+    expect(por.get('Beta')?.ok).toBe(true) // en el promedio exacto, entra
+    // …y Gamma, por debajo, en rojo.
+    expect(por.get('Gamma')?.ok).toBe(false)
+    // Sin dato no hay nada que comparar: sigue gris.
+    expect(por.get('Delta')?.ok).toBeNull()
+  })
+
+  it('las sucursales salen de MAYOR a MENOR puntaje, y las sin dato al final', () => {
+    // El ORDEN de la tabla es el ranking: arriba la que más aporta,
+    // abajo la que no tiene nada. Con el mismo puntaje (o sin ninguno)
+    // manda el alfabético.
+    const PROPORCIONAL = ind({
+      id: 'p1',
+      clave: 'distribucion_carnes',
+      nombre: 'Distribución de carnes',
+      fuente: 'MANUAL',
+      proporcional: true,
+      peso: 10,
+      objetivo: 0
+    })
+    const m = matrizPorSucursal({
+      indicadores: [PROPORCIONAL],
+      valores: { p1: '50' },
+      promedios: {},
+      metas: null,
+      delivery: null,
+      // La Zeta no carga nada; Acacias y Beta empatan en8.
+      sucursales: ['Zeta', 'Acacias', 'Beta', 'Gamma'],
+      porSucursal: {
+        distribucion_carnes: { Acacias: 80, Beta: 80, Gamma: 20 }
+      }
+    })
+
+    expect(m.filas.map((f) => [f.sucursal, f.puntos])).toEqual([
+      // Acacias y Beta empatan en8 → alfabético…
+      ['Acacias', 8],
+      ['Beta', 8],
+      // …Gamma con menos…
+      ['Gamma', 2],
+      // …y la que no cargó, sin puntaje, al final.
+      ['Zeta', null]
+    ])
   })
 })
