@@ -43,8 +43,6 @@ const UMBRAL_ROTACION = 5
 const UMBRAL_AUSENTISMO = 2
 /** COBERTURA: la sucursal está bien desde 95 %. */
 const UMBRAL_COBERTURA = 95
-/** …y hace falta que MÁS DEL 70 % de las sucursales lleguen ahí. */
-const PROPORCION_COBERTURA = 0.7
 
 /**
  * La TOLERANCIA de un punto con umbral editable — Rotación y Ausentismo:
@@ -191,8 +189,15 @@ export function ausentismoDeLaApi(datos: unknown, tolerancia?: number | null): R
  * COBERTURA DE LA PLANTILLA — la API `staff_coverage`.
  *
  * Array directo con `coverage` por sucursal (personal actual sobre el
- * aprobado). Ésta NO es «todas»: la regla es que **MÁS DEL 70 % de las
- * sucursales lleguen al 95 %**. Con las 16 del archivo hacen falta 12.
+ * aprobado). La UNIDAD que declara el punto es la **PROPORCIÓN** de
+ * sucursales que llegan al 95 %: 14 de 16 = 87,5. Ese número es el que
+ * prorratea el peso —25 × 87,5 % = 21,88— en vez de aprobar el punto
+ * entero con una tienda de más o de menos, como hacía la regla binaria
+ * anterior (100 o 0).
+ *
+ * El MÍNIMO para aprobar (70 %) lo pone el OBJETIVO del indicador, no
+ * éste: cambiar la meta no obliga a tocar el parser, y el punto sigue
+ * cayendo a cero por debajo del mínimo.
  */
 export function plantillaDeLaApi(datos: unknown): ResultadoTH {
   const lista = listaDe(datos, 'coverage')
@@ -211,16 +216,13 @@ export function plantillaDeLaApi(datos: unknown): ResultadoTH {
   if (!total) {
     return { porcentaje: null, total: 0, cumplen: 0, resumen: 'La API no devolvió sucursales para evaluar.', filas: [] }
   }
-  const proporcion = cumplen / total
-  const pide = Math.floor(total * PROPORCION_COBERTURA) + 1 // el mínimo para ser «más del 70 %»
+  // La PROPORCIÓN, en % con dos decimales (14/16 = 87,5).
+  const porcentaje = Math.round((cumplen / total) * 10000) / 100
   return {
-    porcentaje: proporcion > PROPORCION_COBERTURA ? 100 : 0,
+    porcentaje,
     total,
     cumplen,
-    resumen:
-      proporcion > PROPORCION_COBERTURA
-        ? `API consultada: ${total} sucursales · ${cumplen} en ${UMBRAL_COBERTURA} % o más (hacían falta ${pide}) → 100 %.`
-        : `API consultada: ${total} sucursales · sólo ${cumplen} en ${UMBRAL_COBERTURA} % o más (hacían falta ${pide}) → 0 %.`,
+    resumen: `API consultada: ${total} sucursales · ${cumplen} en ${UMBRAL_COBERTURA} % o más → ${porcentaje} %.`,
     filas
   }
 }

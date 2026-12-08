@@ -15,6 +15,7 @@ function fuente(rel: string): string {
 const pagina = fuente('../pages/Cierres.tsx')
 const datos = fuente('./data/cierres.ts')
 const merc = fuente('./cierresMercadeo.ts')
+const th = fuente('./cierresTalento.ts')
 const consola = fuente('../components/layouts/ConsoleLayout.tsx')
 const app = fuente('../App.tsx')
 const sql = fuente('../../supabase/schema.sql')
@@ -174,7 +175,11 @@ describe('cierres · dónde vive', () => {
     expect(pagina).not.toContain('Por sucursal')
     expect(pagina).toContain('aria-label={`Ver detalle de ${i.nombre}`}')
     // Un punto MODULO no tiene SKU: sus columnas son los ítems del módulo.
-    expect(pagina).toContain("prom?.tipoItem === 'MODULO'")
+    // Hay DOS formas de llegar —`MODULO` (un módulo con item null) y
+    // `MODULOS` (un array, el de «Evaluación del CENDIS» de Almacén)— y
+    // las DOS abren columnas: sin aceptar las dos, el CENDIS de Almacén
+    // seguía saliendo sin ningún desglose por ítem.
+    expect(pagina).toContain("prom?.tipoItem === 'MODULO' || prom?.tipoItem === 'MODULOS'")
     expect(pagina).toContain('columnasModulo')
     expect(pagina).toContain('por_item')
     expect(pagina).toContain('celdaModulo')
@@ -464,6 +469,21 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain("toleranciaDe('ausentismo', indicador?.config)")
     // La fila muestra la tolerancia vigente (la del config o la semilla).
     expect(pagina).toContain('const tolerancia = toleranciaDe(i.clave, i.config)')
+  })
+
+  it('Talento Humano: la Cobertura se PRORRATEA, con el mínimo en el objetivo', () => {
+    // El parser declara la PROPORCIÓN de sucursales en cobertura
+    // (14 de 16 = 87,5), no un 100 binario que pagaba el punto entero
+    // con una tienda de más o de menos.
+    expect(th).toContain('const porcentaje = Math.round((cumplen / total) * 10000) / 100')
+    // La vieja regla «más del 70 % → 100, si no → 0» ya no existe: el
+    // mínimo lo pone el OBJETIVO del indicador, así que cambiar la meta
+    // no obliga a tocar el parser.
+    expect(th).not.toContain('PROPORCION_COBERTURA')
+    // Y el catálogo la marca proporcional: peso × %/100 cuando aprueba
+    // (25 × 87,5 % = 21,88) y 0 por debajo del mínimo (objetivo 70).
+    expect(sql).toContain("clave = 'cobertura_plantilla'")
+    expect(sql).toContain('set proporcional = true, updated_at = now()')
   })
 
   it('Almacén y logistica: cinco indicadores con sus reglas', () => {

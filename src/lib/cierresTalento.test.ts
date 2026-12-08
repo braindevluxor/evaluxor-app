@@ -217,37 +217,51 @@ describe('toleranciaDe · la tolerancia editable de Rotación y Ausentismo', () 
   })
 })
 
-describe('plantillaDeLaApi · más del 70 % de las sucursales en 95 % o más', () => {
-  it('con las 16 del archivo hacen falta 12 y hay exactamente 12', () => {
+describe('plantillaDeLaApi · la PROPORCIÓN de sucursales en cobertura', () => {
+  it('con las 16 del archivo llegan 12: el % es 75, no un 100 binario', () => {
     const r = plantillaDeLaApi(COBERTURA_API)
     expect(r.total).toBe(16)
     // Las que están EN 95 o más: las 4 abajo (94, 90, 94, 94) no cuentan.
     expect(r.cumplen).toBe(12)
-    // 12/16 = 75 % > 70 % → pasa. Para «más del 70 %» de 16 hacen
-    // falta 12 (11,2 redondeado hacia arriba).
-    expect(r.porcentaje).toBe(100)
-    expect(r.resumen).toContain('hacían falta 12')
+    expect(r.porcentaje).toBe(75)
+    expect(r.resumen).toContain('12 en 95 % o más')
+    expect(r.resumen).toContain('75 %')
   })
 
-  it('con 11 de 16 (68,75 %) NO pasa: hay que superar el 70 %', () => {
+  it('14 de 16 = 87,5: el número con el que se prorratea el peso del punto', () => {
+    const filas = Array.from({ length: 16 }, (_, i) => ({
+      branch_name: `S${i}`,
+      coverage: i < 14 ? 95 : 80
+    }))
+    expect(plantillaDeLaApi(filas)).toMatchObject({ total: 16, cumplen: 14, porcentaje: 87.5 })
+    expect(plantillaDeLaApi(filas).resumen).toContain('87.5 %')
+  })
+
+  it('una sucursal menos BAJA el % en vez de tumbar el punto a cero', () => {
+    // Antes 11 de 16 (68,75 %) daba 0 y perdía el punto entero: ahora es el
+    // número que se prorratea — y el mínimo para aprobar lo pone el
+    // OBJETIVO del indicador, no éste.
     const filas = Array.from({ length: 16 }, (_, i) => ({
       branch_name: `S${i}`,
       coverage: i < 11 ? 95 : 80
     }))
-    expect(plantillaDeLaApi(filas)).toMatchObject({ total: 16, cumplen: 11, porcentaje: 0 })
-    expect(plantillaDeLaApi(filas).resumen).toContain('sólo 11')
+    expect(plantillaDeLaApi(filas)).toMatchObject({ total: 16, cumplen: 11, porcentaje: 68.75 })
+    expect(plantillaDeLaApi(filas).resumen).toContain('68.75 %')
   })
 
-  it('el corte del 70 % es estricto: 70 % exacto NO pasa', () => {
-    // Con 10 de 15 (66,7 %) no pasa y con 11 de 15 (73,3 %) sí.
-    const diez = Array.from({ length: 15 }, (_, i) => ({ branch_name: `S${i}`, coverage: i < 10 ? 95 : 80 }))
-    expect(plantillaDeLaApi(diez).porcentaje).toBe(0)
-    const once = Array.from({ length: 15 }, (_, i) => ({ branch_name: `S${i}`, coverage: i < 11 ? 95 : 80 }))
-    expect(plantillaDeLaApi(once).porcentaje).toBe(100)
+  it('redondea a dos decimales', () => {
+    // 2 de 3 = 66,666… → 66,67.
+    const filas = [
+      { branch_name: 'A', coverage: 95 },
+      { branch_name: 'B', coverage: 95 },
+      { branch_name: 'C', coverage: 50 }
+    ]
+    expect(plantillaDeLaApi(filas).porcentaje).toBe(66.67)
   })
 
   it('si la API no devuelve la lista, no inventa un número', () => {
     expect(plantillaDeLaApi(undefined).porcentaje).toBeNull()
+    expect(plantillaDeLaApi([]).porcentaje).toBeNull()
   })
 })
 

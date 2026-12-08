@@ -2997,8 +2997,13 @@ export function CierresPage() {
                   // `tipo_item` (versión vieja), se muestra como hasta ahora.
                   const esConciliacion = (prom?.tipoItem ?? 'CONCILIACION') === 'CONCILIACION'
                   // Un punto a NIVEL DE MÓDULO no tiene SKU: sus columnas son
-                  // los ÍTEMS del módulo, con el % de cada uno.
-                  const esModulo = prom?.tipoItem === 'MODULO'
+                  // los ÍTEMS del módulo, con el % de cada uno. Hay DOS
+                  // formas de llegar: `MODULO` (un módulo con `item` null, el
+                  // de Importados) y `MODULOS` (un array de módulos: el de
+                  // «Evaluación del CENDIS» de Almacén, «Evaluación en
+                  // sucursal» de TH y «Gestión operativa» de Red). Las DOS
+                  // traen `columnas` y `por_item`, así que se pintan igual.
+                  const esModulo = prom?.tipoItem === 'MODULO' || prom?.tipoItem === 'MODULOS'
                   const columnasModulo = (prom?.columnas ?? []).filter((c) => typeof c === 'string' && c.length > 0)
                   const desplegada = esAutomatico(i) && desplegado === i.clave
                   // El DESGLOSE del resultado (importado o consultado), con
@@ -3709,11 +3714,13 @@ export function CierresPage() {
                             </p>
                             {esModulo ? (
                               <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-                                Cada columna es un <b>ítem del módulo</b>: el % que sacó en la evaluación
-                                de esa unidad. La columna <b>Módulo</b> es el puntaje del punto, que sale
-                                del <b>promedio</b> guardado en la evaluación —no de estas columnas—.
-                                Los ítems sin datos en el período (p. ej. un «No aplica») no abren
-                                columna.
+                                Cada columna es un <b>ítem del módulo</b>: el % que sacó en la
+                                evaluación de esa unidad. Los ítems sin datos en el período (p. ej.
+                                un «No aplica») no abren columna. La columna <b>Módulo</b> es el
+                                puntaje del punto —nunca sale de estas columnas—:{' '}
+                                {prom?.tipoItem === 'MODULOS'
+                                  ? 'el promedio de los puntajes de los módulos de la lista.'
+                                  : 'el promedio guardado en la evaluación.'}
                               </p>
                             ) : esConciliacion ? (
                               <p className="mt-1 text-[11px] leading-relaxed text-slate-500">

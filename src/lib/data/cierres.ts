@@ -127,13 +127,17 @@ export interface PromedioAutomatico {
    * evaluaciones donde cumple; no hay SKU que desglosar). `null` = el ítem
    * no está en el catálogo. Si la RPC no lo manda (versión vieja), la
    * pantalla muestra el desglose como hasta ahora.
+   *
+   * Los puntos a nivel de MÓDULO traen `MODULO` (un módulo con `item` null)
+   * o `MODULOS` (un array de módulos, como «Evaluación del CENDIS»): las
+   * dos formas traen `columnas`/`por_item` y la pantalla las pinta igual.
    */
   tipoItem: string | null
   /**
-   * SÓLO para `tipoItem === 'MODULO'`: las COLUMNAS de la tabla de
-   * desglose en vez de las de SKU —los ítems del módulo que sí tienen
-   * datos en el período, en el orden del módulo—, y el % de cada uno
-   * en el total del período.
+   * SÓLO para `tipoItem === 'MODULO'` o `'MODULOS'`: las COLUMNAS de la
+   * tabla de desglose en vez de las de SKU —los ítems de los módulos del
+   * punto que sí tienen datos en el período, en su orden—, y el % de cada
+   * uno en el total del período.
    */
   columnas?: string[]
   por_item?: Record<string, number | null>

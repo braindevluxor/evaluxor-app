@@ -123,6 +123,11 @@ const DDL = `
     -- El orden dentro del módulo: es el de las COLUMNAS del desglose de un
     -- punto a nivel de módulo.
     orden int not null default 0,
+    -- Peso del ítem para el puntaje ponderado del módulo. Existe en la tabla
+    -- real y lo lee la función puntaje_de_modulo, que es la que calcula el
+    -- total de un punto que apunta por modulos (array) — sin esta columna
+    -- esa rama no se podía probar en pglite.
+    puntaje numeric,
     activo boolean not null default true
   );
 
@@ -950,6 +955,78 @@ describe('cierres-indicadores.sql · los promedios', () => {
           evaluaciones: 1,
           por_item: { 'SEGURIDAD Y SALUD LABORAL': 100, 'Proceso de despacho': 50 }
         }
+      ])
+    })
+  })
+
+  it('un punto que apunta a un ARRAY de módulos también desglosa POR ÍTEM', async () => {
+    /* «Evaluación del CENDIS» de Almacén apunta por `modulos` (array), no
+       por módulo + ítem. Esa rama calculaba el total con `puntaje_de_modulo`
+       pero NO mandaba `columnas` ni `por_item`, así que el detalle salía sin
+       ninguna columna — era la única forma de punto automático sin desglose.
+       El caso real: 56,25 % con 75 / 37,5 / 0 en los tres ítems. */
+    const MOD_ARRAY = '00000000-0000-0000-0000-000000000a21'
+    const EV_ARRAY = '00000000-0000-0000-0000-000000000e79'
+    const ITEM_A = '00000000-0000-0000-0000-000000000a22'
+    const ITEM_B = '00000000-0000-0000-0000-000000000a23'
+    const SUC_C = '00000000-0000-0000-0000-00000000f077'
+
+    await db.query(`insert into public.modulos (id, nombre) values ($1, 'Módulo de array (prueba)')`, [MOD_ARRAY])
+    // Dos CHECKLIST como los reales: uno queda al 100 % y otro al 50 %.
+    await db.query(
+      `insert into public.items (id, modulo_id, tipo, texto, opciones, orden) values
+         ($1, $2, 'CHECKLIST', 'SEGURIDAD Y SALUD LABORAL',
+          '[{"id":"a","puntos":1}]'::jsonb, 1),
+         ($3, $2, 'CHECKLIST', 'Proceso de despacho',
+          '[{"id":"a","puntos":1},{"id":"b","puntos":1}]'::jsonb, 2)`,
+      [ITEM_A, MOD_ARRAY, ITEM_B]
+    )
+    await db.query(`insert into public.sucursales (id, nombre) values ($1, 'Sucursal de prueba')`, [SUC_C])
+    await db.query(`insert into public.evaluaciones (id, fecha, sucursal_id) values ($1, '2026-11-30', $2)`, [
+      EV_ARRAY,
+      SUC_C
+    ])
+    await db.query(
+      `insert into public.respuestas (evaluacion_id, item_id, valor) values
+         ($1, $2, '{"selected":["a"]}'),
+         ($1, $3, '{"selected":["a"]}')`,
+      [EV_ARRAY, ITEM_A, ITEM_B]
+    )
+    await conRol(LIDER, async () => {
+      await db.query(
+        `insert into public.cierre_indicador
+           (departamento, clave, nombre, fuente, peso, objetivo, orden, modulos)
+         values ($1, 'cendis_array', 'CENDIS de array', 'EVALUACION', 20, 95, 99, $2)`,
+        [DEPTO, ['Módulo de array (prueba)']]
+      )
+    })
+
+    await conRol(EVALUADOR, async () => {
+      const r = await db.query<{
+        r: Record<
+          string,
+          {
+            promedio: number | null
+            evaluaciones: number
+            tipo_item: string | null
+            columnas: string[]
+            por_item: Record<string, number>
+            sucursales: { sucursal: string; por_item: Record<string, number> }[]
+          }
+        >
+      }>(`select public.cierre_promedios($1, $2) as r`, [PERIODO, DEPTO])
+
+      const punto = r.rows[0].r.cendis_array
+      // El total sigue saliendo de `puntaje_de_modulo` (1,5 de 2 = 75) y la
+      // forma del punto sigue siendo de array…
+      expect(punto).toMatchObject({ promedio: 75, evaluaciones: 1, tipo_item: 'MODULOS' })
+      // …PERO ahora también trae las COLUMNAS de los ítems, en su orden…
+      expect(punto.columnas).toEqual(['SEGURIDAD Y SALUD LABORAL', 'Proceso de despacho'])
+      // …y el % de cada uno: 1 de 1 = 100, 1 de 2 = 50.
+      expect(punto.por_item).toEqual({ 'SEGURIDAD Y SALUD LABORAL': 100, 'Proceso de despacho': 50 })
+      // Y por fila, para que la tabla tenga de dónde pintar cada unidad.
+      expect(punto.sucursales).toMatchObject([
+        { sucursal: 'Sucursal de prueba', por_item: { 'SEGURIDAD Y SALUD LABORAL': 100, 'Proceso de despacho': 50 } }
       ])
     })
   })
