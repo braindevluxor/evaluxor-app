@@ -118,6 +118,7 @@ import {
 } from '../lib/data/cierres'
 import { sucursalesPublicas } from '../lib/data/menuSucursal'
 import { matrizPorSucursal, type ImportadoTh } from '../lib/pdf/cierrePorSucursal'
+import type { ConciliacionPorTienda } from '../lib/pdf/cierreConciliacion'
 import { matrizPorComprador, type DepartamentoComprador } from '../lib/pdf/cierrePorComprador'
 import {
   DetalleComparativa,
@@ -1972,6 +1973,38 @@ export function CierresPage() {
   const cerrado = cierre?.estado === 'CERRADO'
 
   /**
+   * IMPORTADOS · LA CONCILIACIÓN POR TIENDA: la cara que desarma SU punto
+   * de conciliación y lo imprime con el detalle de SKU de cada tienda
+   * (escaneados, conciliados, sobrantes, faltantes), el mismo que despliega
+   * el botón «Detalles» en pantalla.
+   *
+   * Sólo para Importados y sólo si el punto trae desglose POR TIENDA: sin
+   * evaluaciones con datos en el período no hay nada que imprimir y la hoja
+   * no se abre (la tabla por sucursal sale igual, con esa celda en «—»).
+   */
+  function conciliacionDeImportados(): ConciliacionPorTienda | null {
+    if (departamento !== 'Importados') return null
+    const ind = indicadores.find((i) => i.clave === 'conciliacion_importados' && i.activo)
+    const prom = ind ? promedios[ind.clave] : undefined
+    if (!ind || !prom || !prom.sucursales?.length) return null
+    // Un punto Cumple/No cumple (botes) no tiene SKU que desglosar y uno a
+    // nivel de MÓDULO trae columnas de ítems: esa cara es de CONCILIACIÓN.
+    if ((prom.tipoItem ?? 'CONCILIACION') !== 'CONCILIACION') return null
+    return {
+      objetivo: ind.objetivo,
+      promedio: prom.promedio,
+      evaluaciones: prom.evaluaciones,
+      sku: prom.sku,
+      tiendas: prom.sucursales.map((s) => ({
+        sucursal: s.sucursal,
+        evaluaciones: s.evaluaciones,
+        promedio: s.promedio,
+        sku: s.sku
+      }))
+    }
+  }
+
+  /**
    * Los puntos importados que traen FILAS POR SUCURSAL (las API de
    * Talento Humano y el presupuesto): es lo que la tabla «Por sucursal»
    * lee para llenar sus columnas — sin esto, Rotación, Ausentismo,
@@ -2104,6 +2137,11 @@ export function CierresPage() {
       const conComprador =
         porComprador.filas.length > 0 && porComprador.columnas.some((c) => c.fuente !== 'manual')
 
+      // IMPORTADOS · LA OTRA CARA SUYA: la conciliación desarmada por
+      // tienda, con el detalle de SKU que en pantalla está detrás de
+      // «Detalles».
+      const conciliacion = conciliacionDeImportados()
+
       descargarCierreKpi({
         departamento,
         periodo,
@@ -2114,7 +2152,8 @@ export function CierresPage() {
         indicadores,
         valores,
         ...(conDesglose ? { porSucursal: matriz } : {}),
-        ...(conComprador ? { porComprador } : {})
+        ...(conComprador ? { porComprador } : {}),
+        ...(conciliacion ? { conciliacion } : {})
       })
       // COMPRAS SIN LA SEGUNDA CARA: se dice, en vez de bajar un papel
       // que el usuario espera ver completo.

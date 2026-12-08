@@ -935,6 +935,25 @@ describe('PDF por sucursal · la segunda cara del cierre', () => {
     // …y ya no hay nada que la vacíe para los demás departamentos.
     expect(pagina).not.toContain('setSucursalesCatalogo([])')
   })
+
+  it('Importados imprime SU conciliación por tienda (la tercera cara)', () => {
+    // La pantalla arma los datos del punto de conciliación y se los pasa
+    // al documento: es el mismo desglose que despliega «Detalles», en papel.
+    expect(pagina).toContain('function conciliacionDeImportados')
+    // SÓLO para Importados…
+    expect(pagina).toContain("if (departamento !== 'Importados') return null")
+    // …y sólo si el punto trae desglose POR TIENDA.
+    expect(pagina).toContain("i.clave === 'conciliacion_importados' && i.activo")
+    expect(pagina).toContain("(prom.tipoItem ?? 'CONCILIACION') !== 'CONCILIACION'")
+    expect(pagina).toContain('if (!ind || !prom || !prom.sucursales?.length) return null')
+    // Va al papel junto a las otras caras.
+    expect(pagina).toContain('...(conciliacion ? { conciliacion } : {})')
+
+    // …y el documento sabe pintarla, después de las demás.
+    const pdf = fuente('./pdf/cierreKpi.ts')
+    expect(pdf).toContain('pintarPaginaConciliacion(pdf, datos.conciliacion')
+    expect(pdf).toContain('conciliacion?: ConciliacionPorTienda')
+  })
 })
 
 describe('comparativa de precios · se importa del cuadro del Dpto. de Precios', () => {

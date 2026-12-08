@@ -20,6 +20,7 @@ import {
 import { AMBAR, GRIS, ROJO, VERDE, type RGB } from './graficos'
 import { notasPorComprador, type MatrizPorComprador } from './cierrePorComprador'
 import { pintarPaginaPorSucursal, type MatrizPorSucursal } from './cierrePorSucursal'
+import { pintarPaginaConciliacion, type ConciliacionPorTienda } from './cierreConciliacion'
 import { ponerLogoAlPie, xTextoDelPie } from './marcaPie'
 
 /**
@@ -65,6 +66,14 @@ export interface CierreKpiDatos {
    */
   porSucursal?: MatrizPorSucursal
   porComprador?: MatrizPorComprador
+  /**
+   * LA TERCERA CARA (opcional): la CONCILIACIÓN POR TIENDA de Importados —
+   * el desglose de SKU de cada tienda (escaneados, conciliados, sobrantes,
+   * faltantes) con su % y su resultado, el mismo que despliega el botón
+   * «Detalles» en pantalla. Va armada por la pantalla con
+   * `conciliacionDeImportados`; sin datos, no se pinta.
+   */
+  conciliacion?: ConciliacionPorTienda
 }
 
 /** Una fila impresa: un punto (o un grupo de formularios) con sus KPI. */
@@ -425,6 +434,18 @@ export function buildCierreKpi(datos: CierreKpiDatos): jsPDF {
         hoy: hoy(),
         rotulo: 'Por comprador',
         notas: notasPorComprador(datos.porComprador)
+      })
+    )
+  }
+
+  /* --- LA OTRA CARA DE IMPORTADOS: la conciliación desarmada por tienda --- */
+  if (datos.conciliacion && datos.conciliacion.tiendas.length > 0) {
+    altos.push(
+      pintarPaginaConciliacion(pdf, datos.conciliacion, {
+        departamento: datos.departamento,
+        periodo: datos.periodo,
+        cerradoEn: cerrado ? fechaCorta(datos.cerradoEn) : null,
+        hoy: hoy()
       })
     )
   }
