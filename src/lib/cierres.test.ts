@@ -720,7 +720,7 @@ describe('red de sucursales · dónde vive', () => {
     expect(porClave.delivery_red).toEqual({ fuente: 'CSV', peso: 5, objetivo: 1, proporcional: true })
     // …y Botes con el mismo 70 proporcional que el de Inventario.
     expect(porClave.botes_red).toEqual({ fuente: 'EVALUACION', peso: 5, objetivo: 70, proporcional: true })
-    expect(porClave.gestion_operativa).toEqual({ fuente: 'EVALUACION', peso: 30, objetivo: 95, proporcional: false })
+    expect(porClave.gestion_operativa).toEqual({ fuente: 'EVALUACION', peso: 30, objetivo: 95, proporcional: true })
     expect(porClave.devoluciones_red).toEqual({ fuente: 'EVALUACION', peso: 10, objetivo: 95, proporcional: false })
     expect(porClave.inventario_red).toEqual({ fuente: 'EVALUACION', peso: 15, objetivo: 95, proporcional: false })
     expect(porClave.distribucion_carnes).toEqual({ fuente: 'CSV', peso: 10, objetivo: 0, proporcional: true })
@@ -929,7 +929,9 @@ describe('PDF por sucursal · la segunda cara del cierre', () => {
     // (promedios, metas por tienda, delivery + catálogo) y sólo la manda
     // al PDF si hay ALGUNA columna con desglose por tienda.
     expect(pagina).toContain('matrizPorSucursal({')
-    expect(pagina).toContain('...(conDesglose ? { porSucursal: matriz } : {})')
+    // La manda al papel con el promedio de sus puntos totales (la5ª celda
+    // del Resumen) — el detalle está en el test de más abajo.
+    expect(pagina).toContain('...(conDesglose ? { porSucursal: matriz, puntosPorSucursal } : {})')
     expect(pagina).toContain('setMetasRed(')
     expect(pagina).toContain('setDeliveryRed(')
     expect(pagina).toContain('setSucursalesCatalogo(')
@@ -1004,6 +1006,9 @@ describe('PDF por sucursal · la segunda cara del cierre', () => {
     expect(pagina).toContain('porSucursal: porTiendaDe()')
     // …y el catálogo que va a la tabla NO trae Oficina Central.
     expect(pagina).toContain('sucursales: sucursalesEvaluadas(sucursalesCatalogo)')
+    // El Resumen del PDF lleva, APARTE de la nota, el promedio de los
+    // puntos totales de las tiendas que traen dato.
+    expect(pagina).toContain('...(conDesglose ? { porSucursal: matriz, puntosPorSucursal } : {})')
     const tabla = fuente('./pdf/cierrePorSucursal.ts')
     expect(tabla).toContain(
       "if (porSucursal?.[i.clave] && Object.keys(porSucursal[i.clave]).length > 0) return 'desglose'"

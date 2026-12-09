@@ -269,9 +269,11 @@ export function notaDeCierre(
     }
     if (alcanzaElPunto(i, valor)) {
       // Los puntos PROPORCIONALES aportan peso × %/100 en vez del peso
-      // completo: un punto de peso 9 que saca 85% aporta 7,65. Si no aprueba,
-      // 0 —igual que el resto.
-      nota += i.proporcional ? ((Number(i.peso) || 0) * valor) / 100 : Number(i.peso) || 0
+      // completo: un punto de peso 9 que saca 85% aporta 7,65. Si no
+      // aprueba, 0 —igual que el resto. Y SIEMPRE topeado al peso: 114 %
+      // sobre un peso de 5 aporta 5, no 5,7.
+      const peso = Number(i.peso) || 0
+      nota += i.proporcional ? Math.min(peso, (peso * valor) / 100) : peso
       aprobados += 1
     }
   }

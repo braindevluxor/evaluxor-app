@@ -68,6 +68,14 @@ export interface CierreKpiDatos {
   porSucursal?: MatrizPorSucursal
   porComprador?: MatrizPorComprador
   /**
+   * EL PROMEDIO de los «Puntos totales» de las sucursales que traen ALGÚN
+   * número: la5ª celda del Resumen. Es un dato del papel y NO cambia la
+   * nota — la nota sigue saliendo de `notaDeCierre`. null = la tabla no
+   * tiene ninguna tienda con puntos; undefined = no hay tabla y la
+   * columna no aparece.
+   */
+  puntosPorSucursal?: number | null
+  /**
    * LA TERCERA CARA (opcional): la CONCILIACIÓN POR TIENDA de Importados —
    * el desglose de SKU de cada tienda (escaneados, conciliados, sobrantes,
    * faltantes) con su % y su resultado, el mismo que despliega el botón
@@ -336,9 +344,24 @@ export function buildCierreKpi(datos: CierreKpiDatos): jsPDF {
 
   /* --- El resumen: la nota y cómo está compuesta --- */
   geo.y = pintarTituloSeccion(pdf, 'Resumen', geo)
+  // EL PROMEDIO POR SUCURSAL va como5ª celda sólo si viene de la tabla:
+  // es un dato del papel aparte de la nota.
+  const conPromedio = datos.puntosPorSucursal !== undefined
+  const celdasResumen = 4 + (conPromedio ? 1 : 0)
+  // Extraído para que TypeScript estreche el tipo (el `!== undefined` del
+  // spread no lo hace dentro del arreglo).
+  const promedioPorSucursal = datos.puntosPorSucursal ?? null
   autoTable(pdf, {
     ...ESTILO_TABLA,
-    head: [['Nota final', 'Puntos aprobados', 'Sin declarar', 'Pesos totales']],
+    head: [
+      [
+        'Nota final',
+        'Puntos aprobados',
+        'Sin declarar',
+        'Pesos totales',
+        ...(conPromedio ? ['Promedio por sucursal'] : [])
+      ]
+    ],
     body: [
       [
         { content: numero(notaFinal), styles: { halign: 'center' as const, fontStyle: 'bold' as const, fontSize: 13 } },
@@ -350,17 +373,34 @@ export function buildCierreKpi(datos: CierreKpiDatos): jsPDF {
             textColor: datos.nota.faltantes > 0 ? AMBAR : undefined
           }
         },
-        { content: numero(datos.nota.pesosTotal), styles: { halign: 'center' as const } }
+        { content: numero(datos.nota.pesosTotal), styles: { halign: 'center' as const } },
+        ...(conPromedio
+          ? [
+              {
+                content: promedioPorSucursal === null ? '—' : numero(promedioPorSucursal),
+                styles: { halign: 'center' as const, fontStyle: 'bold' as const }
+              }
+            ]
+          : [])
       ]
     ],
     startY: geo.y,
     margin: { top: MARGEN, right: MARGEN, bottom: MARGEN, left: MARGEN },
-    columnStyles: {
-      0: { cellWidth: anchoUtil / 4 },
-      1: { cellWidth: anchoUtil / 4 },
-      2: { cellWidth: anchoUtil / 4 },
-      3: { cellWidth: anchoUtil / 4 }
-    }
+    // La hoja del Resumen es VERTICAL (182 mm útiles): con cinco
+    // columnas iguales cada una queda en ~36 mm y «Promedio por sucursal»
+    // no cabe — se le da ancho de más y las otras se reparten el resto
+    // (son números cortos: «0 de 0», «100»).
+    columnStyles: Object.fromEntries(
+      Array.from({ length: celdasResumen }, (_, k) => [
+        k,
+        {
+          cellWidth:
+            conPromedio && k === celdasResumen - 1
+              ? 46
+              : (anchoUtil - (conPromedio ? 46 : 0)) / (conPromedio ? 4 : celdasResumen)
+        }
+      ])
+    )
   })
   geo.y = ultimaY(pdf, geo.y) + 4
 
@@ -434,6 +474,15 @@ export function buildCierreKpi(datos: CierreKpiDatos): jsPDF {
   }
 
   /* --- Quién responde del número --- */
+  // EL BLOQUE DE FIRMAS ENTERO (título + paladar + la nota al pie): si no
+  // cabe, se salta de hoja ANTES de pintar nada. Si no, el título quedaba
+  // al final de una hoja y las líneas o la nota en la siguiente — y si lo
+  // que saltaba era sólo la nota, la hoja nueva salía casi vacía, con una
+  // sola línea y el pie.
+  if (geo.y + 56 > geo.alto - MARGEN) {
+    pdf.addPage()
+    geo.y = MARGEN
+  }
   geo.y = pintarTituloSeccion(pdf, 'Firmas', geo)
   pintarFirmas(pdf, geo, 'Evaluador', 'Líder')
   geo.y += 30

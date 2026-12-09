@@ -343,6 +343,18 @@ describe('buildCierreKpi · el papel', () => {
     expect(t).toContain('Puntos totales')
   })
 
+  it('el Resumen lleva el PROMEDIO de los puntos por sucursal, aparte de la nota', () => {
+    // Es un dato del papel: la nota sigue saliendo de `notaDeCierre` y
+    // ésta es la5ª celda, con las tiendas que traen ALGÚN número.
+    const conDato = texto(buildCierreKpi(datos({ porSucursal: MATRIZ, puntosPorSucursal: 24.9 })))
+    expect(conDato).toContain('Promedio por sucursal')
+    expect(conDato).toContain('24,9')
+
+    // Sin el dato (o sin tabla), la columna no aparece.
+    const sinDato = texto(buildCierreKpi(datos({ porSucursal: MATRIZ })))
+    expect(sinDato).not.toContain('Promedio por sucursal')
+  })
+
   it('sin porSucursal sale como siempre: una sola hoja', () => {
     const pdf = buildCierreKpi(datos())
     expect(pdf.getNumberOfPages()).toBe(1)

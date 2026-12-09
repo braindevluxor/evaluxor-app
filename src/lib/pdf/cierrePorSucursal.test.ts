@@ -524,7 +524,7 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
       fuente: 'MANUAL',
       proporcional: true,
       peso: 10,
-      objetivo: 100
+      objetivo: 0 // ← como los puntos reales: sin meta, prorratea siempre
     })
     const BINARIO = ind({
       id: 'b1',
@@ -552,9 +552,11 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
     })
 
     const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas]))
-    // PRORRATEA:10 ×40/100 =4 y10 ×65/100 =6,5.
+    // PRORRATEA sin meta:10 ×40/100 =4 y10 ×65/100 =6,5. El color es
+    // contra el PROMEDIO de la columna (52,5): Acacias abajo, El Bosque
+    // arriba.
     expect(por.get('Acacias')?.[0]).toEqual({ texto: '40', ok: false, puntos: 4 })
-    expect(por.get('El Bosque')?.[0]).toEqual({ texto: '65', ok: false, puntos: 6.5 })
+    expect(por.get('El Bosque')?.[0]).toEqual({ texto: '65', ok: true, puntos: 6.5 })
     // BINARIO: quien llega se lleva el peso ENTERO (30, no 28,8)…
     expect(por.get('Acacias')?.[1]).toEqual({ texto: '96', ok: true, puntos: 30 })
     // …y quien no,0 puntos aunque tenga70 %.
@@ -583,6 +585,118 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
     })
     expect(m.filas[0].celdas[0]).toEqual({ texto: '—', ok: null, puntos: null })
     expect(m.columnas[0].puntos).toBeNull()
+  })
+
+  it('Inventario rellena TODAS sus celdas con el % declarado', () => {
+    // Sus columnas son o de evaluación (con tiendas sin evaluaciones) o
+    // importadas sin desglose: de cualquier forma, parte de la tabla
+    // salía en «—» mientras el punto sí tenía número.
+    const SALDOS = ind({
+      id: 's1',
+      clave: 'saldos_negativos',
+      nombre: 'Saldos negativos',
+      departamento: 'Inventario',
+      fuente: 'CSV',
+      peso: 15,
+      objetivo: 100
+    })
+    const BOTES = ind({
+      id: 'b1',
+      clave: 'conciliacion_botes',
+      nombre: 'Gestión de botes',
+      departamento: 'Inventario',
+      fuente: 'EVALUACION',
+      proporcional: true,
+      peso: 15,
+      objetivo: 70
+    })
+    const CARNES = ind({
+      id: 'c1',
+      clave: 'distribucion_carnes',
+      nombre: 'Distribución de carnes',
+      departamento: 'Red de sucursales',
+      fuente: 'MANUAL',
+      peso: 10
+    })
+
+    const m = matrizPorSucursal({
+      indicadores: [SALDOS, BOTES, CARNES],
+      // Saldos en0, botes en20, carnes sin declarar.
+      valores: { s1: '0', b1: '20', c1: '' },
+      promedios: {
+        // Sólo La Mora trae evaluación de botes.
+        conciliacion_botes: prom([{ sucursal: 'La Mora', promedio: 100 }])
+      },
+      metas: null,
+      delivery: null,
+      sucursales: ['Acacias', 'La Mora']
+    })
+
+    const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas]))
+    // La columna CSV sin desglose: el declarado en AMBAS tiendas.
+    expect(por.get('Acacias')?.[0]).toEqual({ texto: '0', ok: false, puntos: 0 })
+    expect(por.get('La Mora')?.[0]).toEqual({ texto: '0', ok: false, puntos: 0 })
+    // La de evaluación: el relleno donde no hay dato —20 % con meta de70
+    // no llega, así que0 puntos…
+    expect(por.get('Acacias')?.[1]).toEqual({ texto: '20', ok: false, puntos: 0 })
+    // …y el número de la tienda donde sí lo hay (100 % de un peso de15).
+    expect(por.get('La Mora')?.[1]).toEqual({ texto: '100', ok: true, puntos: 15 })
+
+    // Red NO se toca: su columna sin declarar sigue en «—».
+    expect(por.get('Acacias')?.[2]).toEqual({ texto: '—', ok: null, puntos: null })
+    // Y sólo la de Red cuenta como «sin desglose» para la nota.
+    expect(m.sinDesglose).toBe(1)
+  })
+
+  it('Botes y Devoluciones muestran SU % declarado en cada tienda, no «—»', () => {
+    const BOTES = ind({
+      id: 'b1',
+      clave: 'botes_red',
+      nombre: 'Botes',
+      fuente: 'EVALUACION',
+      proporcional: true,
+      objetivo: 70,
+      peso: 5
+    })
+    const DEVOLUCIONES = ind({
+      id: 'd1',
+      clave: 'devoluciones_red',
+      nombre: 'Devoluciones',
+      fuente: 'EVALUACION',
+      objetivo: 95,
+      peso: 10
+    })
+    const CARNES = ind({
+      id: 'c1',
+      clave: 'distribucion_carnes',
+      nombre: 'Distribución de carnes',
+      fuente: 'MANUAL',
+      peso: 10
+    })
+
+    const m = matrizPorSucursal({
+      indicadores: [BOTES, DEVOLUCIONES, CARNES],
+      // Botes sin declarar, Devoluciones en60, carnes sin nada.
+      valores: { b1: '', d1: '60', c1: '' },
+      promedios: {
+        // Sólo La Mora trae evaluación de Botes: su número manda sobre el
+        // relleno; Acacias se queda con el declarado.
+        botes_red: prom([{ sucursal: 'La Mora', promedio: 90 }])
+      },
+      metas: null,
+      delivery: null,
+      sucursales: ['Acacias', 'La Mora']
+    })
+
+    const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas]))
+    // Botes sin declarar →0% /0 en la tienda sin evaluación…
+    expect(por.get('Acacias')?.[0]).toEqual({ texto: '0', ok: false, puntos: 0 })
+    // …y la que SÍ trae evaluación manda SU número (90 % de un peso de5).
+    expect(por.get('La Mora')?.[0]).toEqual({ texto: '90', ok: true, puntos: 4.5 })
+    // Devoluciones declaró60 →60% /0 (no llega a95, así que0 puntos).
+    expect(por.get('Acacias')?.[1]).toEqual({ texto: '60', ok: false, puntos: 0 })
+    // Las demás columnas siguen en «—»: sólo éstas dos se rellenan.
+    expect(por.get('Acacias')?.[2]).toEqual({ texto: '—', ok: null, puntos: null })
   })
 
   it('los prorrateados sin meta se colorean contra el PROMEDIO de su columna', () => {

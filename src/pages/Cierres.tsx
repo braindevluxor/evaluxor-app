@@ -2235,6 +2235,17 @@ export function CierresPage() {
       })
       const conDesglose = matriz.columnas.some((c) => c.fuente !== 'manual')
 
+      // EL PROMEDIO DE LOS PUNTOS TOTALES por tienda: la5ª celda del
+      // Resumen del PDF. Sólo las sucursales que traen ALGÚN número —
+      // promediar una que no tiene nada sería inventarle puntos.
+      const conPuntos = matriz.filas.filter((f) => f.puntos !== null)
+      const puntosPorSucursal =
+        conPuntos.length > 0
+          ? Math.round(
+              (conPuntos.reduce((s, f) => s + (f.puntos ?? 0), 0) / conPuntos.length) * 100
+            ) / 100
+          : null
+
       // COMPRAS · LA OTRA CARA: la tabla POR COMPRADOR, con los MISMOS
       // resultados que ya se importaron y el mapa de «Distribución por
       // comprador». En los demás departamentos sale vacía y no se pinta.
@@ -2267,7 +2278,7 @@ export function CierresPage() {
         cerradoEn: cierre.cerrado_en,
         indicadores,
         valores,
-        ...(conDesglose ? { porSucursal: matriz } : {}),
+        ...(conDesglose ? { porSucursal: matriz, puntosPorSucursal } : {}),
         ...(conComprador ? { porComprador } : {}),
         ...(conciliacion ? { conciliacion } : {})
       })

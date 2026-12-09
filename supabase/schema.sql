@@ -6687,7 +6687,7 @@ update public.cierre_indicador
 -- ============================================================================
 insert into public.cierre_indicador (departamento, clave, nombre, fuente, peso, objetivo, orden, proporcional)
 values
-  ('Red de sucursales', 'gestion_operativa', 'Gestión operativa', 'EVALUACION', 30, 95, 1, false),
+  ('Red de sucursales', 'gestion_operativa', 'Gestión operativa', 'EVALUACION', 30, 95, 1, true),
   ('Red de sucursales', 'metas_ventas', 'Metas por ventas', 'CSV', 20, 1, 2, true),
   ('Red de sucursales', 'botes_red', 'Botes', 'EVALUACION', 5, 70, 3, true),
   ('Red de sucursales', 'devoluciones_red', 'Devoluciones', 'EVALUACION', 10, 95, 4, false),
@@ -6804,6 +6804,17 @@ update public.cierre_indicador
        item = 'Muestra de conciliación del inventario "No Perecedero"',
        updated_at = now()
  where departamento = 'Red de sucursales' and clave = 'inventario_red' and modulo is null;
+
+-- GESTIÓN OPERATIVA SE PRORRATEA A PARTIR DE SU META: el Líder paga el
+-- % del peso —87 % sobre30 aporta26,1— y sólo desde la meta; por debajo,
+--0. Antes era «todo o nada»: al pasar70 se llevaba los30 enteros.
+--
+-- El `where` sólo toca el que todavía no está en proporcional.
+update public.cierre_indicador
+   set proporcional = true, updated_at = now()
+ where departamento = 'Red de sucursales'
+   and clave = 'gestion_operativa'
+   and proporcional = false;
 
 -- LOS PROMEDIOS DEL PERÍODO: para cada indicador que tenga módulo e ítem
 -- cargados, por qué sucursal y en total.

@@ -88,17 +88,22 @@ export interface CeldaPorSucursal {
 /**
  * LOS PUNTOS de un % para UN indicador: la MISMA regla de la nota.
  *
- * Proporcional: `peso × % / 100` —85 % sobre un peso de 5 aporta 4,25.
- * No proporcional: el peso ENTERO si alcanza su objetivo y 0 si no, que es
- * lo que `notaDeCierre` suma. Con la misma fórmula, sumar la hoja no puede
- * dar una nota distinta de la del cierre.
+ * 1. SIN ALCANZAR LA META no se aporta nada — la MISMA condición con la
+ *    que `notaDeCierre` decide si el punto entra: 70 % con una meta de 70
+ *    son 0 puntos, no el 70 % del peso (ésa era la diferencia entre el
+ *    papel y la nota).
+ * 2. Binario → el peso ENTERO. Prorrateado → `peso × % / 100`.
+ * 3. SIEMPRE TOPEADO AL PESO: 114 % sobre un peso de 5 aporta 5, no 5,7
+ *    — nadie suma más que su propio peso.
  *
  * La usa también la cara «Por comprador», que es el mismo papel.
  */
 export function puntosDe(i: CierreIndicador, pct: number | null): number | null {
   if (pct === null) return null
-  const puntos = i.proporcional ? (i.peso * pct) / 100 : alcanzaElPunto(i, pct) ? i.peso : 0
-  return Math.round(puntos * 100) / 100
+  if (!alcanzaElPunto(i, pct)) return 0
+  const peso = Number(i.peso) || 0
+  const bruto = i.proporcional ? (peso * pct) / 100 : peso
+  return Math.round(Math.min(peso, bruto) * 100) / 100
 }
 
 /**
@@ -204,6 +209,41 @@ function sucursalDeFilaTh(nombre: string): string {
 }
 
 /**
+ * LOS PUNTOS QUE RELLENAN SU COLUMNA CON EL % DECLARADO: Botes y
+ * Devoluciones (de Red).
+ *
+ * Son automáticos (salen de la evaluación), pero una tienda sin
+ * evaluaciones dejaba su celda en «—» mientras el punto sí tenía número
+ * en la fila de total — y un guion ahí se lee como «no se evaluó», que
+ * no es lo que dice el cierre.
+ */
+const DECLARADO_EN_LA_CELDA = new Set(['botes_red', 'devoluciones_red'])
+
+/**
+ * LOS CIERRES QUE RELLENAN TODAS SUS CELDAS: Inventario.
+ *
+ * Sus seis columnas son o de evaluación (con tiendas que no tienen
+ * evaluaciones del ítem) o importadas SIN desglose por tienda — de
+ * cualquier forma, buena parte de la tabla salía en «—» mientras el
+ * punto sí tenía su % declarado. Con esto TODA celda muestra el % de SU
+ * columna (o `0% / 0` si no hay declarado) y la hoja sale completa.
+ *
+ * Sólo éste: los demás cierres siguen con «—» donde no hay dato, que es
+ * lo que dicen.
+ */
+const RELLENA_CON_DECLARADO = new Set(['Inventario'])
+
+/**
+ * ¿Esta columna se rellena con el % declarado en vez de quedarse en
+ * «—»»? Nunca las de carga por tienda (`desglose`): ahí el vacío es
+ * «no cargó» y se marca «S/D».
+ */
+function rellenaConDeclarado(i: CierreIndicador, fuente: FuenteColumna): boolean {
+  if (fuente === 'desglose') return false
+  return DECLARADO_EN_LA_CELDA.has(i.clave) || RELLENA_CON_DECLARADO.has(i.departamento)
+}
+
+/**
  * LA MATRIZ, en el orden en que se imprime: los indicadores activos en su
  * orden y las sucursales en alfabético. Cada celda sale de la fuente de
  * SU columna; sin fuente, «—».
@@ -269,6 +309,7 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
   const porColumna = activos.map((i) => {
     const mapa = new Map<string, CeldaPorSucursal>()
     const fuente = fuenteDe(i, entrada.promedios, entrada.importes, entrada.porSucursal)
+    const declarado = leerPorcentaje(entrada.valores[i.id] ?? '')
     // SIN DATO: la raya genérica, o «S/D» en las columnas que se cargan
     // POR TIENDA (Reporte de monitores, Distribución de carnes) — ahí «S/D»
     // dice «sin cargar», que es más claro que una raya para quien reparte
@@ -277,6 +318,20 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
       texto: fuente === 'desglose' ? 'S/D' : '—',
       ok: null,
       puntos: null
+    }
+
+    // EL RELLENO: las columnas que muestran el % declarado del punto en
+    // cada tienda (Botes y Devoluciones de Red, y TODAS las de
+    // Inventario). Las que traen evaluaciones más abajo sobrescriben con
+    // SU número — éste es sólo lo que falta.
+    if (rellenaConDeclarado(i, fuente)) {
+      const pct = declarado ?? 0
+      const relleno: CeldaPorSucursal = {
+        texto: numeroPor(pct),
+        ok: okDe(i, alcanzaElPunto(i, pct)),
+        puntos: puntosDe(i, pct)
+      }
+      for (const llave of nombres.keys()) mapa.set(llave, relleno)
     }
     if (fuente === 'evaluacion') {
       const lista = entrada.promedios[i.clave]?.sucursales ?? []
@@ -406,7 +461,11 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
   return {
     columnas,
     filas,
-    sinDesglose: columnas.filter((c) => c.fuente === 'manual').length
+    // SIN DESGLOSE = las columnas que quedan en «—»: las que se rellenan
+    // con el % declarado no cuentan, porque su celda ya trae número.
+    sinDesglose: columnas.filter(
+      (c, k) => c.fuente === 'manual' && !rellenaConDeclarado(activos[k], c.fuente)
+    ).length
   }
 }
 
