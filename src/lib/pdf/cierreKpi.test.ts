@@ -79,6 +79,27 @@ describe('filasDeCierre · la tabla que se imprime', () => {
     ])
   })
 
+  it('un punto SIN META que no prorratea aporta el peso ENTERO', () => {
+    // Sin meta y NO proporcional (una excepción puntual hecha a mano):
+    // paga el peso enteroy el «Resultado» tiene que decir5 — no el aporte
+    // proporcional, que sería1 con el20 %.
+    const botes = ind({
+      id: 'b',
+      clave: 'botes_red',
+      nombre: 'Botes',
+      peso: 5,
+      objetivo: 0,
+      proporcional: false
+    })
+    const filas = filasDeCierre([botes], { b: '20' })
+
+    expect(filas[0].objetivo).toBe('Peso entero')
+    expect(filas[0].aporte).toBe(5)
+    expect(filas[0].resultado).toBe('Aprobado')
+    // …y la nota le da los5 enteros (misma cuenta).
+    expect(notaDeCierre([botes], { b: 20 }).nota).toBe(5)
+  })
+
   it('los puntos PRORRATEADOS sin meta llevan su APORTE en vez de «Aprobado»', () => {
     // Objetivo0 = no hay meta:72 % de un peso de5 =3,6 y28,67 % de un
     // peso de10 =2,87. Es el número que el equipo está calculando a mano.
@@ -87,14 +108,16 @@ describe('filasDeCierre · la tabla que se imprime', () => {
       clave: 'reporte_monitores',
       nombre: 'Reporte de monitores',
       peso: 5,
-      objetivo: 0
+      objetivo: 0,
+      proporcional: true
     })
     const carnes = ind({
       id: 'c',
       clave: 'distribucion_carnes',
       nombre: 'Distribución de carnes',
       peso: 10,
-      objetivo: 0
+      objetivo: 0,
+      proporcional: true
     })
     const filas = filasDeCierre([monitores, carnes], { m: '72', c: '28,67' })
 

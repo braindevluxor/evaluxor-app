@@ -146,8 +146,10 @@ function numero(n: number): string {
  */
 function textoObjetivo(indicador: CierreIndicador): string {
   // LOS PRORRATEADOS SIN META no llevan objetivo ni banda: su % es el
-  // aporte, no hay rango contra el que juzgarlo (ver `sinObjetivo`).
-  if (sinObjetivo(indicador)) return 'Prorrateado'
+  // aporte, no hay rango contra el que juzgarlo (ver `sinObjetivo`). Los
+  // que NO prorratean (una excepción puntual hecha a mano) pagan el peso
+  // entero, y por eso el rótulo los distingue.
+  if (sinObjetivo(indicador)) return indicador.proporcional ? 'Prorrateado' : 'Peso entero'
   const conBanda = indicador.banda_min !== null && indicador.banda_max !== null
   const base = conBanda
     ? `${indicador.banda_min}–${indicador.banda_max}%`
@@ -199,10 +201,16 @@ export function filasDeCierre(
       : declarado !== null && alcanzaElPunto(i, declarado)
     // EL APORTE de los puntos prorrateados SIN META:72 % de un peso de5
     // =3,6. Va en la columna «Resultado» en vez de «Aprobado / No
-    // aprueba», que para éstos no significa nada.
+    // aprueba», que para éstos no significa nada. Los que NO prorratean
+    // (una excepción puntual) aportan el peso ENTERO.
     const aporte =
       declarado !== null && !esPrimeroDeGrupo && sinObjetivo(i)
-        ? Math.round(((Number(i.peso) || 0) * declarado * 100) / 100) / 100
+        ? Math.round(
+            Math.min(
+              Number(i.peso) || 0,
+              i.proporcional ? ((Number(i.peso) || 0) * declarado) / 100 : Number(i.peso) || 0
+            ) * 100
+          ) / 100
         : null
 
     filas.push({

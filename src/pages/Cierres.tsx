@@ -3485,10 +3485,16 @@ export function CierresPage() {
                   // LOS PRORRATEADOS SIN META (Reporte de monitores y
                   // Distribución de carnes): su resultado es EL APORTE —
                   //72 % de un peso de5 =3,6— y no «Aprobado / No aprueba»,
-                  // que contra una meta inexistente no significa nada.
+                  // que contra una meta inexistente no significa nada. Los
+                  // que NO prorratean aportan el peso ENTERO.
                   const aporteFila =
                     !enGrupo && sinObjetivo(i) && numero !== null
-                      ? Math.round(((Number(i.peso) || 0) * numero * 100) / 100) / 100
+                      ? Math.round(
+                          Math.min(
+                            Number(i.peso) || 0,
+                            i.proporcional ? ((Number(i.peso) || 0) * numero) / 100 : Number(i.peso) || 0
+                          ) * 100
+                        ) / 100
                       : null
                   // La fila de grupo muestra la SUMA de los pesos y el nombre
                   // del grupo, sin la métrica («Redes sociales», no «· Cuentas
@@ -4076,7 +4082,9 @@ export function CierresPage() {
                                   declara ya viene escalado contra esa meta, así
                                   que el objetivo es llegar al 100 %. */}
                               {sinObjetivo(i)
-                                ? 'Prorrateado'
+                                ? i.proporcional
+                                  ? 'Prorrateado'
+                                  : 'Peso entero'
                                 : conBanda
                                   ? `${i.banda_min}–${i.banda_max}%`
                                   : i.crecimiento_min !== null
