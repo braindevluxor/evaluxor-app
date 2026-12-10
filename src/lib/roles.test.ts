@@ -105,7 +105,12 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     // catálogos que los Devs crean desde su modal.
     expect(ayuda).toContain('listarEstadosHelpdesk')
     expect(ayuda).toContain('listarCategoriasHelpdesk')
-    expect(ayuda).toContain('isCatalogosOpen')
+    // YA NO HAY BOTÓN DE GESTIÓN en la vista: cada catálogo se crea desde
+    // su PROPIO sitio — el «Otro…» del selector de estado (que lo crea y
+    // lo aplica) y el atajo de conceptos del alta.
+    expect(ayuda).not.toContain('isCatalogosOpen')
+    expect(ayuda).toContain('crearEstadoYAplicar')
+    expect(ayuda).toContain('crearConceptoRapido')
     const sqlDebe = fuente('../../supabase/schema.sql')
     // La semilla sigue trayendo las nueve categorías (histórico)…
     expect(sqlDebe).toContain(
@@ -168,12 +173,14 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(ayuda).toContain('handlePublicarComentario')
     expect(ayuda).toContain('Comentarios del caso')
     expect(ayuda).toContain('handleStatusChange(selectedTicket.id')
-    // EQUIPO DEL CASO: los DOS Devs en la lista y el responsable de ellos
-    // — se elige sólo cuando atienden los dos.
+    // EQUIPO DEL CASO: UNO o VARIOS Devs, desde el menú de casillas de
+    // la FILA (antes era un select de un solo responsable); el que
+    // responde se elige adentro cuando hay dos o más.
     expect(datos).toContain('devsAsignados?: string[]')
     expect(ayuda).toContain('handleEquipoDelCaso')
-    expect(ayuda).toContain('Devs en el caso')
-    expect(ayuda).toContain('Responsable del caso')
+    expect(ayuda).toContain('Devs en el caso (opcional)')
+    expect(ayuda).toContain('aria-label={`Devs de ${ticket.id}`}')
+    expect(ayuda).toContain('aria-label="Estado del caso"')
     // …y la identidad con la que se guarda es el USUARIO (no hay DNI).
     expect(datos).toContain('usuarioId: p.id')
     const sqlDebe = fuente('../../supabase/schema.sql')

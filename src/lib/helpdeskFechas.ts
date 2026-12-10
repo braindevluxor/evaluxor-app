@@ -2,12 +2,14 @@
  * EL RANGO DE FECHAS DEL DASHBOARD de Métricas Dev.
  *
  * Tres piezas que el tablero usa juntas: `enRango` decide si un caso cae
- * dentro del «desde / hasta», `mesesEntre` arma el eje X del gráfico de
- * curvas (uno por mes, inclusive) y `etiquetaMes` lo pinta ('ene 26').
+ * dentro del «desde / hasta», `semanasEntre` arma el eje X del gráfico de
+ * curvas (uno por SEMANA, inclusive) y `etiquetaSemana` lo pinta
+ * ('03 nov'). `mesesEntre`/`etiquetaMes` quedan por si algo los necesita.
  *
  * Todo el formato es 'YYYY-MM-DD' / 'YYYY-MM', que se compara
- * lexicográficamente — así que acá NO hay `Date` ni parseos: menos
- * sorpresas con zonas horarias.
+ * lexicográficamente — con la sola excepción de `lunesDe`, que necesita
+ * el día de la semana (usa `Date` en UTC para que la zona horaria no
+ * corra el día).
  */
 
 /**
@@ -60,4 +62,53 @@ export function etiquetaMes(clave: string): string {
   const [anio, mes] = clave.split('-').map(Number);
   const corto = MESES_CORTOS[(mes || 1) - 1] ?? '';
   return `${corto} ${String(anio).slice(2)}`;
+}
+
+/**
+ * El LUNES de la semana a la que pertenece el día ('YYYY-MM-DD').
+ *
+ * Se hace en UTC para que la zona horaria no corra el día: un caso
+ * registrado el domingo de noche sigue cayendo en SU semana.
+ */
+export function lunesDe(dia: string): string {
+  const [anio, mes, diaDelMes] = dia.split('-').map(Number);
+  if (!anio || !mes || !diaDelMes) return dia;
+  const fecha = new Date(Date.UTC(anio, mes - 1, diaDelMes));
+  // getUTCDay():0 = domingo … 6 = sábado → el lunes es el0.
+  const alLunes = (fecha.getUTCDay() + 6) % 7;
+  fecha.setUTCDate(fecha.getUTCDate() - alLunes);
+  return fecha.toISOString().slice(0, 10);
+}
+
+/**
+ * Los LUNES de las semanas entre dos fechas, inclusive — el eje X del
+ * gráfico de curvas, que es POR SEMANA y no por mes.
+ *
+ * Mismo criterio que `mesesEntre`: con un extremo vacío se corta en el
+ * otro, y el techo de 260 semanas (cinco años) evita un «desde» absurdo.
+ */
+export function semanasEntre(desde: string, hasta: string): string[] {
+  const ini = desde ? lunesDe(desde) : '';
+  const fin = hasta ? lunesDe(hasta) : '';
+  const actual = ini || fin;
+  if (!actual) return [];
+
+  const claves: string[] = [];
+  let semana = actual;
+  for (let i = 0; i < 260; i++) {
+    claves.push(semana);
+    if (!fin || semana >= fin) break;
+    const [anio, mes, dia] = semana.split('-').map(Number);
+    const siguiente = new Date(Date.UTC(anio, mes - 1, dia + 7)).toISOString().slice(0, 10);
+    if (siguiente === semana) break;
+    semana = siguiente;
+  }
+  return claves;
+}
+
+/** 'YYYY-MM-DD' (un lunes) → '03 nov' (día y mes corto, sin año). */
+export function etiquetaSemana(lunes: string): string {
+  const [, mes, dia] = lunes.split('-').map(Number);
+  if (!mes || !dia) return lunes;
+  return `${String(dia).padStart(2, '0')} ${MESES_CORTOS[mes - 1] ?? ''}`;
 }
