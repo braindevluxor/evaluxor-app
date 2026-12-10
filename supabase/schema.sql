@@ -9616,6 +9616,68 @@ alter table public.helpdesk_ticket add constraint helpdesk_ticket_categoria_chec
     'Sistema / ERP', 'Accesos y Cuentas', 'Hardware / PC'
   ));
 
+-- ============================================================================
+-- LOS CATÁLOGOS DE ESTADOS Y CONCEPTOS — LOS CREAN LOS DEVs
+-- ============================================================================
+-- Antes eran DOS CHECK en `helpdesk_ticket` (cuatro estados y nueve
+-- categorías FIJOS): agregar uno exigía tocar este archivo y volver a
+-- aplicarlo. Ahora son TABLAS — la pantalla deja crear y borrar los que
+-- hagan falta— y el ticket sigue guardando el NOMBRE (text), así el
+-- histórico no se toca ni hay que migrar una fila.
+--
+-- Los checks se QUITAN al final: la validez de un valor la decide el
+-- catálogo (si la fila existe, es válida).
+
+create table if not exists public.helpdesk_estado (
+  id uuid primary key default gen_random_uuid(),
+  nombre text not null unique check (length(trim(nombre)) > 0),
+  orden integer not null default 0,
+  activo boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.helpdesk_categoria (
+  id uuid primary key default gen_random_uuid(),
+  nombre text not null unique check (length(trim(nombre)) > 0),
+  orden integer not null default 0,
+  activo boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+-- LA SEMILLA: los que ya existen, para que los casos viejos sigan
+-- mostrándose y no se empiece de cero. `on conflict` la hace idempotente
+-- y no pisa un renombrar hecho desde la pantalla.
+insert into public.helpdesk_estado (nombre, orden) values
+  ('Abierto', 1), ('En Progreso', 2), ('Resuelto', 3), ('Cerrado', 4)
+on conflict (nombre) do nothing;
+
+insert into public.helpdesk_categoria (nombre, orden) values
+  ('Credenciales y permisos', 1), ('Reportes y descargas', 2),
+  ('Mejoras y funciones', 3), ('Punto de Venta (POS)', 4),
+  ('Redes y Wi-Fi', 5), ('Impresoras y Etiquetadoras', 6),
+  ('Sistema / ERP', 7), ('Accesos y Cuentas', 8), ('Hardware / PC', 9)
+on conflict (nombre) do nothing;
+
+-- El MISMO PAR DE CERRADURAS que el resto del catálogo del tablero: sólo
+-- el equipo Dev lo lee y lo escribe; anon ni siquiera lo lista.
+alter table public.helpdesk_estado enable row level security;
+drop policy if exists helpdesk_estado_gestion on public.helpdesk_estado;
+create policy helpdesk_estado_gestion on public.helpdesk_estado
+  for all to authenticated using (public.es_equipo_dev()) with check (public.es_equipo_dev());
+revoke all on public.helpdesk_estado from anon;
+
+alter table public.helpdesk_categoria enable row level security;
+drop policy if exists helpdesk_categoria_gestion on public.helpdesk_categoria;
+create policy helpdesk_categoria_gestion on public.helpdesk_categoria
+  for all to authenticated using (public.es_equipo_dev()) with check (public.es_equipo_dev());
+revoke all on public.helpdesk_categoria from anon;
+
+-- LOS DOS CHECK SE QUITAN (recién acá, DESPUÉS de que arriba se
+-- recrearan en una base vieja). El `drop if exists` es idempotente y no
+-- toca los demás checks del ticket (prioridad, título, minutos).
+alter table public.helpdesk_ticket drop constraint if exists helpdesk_ticket_estado_check;
+alter table public.helpdesk_ticket drop constraint if exists helpdesk_ticket_categoria_check;
+
 -- SUCURSALES MÚLTIPLES: un caso puede tocar UNA, VARIAS, TODAS o
 -- NINGUNA tienda. Se guardan los IDS (para el dato y los cruces) y los
 -- NOMBRES (denormalizados, como siempre en este bloque: es lo que pinta

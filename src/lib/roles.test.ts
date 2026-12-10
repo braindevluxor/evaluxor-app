@@ -84,11 +84,15 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(consola).toContain(
       "if (rol === 'DEVELOPER') return visibles.filter((s) => s.seccion === 'Métricas Dev')"
     )
-    // Las TRES vistas son el submenú «Métricas Dev» (mismo patrón que
-    // Acuerdos Comerciales): una ruta por vista.
+    // LAS DOS vistas del menú: Dashboard y Casos. Proyectos NO se ofrece
+    // (queda vivo por su URL —la información se tiene que migrar—).
     expect(consola).toContain("submenu: { label: 'Métricas Dev'")
-    expect(consola).toContain("to: '/helpdesk/proyectos'")
     expect(consola).toContain("to: '/helpdesk/casos'")
+    const seccionDev =
+      consola.match(/seccion: 'Métricas Dev'[\s\S]*?submenu: \{ label: 'Métricas Dev'/)?.[0] ?? '';
+    expect(seccionDev).toContain("label: 'Dashboard'");
+    expect(seccionDev).toContain("label: 'Casos'");
+    expect(seccionDev).not.toContain('Proyectos');
     // El JUEZ ya NO la ve: su filtro sólo conserva Gran Cosecha.
     expect(consola).toContain("if (rol === 'JUEZ') return visibles.filter((s) => s.seccion === 'Gran Cosecha')")
 
@@ -97,15 +101,20 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     // misma regla que en RLS y en este archivo. La ruta pide lo mismo.
     expect(ayuda).toContain('esEquipoDev(rol)')
     expect(ayuda).toContain('gestionaMetricasDev(rol)')
-    // Las TRES categorías del tablero (las viejas quedan sólo en la base,
-    // para el histórico de los casos ya creados).
-    expect(ayuda).toContain("'Credenciales y permisos'")
-    expect(ayuda).toContain("'Reportes y descargas'")
-    expect(ayuda).toContain("'Mejoras y funciones'")
+    // LOS ESTADOS Y CONCEPTOS YA NO SON CONSTANTES: salen de los
+    // catálogos que los Devs crean desde su modal.
+    expect(ayuda).toContain('listarEstadosHelpdesk')
+    expect(ayuda).toContain('listarCategoriasHelpdesk')
+    expect(ayuda).toContain('isCatalogosOpen')
     const sqlDebe = fuente('../../supabase/schema.sql')
+    // La semilla sigue trayendo las nueve categorías (histórico)…
     expect(sqlDebe).toContain(
       "'Credenciales y permisos', 'Reportes y descargas', 'Mejoras y funciones'"
     )
+    // …y ahora viven en tablas, con sus dos check quitados.
+    expect(sqlDebe).toContain('create table if not exists public.helpdesk_estado')
+    expect(sqlDebe).toContain('create table if not exists public.helpdesk_categoria')
+    expect(sqlDebe).toContain('drop constraint if exists helpdesk_ticket_estado_check')
     const app = fuente('../App.tsx')
     expect(app).toContain("roles={['LIDER', 'DEVELOPER']}")
     expect(app).toContain('path="/helpdesk/proyectos"')
@@ -121,11 +130,14 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(ayuda).not.toContain('FiltroSucursales')
     expect(ayuda).not.toContain('newSucursales')
     expect(datos).not.toContain('sucursalesNombres')
-    // …y el gráfico «Incidencias por Sucursal» no existe más: en su
-    // lugar vive el de CURVAS por subcategoría y la categoría al lado.
+    // …y el gráfico «Incidencias por Sucursal» no existe más. Tampoco la
+    // curva por subcategoría ni la lista de casos prioritarios: el
+    // dashboard quedó en KPIs + categorías + carga, cada fila a todo el
+    // ancho.
     expect(ayuda).not.toContain('branchDistribution')
     expect(ayuda).not.toContain('Incidencias por Sucursal')
-    expect(ayuda).toContain('lg:col-span-5 bg-white rounded-2xl')
+    expect(ayuda).not.toContain('Casos Prioritarios en Curso')
+    expect(ayuda).toContain('lg:col-span-12 bg-white rounded-2xl')
     // La tabla y el detalle tampoco pintan sucursales.
     expect(ayuda).not.toContain('ticket.branch')
     expect(ayuda).not.toContain('selectedTicket.sucursalesNombres')
@@ -145,12 +157,12 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     // de datos lo expone y la pantalla lo usa.
     expect(datos).toContain('export async function borrarTicketHelpdesk')
     expect(ayuda).toContain('borrarTicketHelpdesk(codigo)')
-    // SUBCATEGORÍAS: el catálogo vive en la capa de datos y la pantalla
-    // lo lista en el alta — y permite CREAR una nueva sobre la marcha.
-    expect(datos).toContain('export async function listarSubcategorias')
-    expect(datos).toContain('export async function agregarSubcategoria')
-    expect(ayuda).toContain('listarSubcategorias()')
-    expect(ayuda).toContain('agregarSubcategoria(newCategory, textoNueva)')
+    // UN SOLO NIVEL: el caso se agrupa con UN CONCEPTO del catálogo (la
+    // subcategoría se quitó de la pantalla); el catálogo vive en la capa
+    // de datos y la pantalla lo lista en el alta.
+    expect(datos).toContain('export function listarCategoriasHelpdesk')
+    expect(datos).toContain('export function crearCategoriaHelpdesk')
+    expect(ayuda).toContain('listarCategoriasHelpdesk')
     // COMENTARIOS (antes «chat») y ESTADO aparte: la caja publica
     // comentarios y el estado se cambia en su propio selector.
     expect(ayuda).toContain('handlePublicarComentario')
@@ -197,14 +209,14 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(ayuda).not.toContain('setResponsables')
   })
 
-  it('el Dashboard tiene rango de fechas y gráfico de CURVAS por subcategoría', () => {
+  it('el Dashboard tiene rango de fechas y ya no la curva por subcategoría', () => {
     const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
     const datos = fuente('../lib/data/helpdesk.ts')
 
     // El filtro «desde / hasta» vive en la BARRA de navegación
     // (PortalCabecera) y sólo en la vista del Dashboard: los dos inputs
-    // y el rango que alimenta TODO el tablero (KPIs, categorías, carga,
-    // urgencias y curvas).
+    // y el rango que alimenta TODO el tablero (KPIs, categorías, carga
+    // y urgencias).
     expect(ayuda).toContain('const [filtroDesde, setFiltroDesde]')
     expect(ayuda).toContain('const [filtroHasta, setFiltroHasta]')
     expect(ayuda).toContain('enRango(t.creadoIso, filtroDesde, filtroHasta)')
@@ -216,27 +228,59 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     // …y la fecha cruda que agrupa por mes vive en la capa de datos.
     expect(datos).toContain('creadoIso: f.created_at')
 
-    // El gráfico: una curva por subcategoría, mes a mes, en el rango.
-    expect(ayuda).toContain('const curvasSubcategorias = useMemo')
-    expect(ayuda).toContain('Subcategorías en el tiempo')
-    expect(ayuda).toContain('<LineChart')
-    expect(ayuda).toContain('PALETA_CURVAS')
-    // Con estado vacío: sin casos con subcategoría en el rango no hay
-    // curvas, y se dice por qué.
-    expect(ayuda).toContain('Sin casos con subcategoría en el rango elegido')
+    // EL GRÁFICO DE «SUBCATEGORÍAS EN EL TIEMPO» SE QUITÓ del dashboard:
+    // ni su curva, ni su paleta, ni su estado vacío. El de categorías
+    // sigue y ocupa todo el ancho de su fila.
+    expect(ayuda).not.toContain('Subcategorías en el tiempo')
+    expect(ayuda).not.toContain('const curvasSubcategorias')
+    expect(ayuda).not.toContain('PALETA_CURVAS')
+    expect(ayuda).toContain('lg:col-span-12 bg-white rounded-2xl')
   })
 
-  it('el alta amarra SUBCATEGORÍA a la categoría y deja escribir quién solicita', () => {
+  it('la columna de COMENTARIOS trae el conteo en la misma consulta (no 0)', () => {
+    const datos = fuente('../lib/data/helpdesk.ts')
+    const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
+
+    // La lista trae el COUNT de los mensajes, sin bajar el chat entero…
+    expect(datos).toContain('mensajes:helpdesk_mensaje(count)')
+    expect(datos).toContain('comentarios: number')
+    // …y la tabla lo muestra. Antes usaba `messages.length`, que en la
+    // lista viene VACÍO (el chat sólo se pide al abrir el detalle) y la
+    // columna decía0 aunque el caso tuviera comentarios.
+    expect(ayuda).toContain('{ticket.comentarios}')
+    expect(ayuda).not.toContain('{ticket.messages.length}')
+    // El conteo sube con cada comentario y con cada movimiento del sistema.
+    expect(ayuda).toContain('comentarios: t.comentarios + 1')
+  })
+
+  it('el alta tiene UN SOLO CONCEPTO (sin subcategoría) y deja escribir quién solicita', () => {
     const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
     const datos = fuente('../lib/data/helpdesk.ts')
 
-    // La subcategoría sale de la categoría de arriba: el selector sólo
-    // lista las de la elegida, cambiar de categoría cae la que no
-    // pertenezca, y al crear se vuelve a chequear el amarre.
-    expect(ayuda).toContain('Subcategoría <span className="text-slate-400">(de «{newCategory}»)</span>')
-    expect(ayuda).toContain('.filter((s) => s.categoria === newCategory)')
-    expect(ayuda).toContain('if (elegida && elegida.categoria !== nueva)')
-    expect(ayuda).toContain('elegida.categoria === newCategory ? elegida : null')
+    // UN SOLO NIVEL: el selector de subcategoría, su atajo de creación y
+    // el amarre a la categoría desaparecieron — el caso se agrupa con UN
+    // concepto del catálogo editable.
+    expect(ayuda).not.toContain('Subcategoría <span')
+    expect(ayuda).not.toContain('agregarSubcategoria(')
+    expect(ayuda).not.toContain('setNewSubcategoriaId')
+    expect(ayuda).toContain('Concepto *')
+    expect(ayuda).toContain('{conceptosCatalogo.map(({ nombre: c }) => (')
+    // EL ATAJO: crear un concepto nuevo desde el propio alta (el flujo
+    // que tenía la subcategoría): se crea, queda elegido y se limpia.
+    expect(ayuda).toContain('crearConceptoRapido')
+    expect(ayuda).toContain('placeholder="…o crear uno nuevo"')
+    expect(ayuda).toContain('await crearCategoriaHelpdesk(nombre)')
+    // …y LO MISMO para el PROYECTO: el select no es una callejón sin
+    // salida — desde el alta se crea uno nuevo y queda elegido.
+    expect(ayuda).toContain('crearProyectoRapido')
+    expect(ayuda).toContain('await onCrearProyecto({')
+    // El mismo nombre en la tabla y en el detalle.
+    expect(ayuda).toContain('<th className="py-3.5 px-4">Concepto</th>')
+    expect(ayuda).toContain('>Concepto</span>')
+    // EL ESTADO SE CAMBIA DESDE LA FILA: el equipo lo hace sin abrir el
+    // caso (el select corta la propagación, como el de responsable).
+    expect(ayuda).toContain('aria-label={`Estado de ${ticket.id}`}')
+    expect(ayuda).toContain('value={ticket.status}')
 
     // QUIÉN SOLICITA: campo libre en el alta…
     expect(ayuda).toContain('¿Quién solicita el caso?')

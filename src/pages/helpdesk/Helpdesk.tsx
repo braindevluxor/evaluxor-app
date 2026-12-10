@@ -8,9 +8,6 @@ import {
   listarMensajesHelpdesk,
   crearTicketHelpdesk,
   borrarTicketHelpdesk,
-  listarSubcategorias,
-  agregarSubcategoria,
-  type SubcategoriaHelpdesk,
   enviarMensajeHelpdesk,
   actualizarTicketHelpdesk,
   listarCandidatosHelpdesk,
@@ -19,7 +16,12 @@ import {
   type TecnicoHelpdesk,
   type EstadoHelpdesk,
   type PrioridadHelpdesk,
+  type CatalogoHelpdesk,
+  listarEstadosHelpdesk,
+  listarCategoriasHelpdesk,
+  crearCategoriaHelpdesk
 } from '../../lib/data/helpdesk';
+import { CatalogosModal } from './CatalogosModal';
 import { Proyectos } from './Proyectos';
 import { enRango, etiquetaMes, mesesEntre } from '../../lib/helpdeskFechas';
 import {
@@ -51,7 +53,6 @@ import {
   ChevronRight,
   Paperclip,
   Lock,
-  Sparkles,
   Inbox,
   ArrowLeft,
   TrendingUp,
@@ -64,12 +65,16 @@ import {
   CalendarRange,
   Check,
   Pencil,
+  Tags,
 } from 'lucide-react';
 import {
   CartesianGrid,
+  Cell,
   Legend,
   Line,
   LineChart,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -83,18 +88,15 @@ import {
 
 
 /**
- * Las TRES categorías del tablero Dev. Las viejas (POS, redes, impresoras…)
- * no se ofrecen más, pero SIGUEN VÁLIDAS en la base para el histórico —
- * el check de `categoria` las conserva (ver `helpdesk_ticket_categoria_check`).
+ * Los CONCEPTOS y los estados YA NO SON CONSTANTES: salen de
+ * `helpdesk_estado` y `helpdesk_categoria`, que los Devs crean y borran
+ * desde la pantalla (modal «Estados y conceptos»). Mientras cargan, la
+ * lista viene VACÍA — la pantalla espera el catálogo antes de ofrecerlas.
+ *
+ * Un caso tiene UN SOLO concepto: la subcategoría que existía antes
+ * desapareció de la pantalla (los casos viejos conservan el dato).
  */
-const CATEGORIES = [
-  'Credenciales y permisos',
-  'Reportes y descargas',
-  'Mejoras y funciones',
-];
-
 const PRIORITIES = ['Baja', 'Media', 'Alta', 'Crítica'];
-const STATUSES = ['Abierto', 'En Progreso', 'Resuelto', 'Cerrado'];
 
 /**
  * La vista que corresponde a la RUTA: las tres vistas de Métricas Dev son
@@ -112,8 +114,8 @@ function vistaDeRutaAyuda(ruta: string): 'dashboard' | 'proyectos' | 'tickets' {
 // DATOS INICIALES REALISTAS DE CASOS (TICKETS)
 // ============================================================================
 
-/** Los colores de las curvas del dashboard (6 = las 6 subcategorías). */
-const PALETA_CURVAS = ['#0B2545', '#F59E0B', '#0EA5E9', '#10B981', '#8B5CF6', '#EF4444'];
+/** Los colores de las curvas y de la torta (6 = hasta6 series). */
+const PALETA = ['#0B2545', '#F59E0B', '#0EA5E9', '#10B981', '#8B5CF6', '#EF4444'];
 
 
 // ============================================================================
@@ -167,7 +169,7 @@ function getPriorityStyle(priority: string) {
 
 function getCategoryIcon(category: string) {
   switch (category) {
-    // Las TRES categorías del tablero Dev…
+    // Los conceptos del tablero Dev…
     case 'Credenciales y permisos':
       return <KeyRound className="w-3.5 h-3.5" />;
     case 'Reportes y descargas':
@@ -249,15 +251,22 @@ export function HelpdeskPage() {
   const [newTitle, setNewTitle] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [newReporter, setNewReporter] = useState('');
-  const [newCategory, setNewCategory] = useState(CATEGORIES[0]);
-  /** La subcategoría elegida ('' = sin subcategoría) y el texto para CREAR. */
-  const [newSubcategoriaId, setNewSubcategoriaId] = useState('');
-  const [nuevaSubcategoria, setNuevaSubcategoria] = useState('');
-  const [subcategorias, setSubcategorias] = useState<SubcategoriaHelpdesk[]>([]);
+  const [newCategory, setNewCategory] = useState('');
+  /** El texto del atajo «…o crear un concepto nuevo» del alta. */
+  const [conceptoNuevo, setConceptoNuevo] = useState('');
+
+  // LOS CATÁLOGOS DE ESTADOS Y CONCEPTOS: los crean los Devs desde la
+  // pantalla (modal «Estados y conceptos») y mientras cargan vienen
+  // vacíos — la pantalla espera antes de ofrecerlos.
+  const [estadosCatalogo, setEstadosCatalogo] = useState<CatalogoHelpdesk[]>([]);
+  const [conceptosCatalogo, setConceptosCatalogo] = useState<CatalogoHelpdesk[]>([]);
+  const [isCatalogosOpen, setIsCatalogosOpen] = useState(false);
   const [newPriority, setNewPriority] = useState('Media');
   const [newAssignTo, setNewAssignTo] = useState('');
   /** El proyecto al que cuelga la solicitud (opcional, '' = sin proyecto). */
   const [newProyecto, setNewProyecto] = useState('');
+  /** El texto del atajo «…o crear un proyecto nuevo» del alta. */
+  const [proyectoNuevo, setProyectoNuevo] = useState('');
   /** Los PROYECTOS del tablero (pestaña Proyectos). */
   const [proyectos, setProyectos] = useState<Proyecto[]>([]);
 
@@ -281,6 +290,55 @@ export function HelpdeskPage() {
   // La carga inicial, con cada cosa POR SEPARADO: si una petición falla,
   // las otras siguen (un caso roto no deja la pantalla en blanco), y el
   // aviso dice CUÁL falló.
+  /**
+   * LOS CATÁLOGOS DE ESTADOS Y CONCEPTOS, juntos: los lee y los aplica
+   * quien recargue —el efecto de carga de la página y el modal de
+   * gestión, que cambia los catálogos desde la pantalla—.
+   */
+  const leerCatalogos = async () => {
+    const [est, cat] = await Promise.all([
+      listarEstadosHelpdesk(),
+      listarCategoriasHelpdesk(),
+    ]);
+    return { est, cat };
+  };
+
+  const aplicarCatalogos = (est: CatalogoHelpdesk[], cat: CatalogoHelpdesk[]) => {
+    setEstadosCatalogo(est);
+    setConceptosCatalogo(cat);
+    // El primer concepto queda elegido en el alta si todavía no hay uno.
+    setNewCategory((actual) => actual || cat[0]?.nombre || '');
+  };
+
+  /** Lo que llama el modal de gestión después de crear o borrar algo. */
+  const recargarCatalogos = async () => {
+    try {
+      const { est, cat } = await leerCatalogos();
+      aplicarCatalogos(est, cat);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'No se pudieron cargar los catálogos.');
+    }
+  };
+
+  /**
+   * EL ATAJO DEL ALTA: crear un concepto nuevo sin salir del formulario.
+   * Se crea en el catálogo, queda SELECCIONADO y el campo se limpia —
+   * el mismo flujo que tenía la subcategoría de antes.
+   */
+  const crearConceptoRapido = async () => {
+    const nombre = conceptoNuevo.trim();
+    if (!nombre) return;
+    try {
+      await crearCategoriaHelpdesk(nombre);
+      setConceptoNuevo('');
+      await recargarCatalogos();
+      setNewCategory(nombre);
+      showToast(`Concepto «${nombre}» creado y elegido.`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'No se pudo crear el concepto.');
+    }
+  };
+
   useEffect(() => {
     let vivo = true;
     const aviso = (que: string, e: unknown) => {
@@ -323,17 +381,6 @@ export function HelpdeskPage() {
       }
     })();
 
-    // 4) El CATÁLOGO DE SUBCATEGORÍAS: alimenta el selector del modal de
-    //    alta y el atajo para crear una nueva.
-    void (async () => {
-      try {
-        const sub = await listarSubcategorias();
-        if (vivo) setSubcategorias(sub);
-      } catch (e) {
-        aviso('No se pudieron cargar las subcategorías', e);
-      }
-    })();
-
     // 5) Los PROYECTOS (submenú Proyectos).
     void (async () => {
       try {
@@ -342,6 +389,19 @@ export function HelpdeskPage() {
         setProyectos(proy);
       } catch (e) {
         aviso('No se pudieron cargar los proyectos', e);
+      }
+    })();
+
+    // 6) LOS CATÁLOGOS DE ESTADOS Y CONCEPTOS: los crean los Devs desde la
+    //    pantalla (modal «Estados y conceptos»). Mientras cargan, los
+    //    selectores salen vacíos — el primer concepto queda elegido solo.
+    void (async () => {
+      try {
+        const { est, cat } = await leerCatalogos();
+        if (!vivo) return;
+        aplicarCatalogos(est, cat);
+      } catch (e) {
+        aviso('No se pudieron cargar los estados y conceptos', e);
       }
     })();
 
@@ -442,14 +502,6 @@ export function HelpdeskPage() {
     return { total, open, inProgress, resolved, critical, avgResolution };
   }, [ticketsDashboard]);
 
-  // Distribución por categoría para el Dashboard
-  const categoryDistribution = useMemo(() => {
-    return CATEGORIES.map((cat) => ({
-      name: cat,
-      count: ticketsDashboard.filter((t) => t.category === cat).length,
-    })).sort((a, b) => b.count - a.count);
-  }, [ticketsDashboard]);
-
   // Carga de trabajo por responsable para el Dashboard
   const techWorkload = useMemo(() => {
     return atendedores.map((tech) => {
@@ -469,33 +521,28 @@ export function HelpdeskPage() {
     });
   }, [ticketsDashboard, atendedores]);
 
-  // Casos urgentes o recientes para vista rápida en el Dashboard
-  const urgentRecentTickets = useMemo(() => {
-    const priorityRank = { Crítica: 4, Alta: 3, Media: 2, Baja: 1 };
-    return [...ticketsDashboard]
-      .sort((a, b) => {
-        const aOpen = a.status !== 'Resuelto' && a.status !== 'Cerrado' ? 1 : 0;
-        const bOpen = b.status !== 'Resuelto' && b.status !== 'Cerrado' ? 1 : 0;
-        if (aOpen !== bOpen) return bOpen - aOpen;
-        return (priorityRank[b.priority] || 0) - (priorityRank[a.priority] || 0);
-      })
-      .slice(0, 4);
-  }, [ticketsDashboard]);
+  /** Los sectores de la TORTA: sólo los técnicos con AL MENOS UN activo. */
+  const cargaTorta = useMemo(
+    () =>
+      techWorkload
+        .map((t) => ({ name: t.name, value: t.activeCount }))
+        .filter((d) => d.value > 0),
+    [techWorkload]
+  );
 
   /**
-   * EL GRÁFICO DE CURVAS: una curva por SUBCATEGORÍA con los casos creados
+   * LAS CURVAS POR CONCEPTO: una línea por concepto con los casos creados
    * en cada MES dentro del rango elegido.
    *
    * - El eje X sale del rango (si está vacío, del primer al último caso).
-   * - Se muestran las 6 subcategorías con más casos del rango: con todas
-   *   el gráfico queda ilegible, y las que quedan fuera se listan debajo.
-   * - Los casos sin subcategoría no suman curva (no pertenecen a ninguna).
+   * - Se muestran los6 conceptos con más casos: con todos, la gráfica
+   *   queda ilegible — los que quedan fuera se listan debajo.
+   * - Los casos sin concepto no suman curva.
    */
-  const curvasSubcategorias = useMemo(() => {
-    const delRango = ticketsDashboard.filter((t) => t.subcategoriaNombre);
+  const curvasConceptos = useMemo(() => {
+    const delRango = ticketsDashboard.filter((t) => t.category);
     if (!delRango.length) return null;
 
-    // Los meses: del rango elegido o del histórico que haya.
     const fechas = delRango.map((t) => t.creadoIso).sort();
     const meses = mesesEntre(
       filtroDesde || fechas[0].slice(0, 10),
@@ -503,10 +550,10 @@ export function HelpdeskPage() {
     );
     if (!meses.length) return null;
 
-    // Totales por subcategoría, de mayor a menor, para quedarse con las 6.
+    // Los conceptos de mayor a menor, para quedarse con las6.
     const porTotal = new Map<string, number>();
     for (const t of delRango) {
-      porTotal.set(t.subcategoriaNombre, (porTotal.get(t.subcategoriaNombre) ?? 0) + 1);
+      porTotal.set(t.category, (porTotal.get(t.category) ?? 0) + 1);
     }
     const orden = [...porTotal.entries()].sort((a, b) => b[1] - a[1]);
     const elegidas = orden.slice(0, 6).map(([nombre]) => nombre);
@@ -514,11 +561,11 @@ export function HelpdeskPage() {
 
     const conteo = new Map<string, Map<string, number>>();
     for (const t of delRango) {
-      if (!elegidas.includes(t.subcategoriaNombre)) continue;
-      const porMes = conteo.get(t.subcategoriaNombre) ?? new Map<string, number>();
+      if (!elegidas.includes(t.category)) continue;
+      const porMes = conteo.get(t.category) ?? new Map<string, number>();
       const clave = t.creadoIso.slice(0, 7);
       porMes.set(clave, (porMes.get(clave) ?? 0) + 1);
-      conteo.set(t.subcategoriaNombre, porMes);
+      conteo.set(t.category, porMes);
     }
 
     const datos = meses.map((mes) => {
@@ -564,6 +611,7 @@ export function HelpdeskPage() {
               ...t,
               reporterName: texto,
               updatedAt: 'recién',
+              comentarios: t.comentarios + 1,
               messages: [
                 ...t.messages,
                 {
@@ -619,6 +667,34 @@ export function HelpdeskPage() {
     return codigo;
   };
 
+  /**
+   * EL ATAJO DEL ALTA: crear un proyecto nuevo SIN salir del formulario
+   * —el mismo flujo que el de los conceptos—. Se crea con lo mínimo
+   * (nombre, planificado, prioridad media, sin fechas ni hitos), queda
+   * SELECCIONADO y el campo se limpia. Los hitos se agregan después,
+   * desde la vista de Proyectos.
+   */
+  const crearProyectoRapido = async () => {
+    const nombre = proyectoNuevo.trim();
+    if (!nombre) return;
+    try {
+      const codigo = await onCrearProyecto({
+        nombre,
+        descripcion: '',
+        estado: 'Planificado',
+        prioridad: 'Media',
+        fechaInicio: null,
+        fechaFin: null,
+        hitos: []
+      });
+      setProyectoNuevo('');
+      setNewProyecto(codigo);
+      showToast(`Proyecto ${codigo} «${nombre}» creado y elegido.`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'No se pudo crear el proyecto.');
+    }
+  };
+
   const onEditarProyecto = async (codigo: string, datos: Omit<DatosProyecto, 'hitos'>) => {
     await editarProyecto(codigo, datos);
     await recargarProyectos();
@@ -656,7 +732,11 @@ export function HelpdeskPage() {
     setActiveView('detail');
     try {
       const mensajes = await listarMensajesHelpdesk(ticketId);
-      setTickets((prev) => prev.map((t) => (t.id === ticketId ? { ...t, messages: mensajes } : t)));
+      setTickets((prev) =>
+        prev.map((t) =>
+          t.id === ticketId ? { ...t, messages: mensajes, comentarios: mensajes.length } : t
+        )
+      );
     } catch {
       showToast('No se pudo cargar la conversación del caso.');
     }
@@ -682,30 +762,12 @@ export function HelpdeskPage() {
         ? atendedores.find((t) => t.id === newAssignTo) ?? null
         : null;
 
-    // La SUBCATEGORÍA: va AMARRADA a la categoría elegida — si la que
-    // había seleccionada es de otra, no se manda. Si tipearon una nueva,
-    // primero se crea en el catálogo (bajo esta categoría) y se usa recién
-    // creada.
-    const elegida = subcategorias.find((s) => s.id === newSubcategoriaId) ?? null;
-    let subcategoria = elegida && elegida.categoria === newCategory ? elegida : null;
-    const textoNueva = nuevaSubcategoria.trim();
-    try {
-      if (textoNueva) subcategoria = await agregarSubcategoria(newCategory, textoNueva);
-    } catch {
-      showToast(`Ya existe «${textoNueva}» en ${newCategory}; se usa la existente.`);
-      subcategoria = subcategorias.find(
-        (s) => s.categoria === newCategory && s.nombre.toLowerCase() === textoNueva.toLowerCase()
-      ) ?? null;
-    }
-
     try {
       const creado = await crearTicketHelpdesk({
         titulo: newTitle.trim(),
         descripcion: newDescription.trim(),
         reporterName: reporter,
         categoria: newCategory,
-        subcategoriaId: subcategoria?.id ?? null,
-        subcategoriaNombre: subcategoria?.nombre ?? '',
         prioridad: newPriority as PrioridadHelpdesk,
         proyectoId: newProyecto || null,
       });
@@ -733,6 +795,7 @@ export function HelpdeskPage() {
                   status: 'En Progreso',
                   assignedTo: assignedTech.id,
                   devsAsignados: assignedTech.usuarioId ? [assignedTech.usuarioId] : [],
+                  comentarios: t.comentarios + 1,
                   messages: [
                     ...t.messages,
                     {
@@ -751,8 +814,6 @@ export function HelpdeskPage() {
 
       setNewTitle('');
       setNewDescription('');
-      setNewSubcategoriaId('');
-      setNuevaSubcategoria('');
       setNewReporter('');
       setNewAssignTo('');
       setNewProyecto('');
@@ -838,6 +899,7 @@ export function HelpdeskPage() {
               devsAsignados: lista,
               status: nextStatus,
               updatedAt: 'recién',
+              comentarios: t.comentarios + 1,
               messages: [
                 ...t.messages,
                 {
@@ -929,6 +991,7 @@ export function HelpdeskPage() {
               ...t,
               priority: nextPriority,
               updatedAt: 'recién',
+              comentarios: t.comentarios + 1,
               messages: [
                 ...t.messages,
                 {
@@ -1008,6 +1071,8 @@ export function HelpdeskPage() {
               status: autoMove ? 'En Progreso' : t.status,
               updatedAt: 'recién',
               messages: [...t.messages, nuevo, ...extra],
+              // El CONTEO de la columna de la lista: sube con cada uno.
+              comentarios: t.comentarios + 1 + extra.length,
             }
       )
     );
@@ -1208,138 +1273,95 @@ export function HelpdeskPage() {
                   lista de asignación—, así que no hace falta registrar a
                   nadie en `helpdesk_tecnico` desde la pantalla. */}
 
-              {/* ANALÍTICA INTERMEDIA: CURVAS POR SUBCATEGORÍA + POR
-                  CATEGORÍA. Ambas respetan el rango de fechas de arriba. */}
+              {/* ANALÍTICA: CURVAS POR CONCEPTO + LA CARGA EN TORTA.
+                  Ambas respetan el rango de fechas de arriba. */}
               <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm">
-                  <div className="flex items-start justify-between gap-3 mb-4">
-                    <div>
-                      <h3 className="text-base font-bold text-slate-900">
-                        Subcategorías en el tiempo
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        Casos creados por mes — una curva por subcategoría
-                      </p>
-                    </div>
-                    <TrendingUp className="w-5 h-5 text-primary-700 shrink-0" />
-                  </div>
-
-                  {curvasSubcategorias ? (
-                    <>
-                      <ResponsiveContainer width="100%" height={288}>
-                        <LineChart
-                          data={curvasSubcategorias.datos}
-                          margin={{ top: 8, right: 12, left: -18, bottom: 4 }}
-                        >
-                          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                          <XAxis
-                            dataKey="mes"
-                            angle={-32}
-                            textAnchor="end"
-                            height={74}
-                            interval="preserveStartEnd"
-                            tick={{ fontSize: 10, fontWeight: 600, fill: '#475569' }}
-                            axisLine={false}
-                            tickLine={false}
-                          />
-                          <YAxis
-                            allowDecimals={false}
-                            tick={{ fontSize: 10, fill: '#94a3b8' }}
-                            axisLine={false}
-                            tickLine={false}
-                            width={34}
-                          />
-                          <Tooltip
-                            cursor={{ stroke: '#facc15', strokeWidth: 2 }}
-                            contentStyle={{
-                              borderRadius: 12,
-                              border: '1px solid #e2e8f0',
-                              fontSize: 12,
-                            }}
-                          />
-                          <Legend wrapperStyle={{ fontSize: 12, fontWeight: 700 }} />
-                          {curvasSubcategorias.series.map((nombre, i) => (
-                            <Line
-                              key={nombre}
-                              type="monotone"
-                              dataKey={nombre}
-                              name={nombre}
-                              stroke={PALETA_CURVAS[i % PALETA_CURVAS.length]}
-                              strokeWidth={3}
-                              dot={{ r: 3, strokeWidth: 2 }}
-                              activeDot={{ r: 6 }}
-                            />
-                          ))}
-                        </LineChart>
-                      </ResponsiveContainer>
-                      <p className="text-[11px] text-slate-500 mt-2">
-                        {curvasSubcategorias.restantes.length
-                          ? `Se grafican las 6 subcategorías con más casos; también hay ${
-                              curvasSubcategorias.restantes.length
-                            } con menos volumen (${curvasSubcategorias.restantes
-                              .slice(0, 3)
-                              .join(', ')}${curvasSubcategorias.restantes.length > 3 ? '…' : ''}).`
-                          : 'Cada punto es un mes dentro del rango elegido.'}
-                      </p>
-                    </>
-                  ) : (
-                    <div className="h-[288px] flex flex-col items-center justify-center gap-2 text-center rounded-xl border border-dashed border-slate-300 bg-slate-50/60">
-                      <Inbox className="w-7 h-7 text-slate-300" />
-                      <p className="text-xs font-semibold text-slate-500">
-                        Sin casos con subcategoría en el rango elegido
-                      </p>
-                      <p className="text-[11px] text-slate-400">
-                        Ampliá el «desde / hasta» de arriba o creá casos con subcategoría.
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm flex flex-col justify-between">
+                <div className="lg:col-span-12 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm flex flex-col justify-between">
                   <div>
                     <h3 className="text-base font-bold text-slate-900 mb-1">
-                      Tickets por Categoría TI
+                      Tickets por Concepto
                     </h3>
                     <p className="text-xs text-slate-500 mb-5">
-                      Áreas técnicas con mayor demanda de soporte
+                      Casos creados por mes — una curva por concepto
                     </p>
 
-                    <div className="space-y-3.5">
-                      {categoryDistribution.map((cat) => {
-                        const pct =
-                          stats.total > 0 ? Math.round((cat.count / stats.total) * 100) : 0;
-                        return (
-                          <div
-                            key={cat.name}
-                            className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-3"
+                    {curvasConceptos ? (
+                      <>
+                        <ResponsiveContainer width="100%" height={288}>
+                          <LineChart
+                            data={curvasConceptos.datos}
+                            margin={{ top: 8, right: 12, left: -18, bottom: 4 }}
                           >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <div className="w-9 h-9 rounded-lg bg-white border border-slate-200/80 flex items-center justify-center text-slate-700 shrink-0 shadow-sm">
-                                {getCategoryIcon(cat.name)}
-                              </div>
-                              <div className="min-w-0">
-                                <p className="text-xs font-bold text-slate-800 truncate">
-                                  {cat.name}
-                                </p>
-                                <p className="text-[11px] text-slate-500">
-                                  {pct}% del volumen total
-                                </p>
-                              </div>
-                            </div>
-                            <span className="text-sm font-extrabold text-slate-900 bg-white px-2.5 py-1 rounded-lg border border-slate-200/80">
-                              {cat.count}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                            <XAxis
+                              dataKey="mes"
+                              angle={-32}
+                              textAnchor="end"
+                              height={74}
+                              interval="preserveStartEnd"
+                              tick={{ fontSize: 10, fontWeight: 600, fill: '#475569' }}
+                              axisLine={false}
+                              tickLine={false}
+                            />
+                            <YAxis
+                              allowDecimals={false}
+                              tick={{ fontSize: 10, fill: '#94a3b8' }}
+                              axisLine={false}
+                              tickLine={false}
+                              width={34}
+                            />
+                            <Tooltip
+                              cursor={{ stroke: '#facc15', strokeWidth: 2 }}
+                              contentStyle={{
+                                borderRadius: 12,
+                                border: '1px solid #e2e8f0',
+                                fontSize: 12,
+                              }}
+                            />
+                            <Legend wrapperStyle={{ fontSize: 12, fontWeight: 700 }} />
+                            {curvasConceptos.series.map((nombre, i) => (
+                              <Line
+                                key={nombre}
+                                type="monotone"
+                                dataKey={nombre}
+                                name={nombre}
+                                stroke={PALETA[i % PALETA.length]}
+                                strokeWidth={3}
+                                dot={{ r: 3, strokeWidth: 2 }}
+                                activeDot={{ r: 6 }}
+                              />
+                            ))}
+                          </LineChart>
+                        </ResponsiveContainer>
+                        <p className="text-[11px] text-slate-500 mt-2">
+                          {curvasConceptos.restantes.length
+                            ? `Se grafican los 6 conceptos con más casos; también hay ${
+                                curvasConceptos.restantes.length
+                              } con menos volumen (${curvasConceptos.restantes
+                                .slice(0, 3)
+                                .join(', ')}${curvasConceptos.restantes.length > 3 ? '…' : ''}).`
+                            : 'Cada punto es un mes dentro del rango elegido.'}
+                        </p>
+                      </>
+                    ) : (
+                      <div className="h-[288px] flex flex-col items-center justify-center gap-2 text-center rounded-xl border border-dashed border-slate-300 bg-slate-50/60">
+                        <Inbox className="w-7 h-7 text-slate-300" />
+                        <p className="text-xs font-semibold text-slate-500">
+                          Sin casos en el rango elegido
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          Ampliá el «desde / hasta» de arriba o creá casos.
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
               </section>
 
-              {/* FILA INFERIOR: CARGA DE TRABAJO POR TÉCNICO + CASOS URGENTES */}
+              {/* FILA INFERIOR: LA CARGA DE TRABAJO — EN TORTA, con la
+                  lista al lado (la lista de casos prioritarios se quitó). */}
               <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm">
+                <div className="lg:col-span-12 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm">
                   <div className="flex items-center justify-between mb-4">
                     <div>
                       <h3 className="text-base font-bold text-slate-900">
@@ -1352,115 +1374,83 @@ export function HelpdeskPage() {
                     <Users className="w-5 h-5 text-primary-700" />
                   </div>
 
-                  <div className="space-y-3">
-                    {techWorkload.map((tech) => (
-                      <div
-                        key={tech.id}
-                        className="p-3.5 rounded-xl border border-slate-200/80 bg-slate-50/50 flex items-center justify-between gap-3"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div
-                            className={`w-10 h-10 rounded-xl ${tech.color} text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-sm`}
-                          >
-                            {tech.avatar}
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                              {tech.name}
-                            </p>
-                            <p className="text-[11px] text-slate-500 truncate">{tech.role}</p>
-                          </div>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-center">
+                    {/* LA TORTA: quién concentra la carga activa. Sólo los
+                        técnicos con AL MENOS UN activo abran sector —
+                        quien no tiene, no rueda en la torta. */}
+                    <div className="h-[300px]">
+                      {cargaTorta.length > 0 ? (
+                        <ResponsiveContainer width="100%" height="100%">
+                          <PieChart>
+                            <Pie
+                              data={cargaTorta}
+                              dataKey="value"
+                              nameKey="name"
+                              innerRadius={62}
+                              outerRadius={108}
+                              paddingAngle={2}
+                              label={({ name, percent }) =>
+                                `${name} ${Math.round((percent ?? 0) * 100)}%`
+                              }
+                            >
+                              {cargaTorta.map((_, i) => (
+                                <Cell key={i} fill={PALETA[i % PALETA.length]} />
+                              ))}
+                            </Pie>
+                            <Tooltip formatter={(value) => `${value} activos`} />
+                            <Legend wrapperStyle={{ fontSize: 12, fontWeight: 700 }} />
+                          </PieChart>
+                        </ResponsiveContainer>
+                      ) : (
+                        <div className="h-full flex flex-col items-center justify-center gap-2 text-center rounded-xl border border-dashed border-slate-300 bg-slate-50/60">
+                          <Inbox className="w-7 h-7 text-slate-300" />
+                          <p className="text-xs font-semibold text-slate-500">
+                            Sin casos activos asignados
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            Asigná casos desde la tabla de Casos.
+                          </p>
                         </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <div className="text-right">
-                            <span className="block text-xs font-extrabold text-primary-700">
-                              {tech.activeCount} activos
-                            </span>
-                            <span className="block text-[10px] text-emerald-600 font-semibold">
-                              {tech.resolvedCount} resueltos
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between mb-4">
-                      <div>
-                        <h3 className="text-base font-bold text-slate-900">
-                          Casos Prioritarios en Curso
-                        </h3>
-                        <p className="text-xs text-slate-500">
-                          Haz clic sobre cualquier caso para abrirlo y ver sus comentarios
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setActiveView('tickets')}
-                        className="text-xs font-bold text-primary-700 hover:text-primary-700 flex items-center gap-1 cursor-pointer"
-                      >
-                        <span>Ver todos</span>
-                        <ChevronRight className="w-4 h-4" />
-                      </button>
+                      )}
                     </div>
 
-                    <div className="space-y-2.5">
-                      {urgentRecentTickets.map((ticket) => {
-                        const assignedTech = atendedores.find((t) => t.id === ticket.assignedTo);
-                        return (
-                          <div
-                            key={ticket.id}
-                            onClick={() => handleOpenTicketDetail(ticket.id)}
-                            className="p-3.5 rounded-xl border border-slate-200/90 hover:border-primary-300 hover:bg-primary-50/30 transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 group"
-                          >
-                            <div className="min-w-0 space-y-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-mono text-[11px] font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
-                                  {ticket.id}
-                                </span>
-                                <span
-                                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${getPriorityStyle(
-                                    ticket.priority
-                                  )}`}
-                                >
-                                  {ticket.priority}
-                                </span>
-                              </div>
-                              <p className="text-xs sm:text-sm font-bold text-slate-900 group-hover:text-primary-700 truncate">
-                                {ticket.title}
+                    {/* LA LISTA, al lado: activos y resueltos de cada uno. */}
+                    <div className="space-y-3">
+                      {techWorkload.map((tech) => (
+                        <div
+                          key={tech.id}
+                          className="p-3.5 rounded-xl border border-slate-200/80 bg-slate-50/50 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div
+                              className={`w-10 h-10 rounded-xl ${tech.color} text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-sm`}
+                            >
+                              {tech.avatar}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+                                {tech.name}
                               </p>
-                            </div>
-
-                            <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                              <span
-                                className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full border ${getStatusStyle(
-                                  ticket.status
-                                )}`}
-                              >
-                                <span
-                                  className={`w-1.5 h-1.5 rounded-full ${getStatusDot(
-                                    ticket.status
-                                  )}`}
-                                />
-                                {ticket.status}
-                              </span>
-
-                              <span className="text-xs text-slate-500 font-medium">
-                                {assignedTech ? assignedTech.name.split(' ')[0] : 'Sin asignar'}
-                              </span>
-
-                              <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-primary-700 group-hover:translate-x-0.5 transition-all" />
+                              <p className="text-[11px] text-slate-500 truncate">{tech.role}</p>
                             </div>
                           </div>
-                        );
-                      })}
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="text-right">
+                              <span className="block text-xs font-extrabold text-primary-700">
+                                {tech.activeCount} activos
+                              </span>
+                              <span className="block text-[10px] text-emerald-600 font-semibold">
+                                {tech.resolvedCount} resueltos
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 </div>
+
               </section>
             </div>
           </main>
@@ -1492,7 +1482,7 @@ export function HelpdeskPage() {
                     className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-primary cursor-pointer"
                   >
                     <option value="Todos">Estado: Todos</option>
-                    {STATUSES.map((st) => (
+                    {estadosCatalogo.map(({ nombre: st }) => (
                       <option key={st} value={st}>
                         {st}
                       </option>
@@ -1526,6 +1516,21 @@ export function HelpdeskPage() {
                         </option>
                       ))}
                     </select>
+                  )}
+
+                  {/* GESTIÓN DE LOS CATÁLOGOS: sólo el equipo Dev crea y
+                      borra estados y conceptos (el modal explica que un
+                      estado en uso no se puede borrar). */}
+                  {role === 'it' && (
+                    <button
+                      type="button"
+                      onClick={() => setIsCatalogosOpen(true)}
+                      title="Crear y borrar estados y conceptos del tablero"
+                      className="inline-flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 transition-colors cursor-pointer"
+                    >
+                      <Tags className="w-3.5 h-3.5" />
+                      Estados y conceptos
+                    </button>
                   )}
 
                   {(searchQuery ||
@@ -1577,7 +1582,7 @@ export function HelpdeskPage() {
                         <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                           <th className="py-3.5 px-4">ID</th>
                           <th className="py-3.5 px-4">Asunto del Caso</th>
-                          <th className="py-3.5 px-4">Categoría</th>
+                          <th className="py-3.5 px-4">Concepto</th>
                           <th className="py-3.5 px-4">Prioridad</th>
                           <th className="py-3.5 px-4">Estado</th>
                           <th className="py-3.5 px-4">Responsable</th>
@@ -1626,19 +1631,51 @@ export function HelpdeskPage() {
                                 </span>
                               </td>
 
-                              <td className="py-3.5 px-4 whitespace-nowrap">
-                                <span
-                                  className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full border ${getStatusStyle(
-                                    ticket.status
-                                  )}`}
-                                >
-                                  <span
-                                    className={`w-1.5 h-1.5 rounded-full ${getStatusDot(
+                              {/* ESTADO EN LA FILA: el equipo lo cambia
+                                  sin abrir el caso (el select corta la
+                                  propagación, igual que el de responsable). */}
+                              <td
+                                className="py-3.5 px-4 whitespace-nowrap"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {role === 'it' ? (
+                                  <select
+                                    value={ticket.status}
+                                    onChange={(e) =>
+                                      handleStatusChange(
+                                        ticket.id,
+                                        e.target.value as EstadoHelpdesk
+                                      )
+                                    }
+                                    aria-label={`Estado de ${ticket.id}`}
+                                    className={`text-xs font-semibold px-2 py-1 rounded-lg border cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/20 ${getStatusStyle(
                                       ticket.status
                                     )}`}
-                                  />
-                                  {ticket.status}
-                                </span>
+                                  >
+                                    {/* El estado actual, por si ya no está en el catálogo. */}
+                                    {estadosCatalogo.some(({ nombre }) => nombre === ticket.status)
+                                      ? null
+                                      : <option value={ticket.status}>{ticket.status}</option>}
+                                    {estadosCatalogo.map(({ nombre: st }) => (
+                                      <option key={st} value={st}>
+                                        {st}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <span
+                                    className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full border ${getStatusStyle(
+                                      ticket.status
+                                    )}`}
+                                  >
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full ${getStatusDot(
+                                        ticket.status
+                                      )}`}
+                                    />
+                                    {ticket.status}
+                                  </span>
+                                )}
                               </td>
 
                               <td
@@ -1684,7 +1721,7 @@ export function HelpdeskPage() {
                               <td className="py-3.5 px-4 text-center whitespace-nowrap">
                                 <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full">
                                   <MessageSquare className="w-3.5 h-3.5 text-primary-700" />
-                                  {ticket.messages.length}
+                                  {ticket.comentarios}
                                 </span>
                               </td>
 
@@ -1717,8 +1754,13 @@ export function HelpdeskPage() {
         {/* VISTA 3: DETALLE Y ATENCIÓN DEL CASO (PANTALLA COMPLETA DEDICADA)     */}
         {/* ===================================================================== */}
         {activeView === 'detail' && selectedTicket && (
-          <main className="lg:h-[calc(100vh-7rem)]">
-            <div className="max-w-[1500px] w-full h-full mx-auto flex flex-col gap-4">
+          /* EL DETALLE DEL CASO, EN MODAL: se abre con un clic en la fila
+             de la tabla y se cierra con «Cerrar» (o el mismo botón de
+             «Volver» de antes). El panel tiene altura fija para que el
+             chat scrollee adentro, como scrolleaba la página. */
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-[1400px] h-[92vh] overflow-hidden flex flex-col">
+              <div className="max-w-[1500px] w-full h-full mx-auto flex flex-col gap-4 p-4 sm:p-5">
               {/* BARRA DE NAVEGACIÓN SUPERIOR DEL CASO FIJA */}
               <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
                 <button
@@ -1727,7 +1769,7 @@ export function HelpdeskPage() {
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 text-xs sm:text-sm font-bold shadow-sm transition-all cursor-pointer"
                 >
                   <ArrowLeft className="w-4 h-4 text-primary-700" />
-                  <span>Volver a Casos</span>
+                  <span>Cerrar</span>
                 </button>
 
                 <div className="flex items-center gap-2 flex-wrap">
@@ -1807,57 +1849,54 @@ export function HelpdeskPage() {
                     </div>
                   </div>
                   <div className="flex-1 overflow-y-auto px-4 sm:px-6 pb-4 sm:pb-6 pt-3 space-y-4 bg-slate-50/40 min-h-0">
+                    {/* EL REGISTRO del caso: una entrada por línea —hora,
+                        quién y lo que dijo—, del más viejo al más reciente.
+                        No son burbujas de chat: es la bitácora, igual para
+                        el Dev, la sucursal y el sistema. */}
                     {selectedTicket.messages.map((msg) => {
-                      if (msg.senderType === 'system') {
-                        return (
-                          <div key={msg.id} className="flex justify-center">
-                            <div className="inline-flex items-center gap-2 bg-slate-200/75 text-slate-700 text-[11px] font-medium px-3.5 py-1.5 rounded-full">
-                              <Sparkles className="w-3.5 h-3.5 text-primary-700 shrink-0" />
-                              <span>{msg.text}</span>
-                              <span className="text-slate-500">· {msg.timestamp}</span>
-                            </div>
-                          </div>
-                        );
-                      }
-
                       if (msg.isInternal && role === 'branch') {
                         return null;
                       }
 
+                      const isSistema = msg.senderType === 'system';
                       const isIT = msg.senderType === 'it';
 
                       return (
                         <div
                           key={msg.id}
-                          className={`flex flex-col ${
-                            isIT ? 'items-end' : 'items-start'
-                          }`}
+                          className="flex gap-3 py-2.5 border-b border-slate-100 last:border-b-0"
                         >
-                          <div className="flex items-center gap-1.5 mb-1 px-1">
-                            <span className="text-[11px] font-bold text-slate-600">
-                              {msg.senderName}
-                            </span>
-                            {msg.isInternal && (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full border border-amber-200">
-                                <Lock className="w-2.5 h-2.5" />
-                                Nota Interna TI
-                              </span>
-                            )}
-                            <span className="text-[10px] text-slate-500">
+                          {/* LA HORA, en su columna: así se lee como una
+                              línea de bitácora y no como una respuesta. */}
+                          <div className="w-[62px] shrink-0 text-right pt-0.5">
+                            <span className="block text-[11px] font-bold text-slate-400 tabular-nums">
                               {msg.timestamp}
                             </span>
                           </div>
 
-                          <div
-                            className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-3 text-xs sm:text-sm leading-relaxed whitespace-pre-line shadow-sm ${
-                              msg.isInternal
-                                ? 'bg-amber-50 border border-amber-300 text-amber-950 rounded-tr-sm'
-                                : isIT
-                                ? 'bg-primary text-white rounded-tr-sm'
-                                : 'bg-white border border-slate-200 text-slate-800 rounded-tl-sm'
-                            }`}
-                          >
-                            {msg.text}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span
+                                className={`text-[11px] font-bold ${
+                                  isSistema
+                                    ? 'text-slate-400'
+                                    : isIT
+                                      ? 'text-primary-700'
+                                      : 'text-slate-700'
+                                }`}
+                              >
+                                {msg.senderName}
+                              </span>
+                              {msg.isInternal && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded border border-amber-200">
+                                  <Lock className="w-2.5 h-2.5" />
+                                  Nota Interna TI
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs sm:text-sm text-slate-700 leading-relaxed whitespace-pre-line mt-0.5">
+                              {msg.text}
+                            </p>
                           </div>
                         </div>
                       );
@@ -2069,7 +2108,7 @@ export function HelpdeskPage() {
                             }
                             className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:border-primary cursor-pointer"
                           >
-                            {STATUSES.map((st) => (
+                            {estadosCatalogo.map(({ nombre: st }) => (
                               <option key={st} value={st}>
                                 {st}
                               </option>
@@ -2173,20 +2212,12 @@ export function HelpdeskPage() {
                         )}
                       </form>
                       <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
-                        <span className="text-slate-500">Categoría</span>
+                        <span className="text-slate-500">Concepto</span>
                         <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
                           {getCategoryIcon(selectedTicket.category)}
                           {selectedTicket.category}
                         </span>
                       </div>
-                      {selectedTicket.subcategoriaNombre ? (
-                        <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
-                          <span className="text-slate-500">Subcategoría</span>
-                          <span className="font-semibold text-slate-800">
-                            {selectedTicket.subcategoriaNombre}
-                          </span>
-                        </div>
-                      ) : null}
                       <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
                         <span className="text-slate-500">Creado</span>
                         <span className="text-slate-700 font-medium">
@@ -2204,7 +2235,8 @@ export function HelpdeskPage() {
                 </aside>
               </div>
             </div>
-          </main>
+            </div>
+          </div>
         )}
       </div>
 
@@ -2212,6 +2244,18 @@ export function HelpdeskPage() {
       {/* MODAL: NUEVO CASO / SOLICITUD — lo abre el equipo con «Reportar
           Caso»; la sucursal es opcional (los casos internos van sin ella). */}
       {/* ===================================================================== */}
+      {/* MODAL: ESTADOS Y CONCEPTOS — los catálogos que alimentan los
+          selectores del alta, de los filtros y del detalle. */}
+      {isCatalogosOpen && (
+        <CatalogosModal
+          estados={estadosCatalogo}
+          conceptos={conceptosCatalogo}
+          onCerrar={() => setIsCatalogosOpen(false)}
+          onRecargar={() => void recargarCatalogos()}
+          avisar={showToast}
+        />
+      )}
+
       {isCreateModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150">
@@ -2274,32 +2318,76 @@ export function HelpdeskPage() {
                     </option>
                   ))}
                 </select>
+                {/* EL ATAJO: crear un proyecto nuevo sin salir del alta
+                    (mismo flujo que el de los conceptos). Se crea con lo
+                    mínimo, queda elegido y el campo se limpia. */}
+                <div className="flex gap-2 mt-1.5">
+                  <input
+                    type="text"
+                    value={proyectoNuevo}
+                    onChange={(e) => setProyectoNuevo(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void crearProyectoRapido();
+                      }
+                    }}
+                    placeholder="…o crear uno nuevo"
+                    aria-label="Nombre del proyecto nuevo"
+                    className="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs focus:bg-white focus:outline-none focus:border-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void crearProyectoRapido()}
+                    className="rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 transition-colors cursor-pointer"
+                  >
+                    Crear
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Categoría *
+                    Concepto *
                   </label>
-                  {/* Al cambiar de categoría se cae la subcategoría si no
-                      es de la nueva: van AMARRADAS (la lista del selector
-                      de abajo también se filtra por la categoría). */}
                   <select
                     value={newCategory}
-                    onChange={(e) => {
-                      const nueva = e.target.value;
-                      setNewCategory(nueva);
-                      const elegida = subcategorias.find((s) => s.id === newSubcategoriaId);
-                      if (elegida && elegida.categoria !== nueva) setNewSubcategoriaId('');
-                    }}
+                    onChange={(e) => setNewCategory(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium focus:bg-white focus:outline-none focus:border-primary"
                   >
-                    {CATEGORIES.map((c) => (
+                    {conceptosCatalogo.map(({ nombre: c }) => (
                       <option key={c} value={c}>
                         {c}
                       </option>
                     ))}
                   </select>
+                  {/* EL ATAJO: crear un concepto nuevo sin salir del alta
+                      (el mismo flujo que tenía la subcategoría). Se crea,
+                      queda elegido y el campo se limpia. */}
+                  <div className="flex gap-2 mt-1.5">
+                    <input
+                      type="text"
+                      value={conceptoNuevo}
+                      onChange={(e) => setConceptoNuevo(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void crearConceptoRapido();
+                        }
+                      }}
+                      placeholder="…o crear uno nuevo"
+                      aria-label="Nombre del concepto nuevo"
+                      className="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs focus:bg-white focus:outline-none focus:border-primary"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void crearConceptoRapido()}
+                      className="rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 transition-colors cursor-pointer"
+                    >
+                      Crear
+                    </button>
+                  </div>
                 </div>
 
                 <div>
@@ -2317,44 +2405,6 @@ export function HelpdeskPage() {
                       </option>
                     ))}
                   </select>
-                </div>
-              </div>
-
-              {/* SUBCATEGORÍA: SALE DE LA CATEGORÍA DE ARRIBA — el selector
-                  sólo lista las de «{newCategory}» y el atajo crea una
-                  NUEVA dentro de esa misma categoría. */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Subcategoría <span className="text-slate-400">(de «{newCategory}»)</span>
-                  </label>
-                  <select
-                    value={newSubcategoriaId}
-                    onChange={(e) => setNewSubcategoriaId(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium focus:bg-white focus:outline-none focus:border-primary"
-                  >
-                    <option value="">Sin subcategoría</option>
-                    {subcategorias
-                      .filter((s) => s.categoria === newCategory)
-                      .map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.nombre}
-                        </option>
-                      ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    …o crear una en «{newCategory}»
-                  </label>
-                  <input
-                    type="text"
-                    value={nuevaSubcategoria}
-                    onChange={(e) => setNuevaSubcategoria(e.target.value)}
-                    placeholder="Ej. Reimpresión de comprobantes"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm focus:bg-white focus:outline-none focus:border-primary"
-                  />
                 </div>
               </div>
 

@@ -250,19 +250,39 @@ describe('helpdesk.sql · casos', () => {
     expect(r.rows[0].tecnico_nombre).toBe('Luis Soporte')
   })
 
-  it('rechaza estados y prioridades fuera del catálogo (check)', async () => {
-    await conRol(LIDER, async () => {
-      await expect(
-        db.query(`insert into helpdesk_ticket (titulo, categoria, estado) values ('X', 'Reportes y descargas', 'Vuelo')`)
-      ).rejects.toThrow(/violates check constraint/i)
-    })
-    // La categoría vieja sigue VÁLIDA en la base: es el histórico de los
-    // casos ya creados (el formulario sólo ofrece las tres nuevas).
+  it('los estados y las categorías los decide el CATÁLOGO, no un check', async () => {
+    // La SEMILLA trae los que ya existían: los casos viejos siguen
+    // mostrándose y no se empieza de cero.
+    const est = await db.query(`select nombre from helpdesk_estado order by orden`)
+    expect(est.rows.map((r) => (r as { nombre: string }).nombre)).toEqual([
+      'Abierto',
+      'En Progreso',
+      'Resuelto',
+      'Cerrado'
+    ]);
+    const cat = await db.query(`select count(*)::int as n from helpdesk_categoria`)
+    expect((cat.rows[0] as { n: number }).n).toBe(9);
+
+    // Un estado NUEVO —creado desde la pantalla— SÍ entra: el check que
+    // lo rechazaba ya no existe, la validez la decide el catálogo.
+    await conRol(DEV, async () => {
+      await db.query(`insert into helpdesk_estado (nombre, orden) values ('Esperando cliente', 5)`);
+      const codigo = await crearCaso('Caso con estado nuevo');
+      await db.query(`update helpdesk_ticket set estado = 'Esperando cliente' where codigo = $1`, [
+        codigo
+      ]);
+      const r = await db.query(`select estado from helpdesk_ticket where codigo = $1`, [codigo]);
+      expect((r.rows[0] as { estado: string }).estado).toBe('Esperando cliente');
+      await db.query(`delete from helpdesk_estado where nombre = 'Esperando cliente'`);
+    });
+
+    // La CATEGORÍA vieja sigue válida (es el histórico) y ya no la
+    // limita un check de nueve valores.
     await conRol(DEV, async () => {
       await expect(
         db.query(`insert into helpdesk_ticket (titulo, categoria) values ('Caso viejo', 'Sistema / ERP')`)
-      ).resolves.toBeDefined()
-    })
+      ).resolves.toBeDefined();
+    });
   })
 
   it('ELIMINAR es del equipo: el caso y sus mensajes caen en cascada; la sucursal no borra', async () => {

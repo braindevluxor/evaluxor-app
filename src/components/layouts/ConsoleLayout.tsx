@@ -80,7 +80,9 @@ const enlaces: SeccionMenu[] = [
   // y así tampoco le llegan solicitudes a nadie más.
   { seccion: 'Métricas Dev', items: [
     { to: '/helpdesk', label: 'Dashboard', end: true, icon: <BarChart3 className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] },
-    { to: '/helpdesk/proyectos', label: 'Proyectos', icon: <FolderOpen className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] },
+    // PROYECTOS NO APARECE EN EL MENÚ: son dos vistas (Dashboard y Casos).
+    // Sigue VIVO por su URL (`/helpdesk/proyectos`) —la información se
+    // tiene que migrar—, pero no se ofrece en la barra.
     { to: '/helpdesk/casos', label: 'Casos', icon: <Headset className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] }
   ], submenu: { label: 'Métricas Dev', icon: <Headset className="h-5 w-5" /> } },
   // ACUERDOS COMERCIALES: el alquiler de espacios del piso de venta. Van

@@ -25,7 +25,13 @@ import { ETIQUETAS_ROL } from '../roles'
  * la de las tablas.
  */
 
-export type EstadoHelpdesk = 'Abierto' | 'En Progreso' | 'Resuelto' | 'Cerrado'
+/**
+ * El ESTADO de un caso: lo define el catálogo `helpdesk_estado`, que los
+ * Devs crean y borran desde la pantalla — ya no es una lista fija. El
+ * ticket guarda el nombre (text), así que renombrar o borrar un estado
+ * no toca los casos existentes.
+ */
+export type EstadoHelpdesk = string
 export type PrioridadHelpdesk = 'Baja' | 'Media' | 'Alta' | 'Crítica'
 
 export interface MensajeHelpdesk {
@@ -65,8 +71,15 @@ export interface TicketHelpdesk {
   updatedAt: string
   /** El proyecto al que cuelga la solicitud (opcional). */
   proyectoId: string | null
-  /** Sólo con detalle abierto: la lista no las trae. */
+  /** La lista de mensajes: sólo con detalle abierto (la columna de la
+   *  tabla NO usa ésta, sino `comentarios`, que sí trae la lista). */
   messages: MensajeHelpdesk[]
+  /**
+   * CUÁNTOS comentarios tiene el caso: lo trae la lista en la misma
+   * consulta (un `count`), sin bajar el chat entero — antes la columna
+   * mostraba0 porque `messages` sólo se llenaba al abrir el detalle.
+   */
+  comentarios: number
 }
 
 /** Un atendedor de casos, con la forma de la pantalla (avatar y color). */
@@ -119,6 +132,8 @@ type FilaTicket = {
   proyecto_id: string | null
   created_at: string
   updated_at: string
+  /** El CONTEO de sus mensajes, que trae la lista (ver `COLS_TICKET`). */
+  mensajes?: { count: number }[]
 }
 
 type FilaMensaje = {
@@ -131,7 +146,11 @@ type FilaMensaje = {
   created_at: string
 }
 
-function aTicket(f: FilaTicket, messages: MensajeHelpdesk[] = []): TicketHelpdesk {
+function aTicket(
+  f: FilaTicket,
+  messages: MensajeHelpdesk[] = [],
+  comentarios = messages.length
+): TicketHelpdesk {
   return {
     id: f.codigo,
     title: f.titulo,
@@ -157,7 +176,8 @@ function aTicket(f: FilaTicket, messages: MensajeHelpdesk[] = []): TicketHelpdes
     createdAt: formatearFechaHora(f.created_at),
     creadoIso: f.created_at,
     updatedAt: desdeAhora(f.updated_at),
-    messages
+    messages,
+    comentarios
   }
 }
 
@@ -173,7 +193,7 @@ function aMensaje(f: FilaMensaje): MensajeHelpdesk {
 }
 
 const COLS_TICKET =
-  'codigo, titulo, descripcion, reportado_nombre, categoria, subcategoria_nombre, subcategoria_id, prioridad, estado, tecnico_dni, tecnico_usuario, devs_asignados, resolucion_minutos, proyecto_id, created_at, updated_at'
+  'codigo, titulo, descripcion, reportado_nombre, categoria, subcategoria_nombre, subcategoria_id, prioridad, estado, tecnico_dni, tecnico_usuario, devs_asignados, resolucion_minutos, proyecto_id, created_at, updated_at, mensajes:helpdesk_mensaje(count)'
 
 /** Todos los casos, del más reciente al más viejo (como los pinta la lista). */
 export async function listarTicketsHelpdesk(): Promise<TicketHelpdesk[]> {
@@ -182,7 +202,13 @@ export async function listarTicketsHelpdesk(): Promise<TicketHelpdesk[]> {
     .select(COLS_TICKET)
     .order('created_at', { ascending: false })
   if (error) throw error
-  return (data ?? []).map((f) => aTicket(f as FilaTicket))
+  return (data ?? []).map((f) => {
+    // El CONTEO de comentarios: la lista NO trae el chat entero (es mucho
+    // texto), sólo cuántos hay — la columna de la tabla se alimenta de
+    // acá, que antes mostraba0 porque `messages` venía vacío.
+    const conteo = (f as FilaTicket).mensajes?.[0]?.count ?? 0
+    return aTicket(f as FilaTicket, [], conteo)
+  })
 }
 
 /** El chat de UN caso, en orden. Se pide al abrir el detalle. */
@@ -463,4 +489,127 @@ export async function agregarSubcategoria(categoria: string, nombre: string): Pr
 export async function borrarSubcategoria(id: string): Promise<void> {
   const { error } = await supabase.from('helpdesk_subcategoria').delete().eq('id', id)
   if (error) throw error
+}
+
+/* --- CATÁLOGOS: ESTADOS Y CONCEPTOS (los crean los Devs) --------------- */
+
+/**
+ * Una fila de los DOS catálogos del tablero: los estados de un caso y sus
+ * conceptos (categorías). El ticket guarda el NOMBRE y no el id, así que
+ * renombrar algo no rompe el histórico.
+ */
+export interface CatalogoHelpdesk {
+  id: string
+  nombre: string
+  orden: number
+}
+
+/** Las tablas que son catálogo (`helpdesk_estado` / `helpdesk_categoria`). */
+type TablaCatalogo = 'helpdesk_estado' | 'helpdesk_categoria'
+
+/** El catálogo ACTIVO, en su orden — es lo que ofrece la pantalla. */
+async function listarCatalogo(tabla: TablaCatalogo): Promise<CatalogoHelpdesk[]> {
+  const { data, error } = await supabase
+    .from(tabla)
+    .select('id, nombre, orden')
+    .eq('activo', true)
+    .order('orden')
+    .order('nombre')
+  if (error) throw error
+  return (data ?? []) as CatalogoHelpdesk[]
+}
+
+/** Los estados disponibles para un caso. */
+export function listarEstadosHelpdesk(): Promise<CatalogoHelpdesk[]> {
+  return listarCatalogo('helpdesk_estado')
+}
+
+/** Los conceptos (categorías) disponibles para un caso. */
+export function listarCategoriasHelpdesk(): Promise<CatalogoHelpdesk[]> {
+  return listarCatalogo('helpdesk_categoria')
+}
+
+/**
+ * Agrega una fila a un catálogo. El `unique (nombre)` evita repetidas: si
+ * ya existe, el error sube tal cual para que la pantalla lo traduzca.
+ */
+async function crearEnCatalogo(tabla: TablaCatalogo, nombre: string): Promise<CatalogoHelpdesk> {
+  const limpio = nombre.trim()
+  if (!limpio) throw new Error('Escribí un nombre.')
+  const orden = await siguienteOrden(tabla)
+  const { data, error } = await supabase
+    .from(tabla)
+    .insert({ nombre: limpio, orden })
+    .select('id, nombre, orden')
+    .single()
+  if (error) throw error
+  return data as CatalogoHelpdesk
+}
+
+/** El `orden` que le toca al siguiente: el último + 1. */
+async function siguienteOrden(tabla: TablaCatalogo): Promise<number> {
+  const { data, error } = await supabase
+    .from(tabla)
+    .select('orden')
+    .order('orden', { ascending: false })
+    .limit(1)
+  if (error) throw error
+  const ultimo = (data?.[0] as { orden: number } | undefined)?.orden
+  return (ultimo ?? 0) + 1
+}
+
+export function crearEstadoHelpdesk(nombre: string): Promise<CatalogoHelpdesk> {
+  return crearEnCatalogo('helpdesk_estado', nombre)
+}
+
+export function crearCategoriaHelpdesk(nombre: string): Promise<CatalogoHelpdesk> {
+  return crearEnCatalogo('helpdesk_categoria', nombre)
+}
+
+/**
+ * Borra un estado o concepto, PERO sólo si ningún caso lo está usando —
+ * un estado que se borra con casos quedaba en el papel con un nombre que
+ * ya nadie puede elegir. El error sube con el mensaje para que la
+ * pantalla lo avise.
+ */
+async function borrarDeCatalogo(
+  tabla: TablaCatalogo,
+  id: string,
+  enUso: { tabla: 'helpdesk_ticket'; columna: 'estado' | 'categoria' }
+): Promise<void> {
+  const { data: fila, error: alLeer } = await supabase
+    .from(tabla)
+    .select('nombre')
+    .eq('id', id)
+    .single()
+  if (alLeer) throw alLeer
+  const nombre = (fila as { nombre: string }).nombre
+
+  const { count, error: alContar } = await supabase
+    .from(enUso.tabla)
+    .select('*', { count: 'exact', head: true })
+    .eq(enUso.columna, nombre)
+  if (alContar) throw alContar
+  if ((count ?? 0) > 0) {
+    throw new Error(
+      `No se puede borrar «${nombre}»: ${count} caso(s) lo tienen. Cambialos de estado primero.`
+    )
+  }
+
+  const { error } = await supabase.from(tabla).delete().eq('id', id)
+  if (error) throw error
+}
+
+export function borrarEstadoHelpdesk(id: string): Promise<void> {
+  return borrarDeCatalogo('helpdesk_estado', id, {
+    tabla: 'helpdesk_ticket',
+    columna: 'estado'
+  })
+}
+
+export function borrarCategoriaHelpdesk(id: string): Promise<void> {
+  return borrarDeCatalogo('helpdesk_categoria', id, {
+    tabla: 'helpdesk_ticket',
+    columna: 'categoria'
+  })
 }
