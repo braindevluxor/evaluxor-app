@@ -105,6 +105,26 @@ describe('relación cargo · sucursal · monto · PDF', () => {
     expect(t).toContain('No hay cargos activos configurados')
     expect(t).toContain('Presidencia')
   })
+
+  it('trae el total del gasto de todos los cargos configurados al pie de la tabla', () => {
+    const t = texto(
+      buildRelacionCargoMonto(filasRelacionCargoMonto([cargo()], SUCURSALES), { ocupantes: 12, gasto: 4968 })
+    )
+
+    expect(t).toContain('TOTAL DEL GASTO PROYECTADO')
+    expect(t).toContain('Todos los cargos configurados')
+    // El número con la misma coma de miles que la pantalla (es-VE).
+    expect(t).toContain('4.968')
+    // Y qué ES el total: el techo antes de prorratear, como en la tabla.
+    expect(t).toContain('gasto nominal de 12 ocupantes')
+  })
+
+  it('sin la nómina leída el total dice «Sin calcular» y explica por qué', () => {
+    const t = texto(buildRelacionCargoMonto(filasRelacionCargoMonto([cargo()], SUCURSALES)))
+
+    expect(t).toContain('Sin calcular')
+    expect(t).toContain('La nómina no se leyó en esta sesión')
+  })
 })
 
 function datosAutorizacion(extra: Partial<AutorizacionExcepcionDatos> = {}): AutorizacionExcepcionDatos {

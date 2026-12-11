@@ -1041,11 +1041,11 @@ export function BonosPage() {
             <Button
               variant="secondary"
               className="min-h-[34px] px-3 py-1.5 text-xs"
-              onClick={() => descargarRelacionCargoMonto(filasRelacion)}
+              onClick={() => descargarRelacionCargoMonto(filasRelacion, totalesCargos)}
               disabled={!filasRelacion.length}
               title={
                 filasRelacion.length
-                  ? 'Descargar la relación Cargo · Sucursal · Monto para la firma de Presidencia'
+                  ? 'Descargar la relación Cargo · Sucursal · Monto con el total del gasto, para la firma de Presidencia'
                   : 'Primero cargá al menos un cargo activo'
               }
             >

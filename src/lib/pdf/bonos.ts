@@ -12,7 +12,8 @@ import { ponerLogoAlPie, xTextoDelPie } from './marcaPie'
  * decisión que hoy vive sólo en la pantalla.
  *
  *  1. `relacionCargoMonto`: la lista Cargo · Sucursal · Monto que va firmada
- *     por PRESIDENCIA —lo que se paga y cuánto, en cada tienda—.
+ *     por PRESIDENCIA —lo que se paga y cuánto, en cada tienda—, con el
+ *     total del gasto de todos los cargos configurados al pie.
  *  2. `autorizacionExcepcion`: el soporte de la AUTORIZACIÓN de una persona
  *     que ocupa por excepción un cargo con bono (está apoyándose o
  *     preparándose para ocuparlo, y en la nómina figura con otro).
@@ -122,13 +123,35 @@ export function filasRelacionCargoMonto(
 }
 
 /**
+ * El TOTAL que va al pie de la relación: ocupantes y gasto proyectado de
+ * TODOS los cargos configurados —el mismo que la pantalla pinta en su fila
+ * de «Total proyectado», para que el papel y la pantalla nunca discrepan—.
+ *
+ * `null` cuando la nómina no se leyó: sin ella no hay ocupantes que contar,
+ * y el papel lo dice en vez de imprimir un gasto de cero.
+ */
+export interface TotalGastoRelacion {
+  /** Personas activas que cobran de esos cargos. */
+  ocupantes: number
+  /** Gasto nominal: ocupantes × el monto de SU sucursal, sumado. */
+  gasto: number
+}
+
+/**
  * La relación Cargo · Sucursal · Monto, lista para imprimir y firmar.
  *
  * Es el papel que pide Presidencia para autorizar la partida de bonos: tres
- * columnas y nada más —si la relación trajera huecos (excluidos, notas,
- * períodos) dejaría de ser lo que se firma y pasaría a ser un reporte.
+ * columnas y, al pie, el total del gasto. Ni excluidos, ni notas, ni
+ * períodos: si la relación trajera esos huecos dejaría de ser lo que se
+ * firma y pasaría a ser un reporte.
+ *
+ * El total es opcional —`null` sin nómina leída—: en ese caso la celda del
+ * pie dice «Sin calcular» y el renglón de abajo explica por qué.
  */
-export function buildRelacionCargoMonto(filas: readonly RelacionFila[]): jsPDF {
+export function buildRelacionCargoMonto(
+  filas: readonly RelacionFila[],
+  total: TotalGastoRelacion | null = null
+): jsPDF {
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: false })
   const ancho = pdf.internal.pageSize.getWidth()
   const alto = pdf.internal.pageSize.getHeight()
@@ -169,12 +192,34 @@ export function buildRelacionCargoMonto(filas: readonly RelacionFila[]): jsPDF {
         f.sucursal,
         { content: montoTexto(f.monto), styles: { halign: 'right' as const } }
       ]),
+      // EL TOTAL DEL GASTO: una sola vez, al pie de la ÚLTIMA hoja de la
+      // tabla (lastPage) — un pie repetido en cada hoja se leería como un
+      // subtotal por página. Sin nómina la celda dice «Sin calcular».
+      showFoot: 'lastPage',
+      foot: [
+        [
+          { content: 'TOTAL DEL GASTO PROYECTADO', styles: { fontStyle: 'bold' as const } },
+          'Todos los cargos configurados',
+          { content: total ? montoTexto(total.gasto) : 'Sin calcular', styles: { halign: 'right' as const } }
+        ]
+      ],
       startY: geo.y,
       margin: { top: MARGEN, right: MARGEN, bottom: MARGEN, left: MARGEN },
       columnStyles: { 0: { cellWidth: 76 }, 1: { cellWidth: 66 }, 2: { cellWidth: 40, halign: 'right' } }
     })
     y = ultimaY(pdf, geo.y)
     geo.y = y + 4
+    // Qué ES ese total: el techo del gasto (ocupantes × monto), no el pago
+    // final, y el mismo número que muestra la pantalla.
+    y = pintarTextoLinea(
+      pdf,
+      total
+        ? `El total es el gasto nominal de ${total.ocupantes} ocupantes, antes de prorratear con la nota: el tope, el mismo que muestra la pantalla.`
+        : 'La nómina no se leyó en esta sesión: sin ella no hay ocupantes que contar y el total queda sin calcular.',
+      geo,
+      { size: 9, gap: 6, color: [100, 116, 139] }
+    )
+    geo.y = y
   }
 
   y = pintarTituloSeccion(pdf, 'Firmas', geo)
@@ -191,9 +236,12 @@ export function buildRelacionCargoMonto(filas: readonly RelacionFila[]): jsPDF {
   return pdf
 }
 
-/** Genera y descarga la relación Cargo · Sucursal · Monto. */
-export function descargarRelacionCargoMonto(filas: readonly RelacionFila[]): void {
-  buildRelacionCargoMonto(filas).save(`relacion-cargos-montos-${hoyISO()}.pdf`)
+/** Genera y descarga la relación Cargo · Sucursal · Monto, con su total. */
+export function descargarRelacionCargoMonto(
+  filas: readonly RelacionFila[],
+  total: TotalGastoRelacion | null = null
+): void {
+  buildRelacionCargoMonto(filas, total).save(`relacion-cargos-montos-${hoyISO()}.pdf`)
 }
 
 /* --- Autorización de ocupante por excepción -------------------------------- */
