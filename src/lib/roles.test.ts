@@ -137,12 +137,12 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(datos).not.toContain('sucursalesNombres')
     // …y el gráfico «Incidencias por Sucursal» no existe más. Tampoco la
     // curva por subcategoría ni la lista de casos prioritarios: el
-    // dashboard quedó en KPIs + categorías + carga, cada fila a todo el
-    // ancho.
+    // dashboard quedó en KPIs + categorías + carga —la carga se parte en
+    // dona de prioridad y barras por especialista—.
     expect(ayuda).not.toContain('branchDistribution')
     expect(ayuda).not.toContain('Incidencias por Sucursal')
     expect(ayuda).not.toContain('Casos Prioritarios en Curso')
-    expect(ayuda).toContain('lg:col-span-12 bg-white rounded-2xl')
+    expect(ayuda).toContain('lg:col-span-12 bg-white')
     // La tabla y el detalle tampoco pintan sucursales.
     expect(ayuda).not.toContain('ticket.branch')
     expect(ayuda).not.toContain('selectedTicket.sucursalesNombres')
@@ -241,7 +241,7 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(ayuda).not.toContain('Subcategorías en el tiempo')
     expect(ayuda).not.toContain('const curvasSubcategorias')
     expect(ayuda).not.toContain('PALETA_CURVAS')
-    expect(ayuda).toContain('lg:col-span-12 bg-white rounded-2xl')
+    expect(ayuda).toContain('lg:col-span-12 bg-white')
   })
 
   it('la columna de COMENTARIOS trae el conteo en la misma consulta (no 0)', () => {

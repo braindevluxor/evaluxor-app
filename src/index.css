@@ -644,6 +644,35 @@ html.dark {
   --serie-primaria: #4f87c7;
 }
 
+/* --- Gráficos del dashboard de Métricas Dev --------------------------------
+   Los `stop` de un degradado NO toman el tono de la línea de encima: el
+   color de cada serie se pinta desde acá con la MISMA variable, así el
+   degradado sigue al tema igual que el trazo (`.dark` ya reemplaza las
+   `--serie-*`). Las clases las pone el `<linearGradient>` del tablero. */
+.g-ser-1 stop { stop-color: var(--serie-1); }
+.g-ser-2 stop { stop-color: var(--serie-2); }
+.g-ser-3 stop { stop-color: var(--serie-3); }
+.g-ser-4 stop { stop-color: var(--serie-4); }
+.g-ser-5 stop { stop-color: var(--serie-5); }
+.g-ser-6 stop { stop-color: var(--serie-6); }
+.g-ser-7 stop { stop-color: var(--serie-7); }
+.g-ser-8 stop { stop-color: var(--serie-8); }
+
+/* El MEDIDOR de tiempo: el arco se llena una vez, al montar —el único
+   movimiento del tablero—. `from` arranca en el arco vacío (264 = π × 84,
+   el largo del trazo) y `to` toma la variable que trae cada instancia con
+   su offset final. Con `prefers-reduced-motion`, el arco nace lleno. */
+@keyframes medidor-llena {
+  from { stroke-dashoffset: 264; }
+  to { stroke-dashoffset: var(--gauge-offset, 0); }
+}
+.medidor-llena {
+  animation: medidor-llena 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .medidor-llena { animation: none; }
+}
+
 /* El círculo del icono dentro de una tarjeta pastel: en claro va blanco
    semitransparente sobre el pastel, en oscuro va velo OSCURO, porque el
    pastel de oscuro es un bloque saturado con tinta oscura encima. */

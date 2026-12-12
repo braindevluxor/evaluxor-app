@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, useCallback, type FormEvent } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback, type CSSProperties, type FormEvent } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { PortalCabecera } from '../../components/PortalCabecera';
@@ -24,6 +24,7 @@ import {
 } from '../../lib/data/helpdesk';
 import { Proyectos } from './Proyectos';
 import { enRango, lunesDe, semanasEntre, etiquetaSemana } from '../../lib/helpdeskFechas';
+import { COLORES_MODULOS, HEX_CUMPLE, HEX_NO_CUMPLE, HEX_RIESGO } from '../../lib/diseno';
 import {
   agregarHito,
   alternarHito,
@@ -55,7 +56,6 @@ import {
   Inbox,
   ArrowLeft,
   TrendingUp,
-  Users,
   Flame,
   BarChart3,
   X,
@@ -66,11 +66,14 @@ import {
   Pencil,
 } from 'lucide-react';
 import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Legend,
-  Line,
-  LineChart,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -109,11 +112,27 @@ function vistaDeRutaAyuda(ruta: string): 'dashboard' | 'proyectos' | 'tickets' {
 }
 
 // ============================================================================
-// DATOS INICIALES REALISTAS DE CASOS (TICKETS)
+// COLORES DE LOS GRÁFICOS DEL TABLERO (heredados del sistema)
 // ============================================================================
 
-/** Los colores de las curvas y de la torta (6 = hasta6 series). */
-const PALETA = ['#0B2545', '#F59E0B', '#0EA5E9', '#10B981', '#8B5CF6', '#EF4444'];
+/**
+ * El ORDEN de la dona de prioridad: de la más urgente a la menos. Es el
+ * mismo `PRIORITIES` del alta, leído al revés.
+ */
+const ORDEN_PRIORIDAD = [...PRIORITIES].reverse() as PrioridadHelpdesk[];
+
+/**
+ * El tono de cada prioridad en la dona: semántico (rojo Crítica, ámbar
+ * Alta) y legible sobre los DOS fondos —los pares de umbral de `diseno.ts`
+ * pasan 3:1 en claro y en oscuro—. «Media» y «Baja» van con tokens del
+ * tema, que se recuelen solos con `.dark`.
+ */
+const COLOR_PRIORIDAD: Record<PrioridadHelpdesk, string> = {
+  'Crítica': HEX_NO_CUMPLE,
+  Alta: HEX_RIESGO,
+  Media: 'var(--color-sky-600)',
+  Baja: 'var(--color-slate-500)',
+};
 
 
 // ============================================================================
@@ -163,6 +182,107 @@ function getPriorityStyle(priority: string) {
     default:
       return 'bg-slate-100 text-slate-600 border-slate-200';
   }
+}
+
+/* --- Los gráficos del tablero ---------------------------------------------- */
+
+/**
+ * La GUÍA de los gráficos: un renglón por serie con su punto de color y su
+ * cifra. Va entera en tokens (`bg-white`, `text-slate-*`) para que el
+ * recuadro se lea igual en claro y en oscuro —el fondo lo recolorea `.dark`.
+ */
+function GuiaGrafico({
+  active,
+  payload,
+  label,
+}: {
+  active?: boolean;
+  payload?: readonly { name?: string; value?: number | string; color?: string }[];
+  label?: string;
+}) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="border border-slate-200 bg-white px-3 py-2 text-xs shadow-lg">
+      {label ? <p className="mb-1 font-bold text-slate-800">{label}</p> : null}
+      {payload.map((dato, i) => (
+        <p key={dato.name ?? i} className="flex items-center gap-2 tabular-nums">
+          <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: dato.color }} />
+          <span className="text-slate-600">{dato.name}</span>
+          <span className="ml-auto pl-3 font-black text-slate-900">{dato.value}</span>
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * EL MEDIDOR del tiempo promedio: arco semicircular contra el SLA, con la
+ * cifra gigante adentro —el momento del tablero.
+ *
+ * - El arco corre de 0 a 180 min (el techo) y la MUESTRA marca los 120 min
+ *   del SLA, para que se vea cuánto falta o cuánto se pasa de la meta.
+ * - El color es el semáforo del sistema (`diseno.ts`): verde dentro del
+ *   SLA, ámbar hasta 3 h, rojo por encima.
+ * - Al montar el arco se llena una vez (`.medidor-llena`, en `index.css`);
+ *   con `prefers-reduced-motion` nace lleno y queda quieto.
+ */
+function MedidorTiempo({ minutos }: { minutos: number }) {
+  const TECHO = 180;
+  const SLA = 120;
+  const fraccion = Math.max(0, Math.min(minutos / TECHO, 1));
+  const largo = Math.round(Math.PI * 84); // π × el radio del arco (84)
+  const color = minutos <= SLA ? HEX_CUMPLE : minutos <= TECHO ? HEX_RIESGO : HEX_NO_CUMPLE;
+  const offset = Math.round(largo * (1 - fraccion) * 100) / 100;
+  // La marca de la meta: el punto del arco que corresponde a 120 min.
+  const alfa = Math.PI * (1 - SLA / TECHO);
+  const marca = {
+    x1: 100 + 74 * Math.cos(alfa),
+    y1: 102 - 74 * Math.sin(alfa),
+    x2: 100 + 94 * Math.cos(alfa),
+    y2: 102 - 94 * Math.sin(alfa),
+  };
+  return (
+    <svg
+      viewBox="0 0 200 120"
+      className="w-full max-w-[210px]"
+      role="img"
+      aria-label={`Tiempo promedio: ${minutos} minutos. Meta del SLA: ${SLA} minutos.`}
+    >
+      <path
+        d="M 16 102 A 84 84 0 0 1 184 102"
+        fill="none"
+        stroke="var(--color-slate-200)"
+        strokeWidth={13}
+        strokeLinecap="round"
+      />
+      <path
+        d="M 16 102 A 84 84 0 0 1 184 102"
+        fill="none"
+        stroke={color}
+        strokeWidth={13}
+        strokeLinecap="round"
+        strokeDasharray={largo}
+        strokeDashoffset={offset}
+        className="medidor-llena"
+        style={{ '--gauge-offset': String(offset) } as CSSProperties}
+      />
+      <line
+        x1={marca.x1}
+        y1={marca.y1}
+        x2={marca.x2}
+        y2={marca.y2}
+        stroke="var(--color-slate-400)"
+        strokeWidth={2.5}
+        strokeLinecap="round"
+      />
+      <text x={100} y={94} textAnchor="middle" fontSize={40} fontWeight={900} letterSpacing={-1.5} className="fill-slate-900">
+        {minutos}
+      </text>
+      <text x={100} y={116} textAnchor="middle" fontSize={11} fontWeight={700} letterSpacing={1.5} className="fill-slate-500">
+        MIN
+      </text>
+    </svg>
+  );
 }
 
 function getCategoryIcon(category: string) {
@@ -495,12 +615,9 @@ export function HelpdeskPage() {
           )
         : 78;
 
-    const avgResolution =
-      avgMinutes >= 60
-        ? `${(avgMinutes / 60).toFixed(1)}h`
-        : `${avgMinutes} min`;
-
-    return { total, open, inProgress, resolved, critical, avgResolution };
+    // Los MINUTOS crudos: los pinta el MEDIDOR del dashboard (la cadena
+    // «1.3h» ya no hace falta — el número va adentro del arco).
+    return { total, open, inProgress, resolved, critical, avgMinutes };
   }, [ticketsDashboard]);
 
   // Carga de trabajo por responsable para el Dashboard
@@ -522,12 +639,26 @@ export function HelpdeskPage() {
     });
   }, [ticketsDashboard, atendedores]);
 
-  /** Los sectores de la TORTA: sólo los técnicos con AL MENOS UN activo. */
-  const cargaTorta = useMemo(
+  /** Los sectores de la DONA DE PRIORIDAD: sólo las que tienen al menos un caso. */
+  const prioridadTorta = useMemo(() => {
+    const cuenta = new Map<string, number>();
+    for (const t of ticketsDashboard) {
+      cuenta.set(t.priority, (cuenta.get(t.priority) ?? 0) + 1);
+    }
+    return ORDEN_PRIORIDAD.map((nombre) => ({ name: nombre, value: cuenta.get(nombre) ?? 0 })).filter(
+      (d) => d.value > 0
+    );
+  }, [ticketsDashboard]);
+
+  /** Las BARRAS por especialista: activos y resueltos apilados (suman el total). */
+  const barrasEspecialista = useMemo(
     () =>
-      techWorkload
-        .map((t) => ({ name: t.name, value: t.activeCount }))
-        .filter((d) => d.value > 0),
+      techWorkload.map((t) => ({
+        name: t.name,
+        activos: t.activeCount,
+        resueltos: t.resolvedCount,
+        total: t.totalAssigned,
+      })),
     [techWorkload]
   );
 
@@ -1233,74 +1364,89 @@ export function HelpdeskPage() {
         {activeView === 'dashboard' && (
           <main className="space-y-6">
             <div className="max-w-[1500px] w-full mx-auto space-y-6">
-              {/* FILA DE TARJETAS KPI */}
+              {/* FILA DE TARJETAS KPI: el MURO DE CIFRAS — la cifra gigante
+                  primero, la etiqueta en versalitas arriba y el estado en su
+                  punto de color. La tinta va con tokens del tema, así los
+                  números se leen igual en claro y en oscuro. */}
               <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-semibold text-slate-500">Total Casos</span>
-                    <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center">
-                      <BarChart3 className="w-4 h-4" />
-                    </div>
+                <div className="border border-slate-200/90 bg-white p-5 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Casos</span>
+                    <BarChart3 className="h-4 w-4 text-slate-400" />
                   </div>
-                  <p className="text-2xl font-extrabold text-slate-900">{stats.total}</p>
-                  <p className="text-[11px] text-slate-500 mt-1">Histórico registrado</p>
-                </div>
-
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-semibold text-slate-500">Abiertos</span>
-                    <div className="w-8 h-8 rounded-lg bg-primary-50 text-primary-700 flex items-center justify-center">
-                      <Inbox className="w-4 h-4" />
-                    </div>
-                  </div>
-                  <p className="text-2xl font-extrabold text-primary-700">{stats.open}</p>
-                  <p className="text-[11px] text-slate-500 mt-1">Pendientes por tomar</p>
-                </div>
-
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-semibold text-slate-500">En Progreso</span>
-                    <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
-                      <Clock className="w-4 h-4" />
-                    </div>
-                  </div>
-                  <p className="text-2xl font-extrabold text-amber-600">{stats.inProgress}</p>
-                  <p className="text-[11px] text-slate-500 mt-1">Siendo atendidos</p>
-                </div>
-
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-semibold text-slate-500">Críticos / Altos</span>
-                    <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
-                      <Flame className="w-4 h-4" />
-                    </div>
-                  </div>
-                  <p className="text-2xl font-extrabold text-rose-600">{stats.critical}</p>
-                  <p className="text-[11px] text-slate-500 mt-1">Atención urgente</p>
-                </div>
-
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-semibold text-slate-500">Resueltos</span>
-                    <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                      <CheckCircle2 className="w-4 h-4" />
-                    </div>
-                  </div>
-                  <p className="text-2xl font-extrabold text-emerald-600">{stats.resolved}</p>
-                  <p className="text-[11px] text-slate-500 mt-1">Solucionados con éxito</p>
-                </div>
-
-                <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-semibold text-slate-500">Tiempo Promedio</span>
-                    <div className="w-8 h-8 rounded-lg bg-primary-50 text-primary-700 flex items-center justify-center">
-                      <TrendingUp className="w-4 h-4" />
-                    </div>
-                  </div>
-                  <p className="text-2xl font-extrabold text-slate-900">{stats.avgResolution}</p>
-                  <p className="text-[11px] text-emerald-600 font-semibold mt-1">
-                    SLA Objetivo: &lt; 2h
+                  <p className="mt-3 text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
+                    {stats.total}
                   </p>
+                  <p className="mt-2 text-[11px] text-slate-500">Histórico en el rango</p>
+                </div>
+
+                <div className="border border-slate-200/90 bg-white p-5 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--color-sky-600)' }} />
+                      Abiertos
+                    </span>
+                    <Inbox className="h-4 w-4 text-slate-400" />
+                  </div>
+                  <p className="mt-3 text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
+                    {stats.open}
+                  </p>
+                  <p className="mt-2 text-[11px] text-slate-500">Pendientes por tomar</p>
+                </div>
+
+                <div className="border border-slate-200/90 bg-white p-5 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: HEX_RIESGO }} />
+                      En Progreso
+                    </span>
+                    <Clock className="h-4 w-4 text-slate-400" />
+                  </div>
+                  <p className="mt-3 text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
+                    {stats.inProgress}
+                  </p>
+                  <p className="mt-2 text-[11px] text-slate-500">Siendo atendidos</p>
+                </div>
+
+                <div className="border border-slate-200/90 bg-white p-5 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: HEX_NO_CUMPLE }} />
+                      Críticos / Altos
+                    </span>
+                    <Flame className="h-4 w-4 text-slate-400" />
+                  </div>
+                  <p className="mt-3 text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
+                    {stats.critical}
+                  </p>
+                  <p className="mt-2 text-[11px] text-slate-500">Atención urgente</p>
+                </div>
+
+                <div className="border border-slate-200/90 bg-white p-5 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: HEX_CUMPLE }} />
+                      Resueltos
+                    </span>
+                    <CheckCircle2 className="h-4 w-4 text-slate-400" />
+                  </div>
+                  <p className="mt-3 text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
+                    {stats.resolved}
+                  </p>
+                  <p className="mt-2 text-[11px] text-slate-500">Solucionados con éxito</p>
+                </div>
+
+                {/* El MEDIDOR: la cifra adentro del arco, con la marca del
+                    SLA. Es la única tarjeta con animación del tablero. */}
+                <div className="flex flex-col border border-slate-200/90 bg-white p-5 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Tiempo Promedio</span>
+                    <TrendingUp className="h-4 w-4 text-slate-400" />
+                  </div>
+                  <div className="mt-2 flex justify-center">
+                    <MedidorTiempo minutos={stats.avgMinutes} />
+                  </div>
+                  <p className="mt-auto pt-1 text-center text-[11px] font-bold text-green-700">Meta SLA: &lt; 2h</p>
                 </div>
               </section>
 
@@ -1309,10 +1455,12 @@ export function HelpdeskPage() {
                   lista de asignación—, así que no hace falta registrar a
                   nadie en `helpdesk_tecnico` desde la pantalla. */}
 
-              {/* ANALÍTICA: CURVAS POR CONCEPTO + LA CARGA EN TORTA.
-                  Ambas respetan el rango de fechas de arriba. */}
+              {/* LOS ÁREA POR CONCEPTO: una mancha por concepto con los casos
+                  creados en cada semana, dentro del rango de fechas. El tono
+                  sale de `COLORES_MODULOS` (las series `--serie-N` que `.dark`
+                  recolorea solo), así el gráfico se lee igual en ambos modos. */}
               <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                <div className="lg:col-span-12 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm flex flex-col justify-between">
+                <div className="lg:col-span-12 bg-white border border-slate-200/90 p-5 sm:p-6 shadow-sm flex flex-col justify-between">
                   <div>
                     <h3 className="text-base font-bold text-slate-900 mb-1">
                       Tickets por Concepto
@@ -1324,50 +1472,66 @@ export function HelpdeskPage() {
                     {curvasConceptos ? (
                       <>
                         <ResponsiveContainer width="100%" height={288}>
-                          <LineChart
+                          <AreaChart
                             data={curvasConceptos.datos}
                             margin={{ top: 8, right: 12, left: -18, bottom: 4 }}
                           >
-                            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                            {/* El degradado de cada serie: el tono lo pinta el
+                                CSS (`.g-ser-N`, en `index.css`) con la MISMA
+                                variable que la línea de encima. */}
+                            <defs>
+                              {curvasConceptos.series.map((nombre, i) => (
+                                <linearGradient
+                                  key={nombre}
+                                  id={`ayuda-ser-${i}`}
+                                  className={`g-ser-${(i % 8) + 1}`}
+                                  x1="0"
+                                  y1="0"
+                                  x2="0"
+                                  y2="1"
+                                >
+                                  <stop offset="0%" stopOpacity={0.34} />
+                                  <stop offset="100%" stopOpacity={0.03} />
+                                </linearGradient>
+                              ))}
+                            </defs>
+                            <CartesianGrid strokeDasharray="3 3" stroke="var(--color-slate-200)" vertical={false} />
                             <XAxis
                               dataKey="semana"
                               angle={-32}
                               textAnchor="end"
                               height={74}
                               interval="preserveStartEnd"
-                              tick={{ fontSize: 10, fontWeight: 600, fill: '#475569' }}
+                              tick={{ fontSize: 10, fontWeight: 600, fill: 'var(--color-slate-500)' }}
                               axisLine={false}
                               tickLine={false}
                             />
                             <YAxis
                               allowDecimals={false}
-                              tick={{ fontSize: 10, fill: '#94a3b8' }}
+                              tick={{ fontSize: 10, fill: 'var(--color-slate-400)' }}
                               axisLine={false}
                               tickLine={false}
                               width={34}
                             />
-                            <Tooltip
-                              cursor={{ stroke: '#facc15', strokeWidth: 2 }}
-                              contentStyle={{
-                                borderRadius: 12,
-                                border: '1px solid #e2e8f0',
-                                fontSize: 12,
-                              }}
+                            <Tooltip content={<GuiaGrafico />} cursor={{ stroke: 'var(--color-slate-400)', strokeWidth: 1.5 }} />
+                            <Legend
+                              formatter={(nombre) => <span className="font-semibold text-slate-600">{nombre}</span>}
+                              wrapperStyle={{ fontSize: 12 }}
                             />
-                            <Legend wrapperStyle={{ fontSize: 12, fontWeight: 700 }} />
                             {curvasConceptos.series.map((nombre, i) => (
-                              <Line
+                              <Area
                                 key={nombre}
                                 type="monotone"
                                 dataKey={nombre}
                                 name={nombre}
-                                stroke={PALETA[i % PALETA.length]}
-                                strokeWidth={3}
-                                dot={{ r: 3, strokeWidth: 2 }}
-                                activeDot={{ r: 6 }}
+                                stroke={COLORES_MODULOS[i % COLORES_MODULOS.length]}
+                                strokeWidth={2.5}
+                                fill={`url(#ayuda-ser-${i})`}
+                                dot={false}
+                                activeDot={{ r: 5 }}
                               />
                             ))}
-                          </LineChart>
+                          </AreaChart>
                         </ResponsiveContainer>
                         <p className="text-[11px] text-slate-500 mt-2">
                           {curvasConceptos.restantes.length
@@ -1380,7 +1544,7 @@ export function HelpdeskPage() {
                         </p>
                       </>
                     ) : (
-                      <div className="h-[288px] flex flex-col items-center justify-center gap-2 text-center rounded-xl border border-dashed border-slate-300 bg-slate-50/60">
+                      <div className="h-[288px] flex flex-col items-center justify-center gap-2 text-center border border-dashed border-slate-300 bg-slate-50/60">
                         <Inbox className="w-7 h-7 text-slate-300" />
                         <p className="text-xs font-semibold text-slate-500">
                           Sin casos en el rango elegido
@@ -1394,100 +1558,122 @@ export function HelpdeskPage() {
                 </div>
               </section>
 
-              {/* FILA INFERIOR: LA CARGA DE TRABAJO — EN TORTA, con la
-                  lista al lado (la lista de casos prioritarios se quitó). */}
+              {/* FILA DE ANÁLISIS: la DONA DE PRIORIDAD con la cifra al
+                  centro y las BARRAS por especialista. Debajo, el equipo en
+                  chips con sus conteos. Todo lee el mismo rango de fechas. */}
               <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                <div className="lg:col-span-12 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm">
-                  <div className="flex items-center justify-between mb-4">
-                    <div>
-                      <h3 className="text-base font-bold text-slate-900">
-                        Carga por Especialista TI
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        Tickets activos asignados actualmente
-                      </p>
-                    </div>
-                    <Users className="w-5 h-5 text-primary-700" />
+                <div className="lg:col-span-5 bg-white border border-slate-200/90 p-5 sm:p-6 shadow-sm">
+                  <div className="mb-4">
+                    <h3 className="text-base font-bold text-slate-900">Prioridad</h3>
+                    <p className="text-xs text-slate-500">Reparto de los casos del rango</p>
                   </div>
-
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-center">
-                    {/* LA TORTA: quién concentra la carga activa. Sólo los
-                        técnicos con AL MENOS UN activo abran sector —
-                        quien no tiene, no rueda en la torta. */}
-                    <div className="h-[300px]">
-                      {cargaTorta.length > 0 ? (
-                        <ResponsiveContainer width="100%" height="100%">
-                          <PieChart>
-                            <Pie
-                              data={cargaTorta}
-                              dataKey="value"
-                              nameKey="name"
-                              innerRadius={62}
-                              outerRadius={108}
-                              paddingAngle={2}
-                              label={({ name, percent }) =>
-                                `${name} ${Math.round((percent ?? 0) * 100)}%`
-                              }
-                            >
-                              {cargaTorta.map((_, i) => (
-                                <Cell key={i} fill={PALETA[i % PALETA.length]} />
-                              ))}
-                            </Pie>
-                            <Tooltip formatter={(value) => `${value} activos`} />
-                            <Legend wrapperStyle={{ fontSize: 12, fontWeight: 700 }} />
-                          </PieChart>
-                        </ResponsiveContainer>
-                      ) : (
-                        <div className="h-full flex flex-col items-center justify-center gap-2 text-center rounded-xl border border-dashed border-slate-300 bg-slate-50/60">
-                          <Inbox className="w-7 h-7 text-slate-300" />
-                          <p className="text-xs font-semibold text-slate-500">
-                            Sin casos activos asignados
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            Asigná casos desde la tabla de Casos.
-                          </p>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* LA LISTA, al lado: activos y resueltos de cada uno. */}
-                    <div className="space-y-3">
-                      {techWorkload.map((tech) => (
-                        <div
-                          key={tech.id}
-                          className="p-3.5 rounded-xl border border-slate-200/80 bg-slate-50/50 flex items-center justify-between gap-3"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div
-                              className={`w-10 h-10 rounded-xl ${tech.color} text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-sm`}
-                            >
-                              {tech.avatar}
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                                {tech.name}
-                              </p>
-                              <p className="text-[11px] text-slate-500 truncate">{tech.role}</p>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <div className="text-right">
-                              <span className="block text-xs font-extrabold text-primary-700">
-                                {tech.activeCount} activos
+                  {prioridadTorta.length ? (
+                    <div className="relative h-[290px]">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie
+                            data={prioridadTorta}
+                            dataKey="value"
+                            nameKey="name"
+                            innerRadius="64%"
+                            outerRadius="90%"
+                            paddingAngle={2}
+                          >
+                            {prioridadTorta.map((d) => (
+                              <Cell key={d.name} fill={COLOR_PRIORIDAD[d.name]} />
+                            ))}
+                          </Pie>
+                          <Tooltip content={<GuiaGrafico />} />
+                          <Legend
+                            formatter={(nombre, entrada) => (
+                              <span className="font-semibold text-slate-600">
+                                {nombre} · {(entrada.payload as { value?: number } | undefined)?.value ?? 0}
                               </span>
-                              <span className="block text-[10px] text-emerald-600 font-semibold">
-                                {tech.resolvedCount} resueltos
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
+                            )}
+                            wrapperStyle={{ fontSize: 12 }}
+                          />
+                        </PieChart>
+                      </ResponsiveContainer>
+                      {/* LA CIFRA AL CENTRO: el total de los casos del rango.
+                          El `pb-6` compensa la leyenda, que resta alto
+                          debajo de la dona dentro del mismo SVG. */}
+                      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pb-6">
+                        <span className="text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
+                          {stats.total}
+                        </span>
+                        <span className="mt-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          casos
+                        </span>
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="h-[290px] flex flex-col items-center justify-center gap-2 text-center border border-dashed border-slate-300 bg-slate-50/60">
+                      <Inbox className="w-7 h-7 text-slate-300" />
+                      <p className="text-xs font-semibold text-slate-500">Sin casos en el rango elegido</p>
+                      <p className="text-[11px] text-slate-400">Ampliá el «desde / hasta» de arriba o creá casos.</p>
+                    </div>
+                  )}
                 </div>
 
+                {/* LAS BARRAS: quién carga con qué. Abajo se apila lo resuelto
+                    y arriba lo activo —la barra entera es SU total. */}
+                <div className="lg:col-span-7 bg-white border border-slate-200/90 p-5 sm:p-6 shadow-sm">
+                  <div className="mb-4">
+                    <h3 className="text-base font-bold text-slate-900">Carga por especialista</h3>
+                    <p className="text-xs text-slate-500">Casos asignados por persona — activos y resueltos apilados</p>
+                  </div>
+                  {barrasEspecialista.length ? (
+                    <div className="h-[290px]">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={barrasEspecialista} margin={{ top: 20, right: 8, left: -18, bottom: 4 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="var(--color-slate-200)" vertical={false} />
+                          <XAxis
+                            dataKey="name"
+                            tick={{ fontSize: 11, fill: 'var(--color-slate-500)' }}
+                            axisLine={false}
+                            tickLine={false}
+                            interval={0}
+                          />
+                          <YAxis
+                            allowDecimals={false}
+                            tick={{ fontSize: 10, fill: 'var(--color-slate-400)' }}
+                            axisLine={false}
+                            tickLine={false}
+                            width={34}
+                          />
+                          <Tooltip content={<GuiaGrafico />} cursor={{ fill: 'var(--color-slate-100)' }} />
+                          <Legend
+                            formatter={(nombre) => <span className="font-semibold text-slate-600">{nombre}</span>}
+                            wrapperStyle={{ fontSize: 12 }}
+                          />
+                          <Bar dataKey="resueltos" name="Resueltos" stackId="carga" fill={HEX_CUMPLE} barSize={46} />
+                          <Bar
+                            dataKey="activos"
+                            name="Activos"
+                            stackId="carga"
+                            fill="var(--serie-primaria)"
+                            barSize={46}
+                            radius={[6, 6, 0, 0]}
+                          >
+                            <LabelList
+                              dataKey="total"
+                              position="top"
+                              style={{ fill: 'var(--color-slate-600)', fontSize: 11, fontWeight: 700 }}
+                            />
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  ) : (
+                    <div className="h-[290px] flex flex-col items-center justify-center gap-2 text-center border border-dashed border-slate-300 bg-slate-50/60">
+                      <Inbox className="w-7 h-7 text-slate-300" />
+                      <p className="text-xs font-semibold text-slate-500">Sin Devs cargados todavía</p>
+                      <p className="text-[11px] text-slate-400">La lista de asignación sale de los usuarios DEVELOPER.</p>
+                    </div>
+                  )}
+                </div>
               </section>
+
             </div>
           </main>
         )}
