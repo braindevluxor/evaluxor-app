@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, useCallback, type CSSProperties, type FormEvent } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback, type FormEvent } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { PortalCabecera } from '../../components/PortalCabecera';
@@ -20,10 +20,15 @@ import {
   listarEstadosHelpdesk,
   listarCategoriasHelpdesk,
   crearCategoriaHelpdesk,
+  actualizarCategoriaHelpdesk,
+  borrarCategoriaHelpdesk,
+  actualizarEstadoHelpdesk,
+  borrarEstadoHelpdesk,
   crearEstadoHelpdesk
 } from '../../lib/data/helpdesk';
+import { Modal, Confirmar } from '../../components/ui';
 import { Proyectos } from './Proyectos';
-import { enRango, lunesDe, semanasEntre, etiquetaSemana } from '../../lib/helpdeskFechas';
+import { enRango } from '../../lib/helpdeskFechas';
 import { COLORES_MODULOS, HEX_CUMPLE, HEX_NO_CUMPLE, HEX_RIESGO } from '../../lib/diseno';
 import {
   agregarHito,
@@ -55,7 +60,6 @@ import {
   Lock,
   Inbox,
   ArrowLeft,
-  TrendingUp,
   Flame,
   BarChart3,
   X,
@@ -184,6 +188,20 @@ function getPriorityStyle(priority: string) {
   }
 }
 
+/**
+ * El mensaje de un error de Supabase: NO es una instancia de `Error`, es un
+ * objeto `{ message, code, hint }` — sin esto el aviso diría «[object
+ * Object]» justo cuando más se necesita (un nombre duplicado, un caso en
+ * uso).
+ */
+function mensajeError(e: unknown, porDefecto: string): string {
+  if (e instanceof Error) return e.message;
+  if (e && typeof e === 'object' && typeof (e as { message?: unknown }).message === 'string') {
+    return (e as { message: string }).message;
+  }
+  return porDefecto;
+}
+
 /* --- Los gráficos del tablero ---------------------------------------------- */
 
 /**
@@ -212,94 +230,6 @@ function GuiaGrafico({
         </p>
       ))}
     </div>
-  );
-}
-
-/**
- * EL MEDIDOR del tiempo promedio: arco semicircular contra el SLA, con la
- * cifra gigante adentro —el momento del tablero.
- *
- * - El arco corre de 0 a 180 min (el techo) y la MUESTRA marca los 120 min
- *   del SLA, para que se vea cuánto falta o cuánto se pasa de la meta.
- * - El color es el semáforo del sistema (`diseno.ts`): verde dentro del
- *   SLA, ámbar hasta 3 h, rojo por encima.
- * - Al montar el arco se llena una vez (`.medidor-llena`, en `index.css`);
- *   con `prefers-reduced-motion` nace lleno y queda quieto.
- */
-function MedidorTiempo({ minutos }: { minutos: number | null }) {
-  const TECHO = 180;
-  const SLA = 120;
-  // `null` = no hay resueltos en el rango: arco apagado y cifra «—», sin
-  // inventar un valor que el operador leería como dato real.
-  const fraccion = minutos === null ? 0 : Math.max(0, Math.min(minutos / TECHO, 1));
-  const largo = Math.round(Math.PI * 84); // π × el radio del arco (84)
-  const color =
-    minutos === null
-      ? 'var(--color-slate-300)'
-      : minutos <= SLA
-        ? HEX_CUMPLE
-        : minutos <= TECHO
-          ? HEX_RIESGO
-          : HEX_NO_CUMPLE;
-  const offset = Math.round(largo * (1 - fraccion) * 100) / 100;
-  // La marca de la meta: el punto del arco que corresponde a 120 min.
-  const alfa = Math.PI * (1 - SLA / TECHO);
-  const marca = {
-    x1: 100 + 74 * Math.cos(alfa),
-    y1: 102 - 74 * Math.sin(alfa),
-    x2: 100 + 94 * Math.cos(alfa),
-    y2: 102 - 94 * Math.sin(alfa),
-  };
-  return (
-    <svg
-      viewBox="0 0 200 120"
-      className="w-full max-w-[210px]"
-      role="img"
-      aria-label={
-        minutos === null
-          ? `Sin resueltos en el rango. Meta del SLA: ${SLA} minutos.`
-          : `Tiempo promedio: ${minutos} minutos. Meta del SLA: ${SLA} minutos.`
-      }
-    >
-      <path
-        d="M 16 102 A 84 84 0 0 1 184 102"
-        fill="none"
-        stroke="var(--color-slate-200)"
-        strokeWidth={13}
-        strokeLinecap="round"
-      />
-      <path
-        d="M 16 102 A 84 84 0 0 1 184 102"
-        fill="none"
-        stroke={color}
-        strokeWidth={13}
-        strokeLinecap="round"
-        strokeDasharray={largo}
-        strokeDashoffset={offset}
-        className="medidor-llena"
-        style={{ '--gauge-offset': String(offset) } as CSSProperties}
-      />
-      <line
-        x1={marca.x1}
-        y1={marca.y1}
-        x2={marca.x2}
-        y2={marca.y2}
-        stroke="var(--color-slate-500)"
-        strokeWidth={2.5}
-        strokeLinecap="round"
-      />
-      {/* LA META EN EL ARCO: la marca de los 120 min era código mudo —el
-          cumplimiento se leía sólo por color—; ahora lleva su etiqueta. */}
-      <text x={152} y={14} textAnchor="middle" fontSize={10} fontWeight={700} className="fill-slate-500">
-        2h
-      </text>
-      <text x={100} y={94} textAnchor="middle" fontSize={40} fontWeight={900} letterSpacing={-1.5} className="fill-slate-900">
-        {minutos ?? '—'}
-      </text>
-      <text x={100} y={116} textAnchor="middle" fontSize={11} fontWeight={700} letterSpacing={1.5} className="fill-slate-500">
-        MIN
-      </text>
-    </svg>
   );
 }
 
@@ -390,6 +320,13 @@ export function HelpdeskPage() {
   const [newCategory, setNewCategory] = useState('');
   /** El texto del atajo «…o crear un concepto nuevo» del alta. */
   const [conceptoNuevo, setConceptoNuevo] = useState('');
+  // EL EDITOR DE CATÁLOGOS: se abre desde el sitio propio de cada uno —
+  // el campo de Conceptos del alta y el selector de Estado del detalle.
+  // El borrador guarda lo tecleado por renglón, para poder guardar sólo
+  // el que cambió.
+  const [catalogoEditando, setCatalogoEditando] = useState<'conceptos' | 'estados' | null>(null);
+  const [borradorCatalogo, setBorradorCatalogo] = useState<Record<string, string>>({});
+  const [borrandoFila, setBorrandoFila] = useState<CatalogoHelpdesk | null>(null);
   /** El «Otro…» del selector de estado: el campo para crear uno nuevo. */
   const [mostrarEstadoNuevo, setMostrarEstadoNuevo] = useState(false);
   const [estadoNuevo, setEstadoNuevo] = useState('');
@@ -445,8 +382,12 @@ export function HelpdeskPage() {
   const aplicarCatalogos = (est: CatalogoHelpdesk[], cat: CatalogoHelpdesk[]) => {
     setEstadosCatalogo(est);
     setConceptosCatalogo(cat);
-    // El primer concepto queda elegido en el alta si todavía no hay uno.
-    setNewCategory((actual) => actual || cat[0]?.nombre || '');
+    // El primer concepto queda elegido en el alta si todavía no hay uno —
+    // y si el que estaba elegido se borró o renombró, vuelve a caer en uno
+    // que EXISTE: un valor que no está en el selector no se puede elegir.
+    setNewCategory((actual) =>
+      actual && cat.some((c) => c.nombre === actual) ? actual : cat[0]?.nombre || ''
+    );
   };
 
   /** Lo que llama el modal de gestión después de crear o borrar algo. */
@@ -475,6 +416,80 @@ export function HelpdeskPage() {
       showToast(`Concepto «${nombre}» creado y elegido.`);
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'No se pudo crear el concepto.');
+    }
+  };
+
+  /**
+   * EL EDITOR DE CATÁLOGOS — renombrar y borrar, desde el MISMO sitio
+   * donde se crean (el campo del alta para los conceptos, el selector de
+   * estado del detalle para los estados), sin volver al modal de gestión
+   * que se quitó de la vista.
+   *
+   * Renombrar arrastra el nombre a los casos que lo traen (el caso guarda
+   * el nombre y no el id), así que la lista local se pinta al vuelo en vez
+   * de recargar los casos.
+   */
+  const filasCatalogo =
+    catalogoEditando === 'conceptos'
+      ? conceptosCatalogo
+      : catalogoEditando === 'estados'
+        ? estadosCatalogo
+        : [];
+
+  const abrirCatalogo = (catalogo: 'conceptos' | 'estados') => {
+    setBorradorCatalogo({});
+    setCatalogoEditando(catalogo);
+  };
+
+  const guardarFilaCatalogo = async (fila: CatalogoHelpdesk) => {
+    if (!catalogoEditando) return;
+    const esConcepto = catalogoEditando === 'conceptos';
+    const nuevo = (borradorCatalogo[fila.id] ?? fila.nombre).trim();
+    if (!nuevo || nuevo === fila.nombre) return;
+    try {
+      if (esConcepto) await actualizarCategoriaHelpdesk(fila.id, nuevo);
+      else await actualizarEstadoHelpdesk(fila.id, nuevo);
+
+      // Los casos guardan el NOMBRE: la fila local sigue el cambio al vuelo.
+      if (esConcepto) {
+        setTickets((ts) =>
+          ts.map((t) => (t.category === fila.nombre ? { ...t, category: nuevo } : t))
+        );
+        // La selección del alta, si apuntaba al nombre viejo.
+        setNewCategory((actual) => (actual === fila.nombre ? nuevo : actual));
+      } else {
+        setTickets((ts) => ts.map((t) => (t.status === fila.nombre ? { ...t, status: nuevo } : t)));
+        // …y el filtro de la lista, si apuntaba al viejo.
+        setStatusFilter((f) => (f === fila.nombre ? 'Todos' : f));
+      }
+
+      setBorradorCatalogo((b) => {
+        const sinEsta = { ...b };
+        delete sinEsta[fila.id];
+        return sinEsta;
+      });
+      await recargarCatalogos();
+      showToast(`${esConcepto ? 'Concepto' : 'Estado'} renombrado a «${nuevo}».`);
+    } catch (e) {
+      showToast(
+        mensajeError(e, `No se pudo renombrar ${esConcepto ? 'el concepto' : 'el estado'}.`)
+      );
+    }
+  };
+
+  const borrarFilaCatalogo = async (fila: CatalogoHelpdesk) => {
+    const esConcepto = catalogoEditando === 'conceptos';
+    setBorrandoFila(null);
+    try {
+      if (esConcepto) await borrarCategoriaHelpdesk(fila.id);
+      else await borrarEstadoHelpdesk(fila.id);
+      // Si el filtro de la lista estaba parado en ese estado, se limpia:
+      // un estado que ya no existe no se puede seguir eligiendo.
+      if (!esConcepto) setStatusFilter((f) => (f === fila.nombre ? 'Todos' : f));
+      await recargarCatalogos();
+      showToast(`${esConcepto ? 'Concepto' : 'Estado'} «${fila.nombre}» borrado.`);
+    } catch (e) {
+      showToast(mensajeError(e, `No se pudo borrar ${esConcepto ? 'el concepto' : 'el estado'}.`));
     }
   };
 
@@ -622,23 +637,7 @@ export function HelpdeskPage() {
         t.status !== 'Cerrado'
     ).length;
 
-    const resolvedWithTime = ticketsDashboard.filter(
-      (t) => typeof t.resolutionMinutes === 'number' && t.resolutionMinutes > 0
-    );
-    // SIN DATOS = `null`, nunca un número inventado: el MEDIDOR muestra «—»
-    // y su pie lo dice, en vez de presentar un «78 min» fabricado como si
-    // fuera métrica verificable (principio 4: cifras verificables).
-    const avgMinutes =
-      resolvedWithTime.length > 0
-        ? Math.round(
-            resolvedWithTime.reduce((acc, item) => acc + (item.resolutionMinutes ?? 0), 0) /
-              resolvedWithTime.length
-          )
-        : null;
-
-    // Los MINUTOS crudos: los pinta el MEDIDOR del dashboard (la cadena
-    // «1.3h» ya no hace falta — el número va adentro del arco).
-    return { total, open, inProgress, resolved, critical, avgMinutes };
+    return { total, open, inProgress, resolved, critical };
   }, [ticketsDashboard]);
 
   // El RANGO ACTIVO en texto corto para el pie del rail del dashboard:
@@ -649,21 +648,27 @@ export function HelpdeskPage() {
       ? `${filtroDesde ? filtroDesde.split('-').reverse().join('/') : '…'} – ${filtroHasta ? filtroHasta.split('-').reverse().join('/') : '…'}`
       : 'Histórico completo';
 
-  // Carga de trabajo por responsable para el Dashboard
-  const techWorkload = useMemo(() => {
-    return atendedores.map((tech) => {
-      const assigned = ticketsDashboard.filter((t) => t.assignedTo === tech.id);
-      const activeCount = assigned.filter(
+  /**
+   * TICKETS POR DESARROLLADOR: en cuántos casos del rango está configurado
+   * CADA Dev. Manda la LISTA del caso (`devsAsignados`), no el responsable:
+   * un caso con DOS Devs suma en los DOS, con uno sólo suma en ese, y el
+   * responsable siempre cierra dentro de la lista (lo exige la base), así
+   * que no hace falta contarlo aparte.
+   */
+  const cargaPorDev = useMemo(() => {
+    return atendedores.map((dev) => {
+      const suyos = ticketsDashboard.filter((t) => (t.devsAsignados ?? []).includes(dev.id));
+      const activeCount = suyos.filter(
         (t) => t.status === 'Abierto' || t.status === 'En Progreso'
       ).length;
-      const resolvedCount = assigned.filter(
+      const resolvedCount = suyos.filter(
         (t) => t.status === 'Resuelto' || t.status === 'Cerrado'
       ).length;
       return {
-        ...tech,
+        ...dev,
         activeCount,
         resolvedCount,
-        totalAssigned: assigned.length,
+        totalAssigned: suyos.length,
       };
     });
   }, [ticketsDashboard, atendedores]);
@@ -679,68 +684,45 @@ export function HelpdeskPage() {
     );
   }, [ticketsDashboard]);
 
-  /** Las BARRAS por especialista: activos y resueltos apilados (suman el total). */
-  const barrasEspecialista = useMemo(
+  /** Las BARRAS por desarrollador: activos y resueltos apilados (suman el total). */
+  const barrasDesarrollador = useMemo(
     () =>
-      techWorkload.map((t) => ({
+      cargaPorDev.map((t) => ({
         name: t.name,
         activos: t.activeCount,
         resueltos: t.resolvedCount,
         total: t.totalAssigned,
       })),
-    [techWorkload]
+    [cargaPorDev]
   );
 
   /**
-   * LAS CURVAS POR CONCEPTO: una línea por concepto con los casos creados
-   * en cada SEMANA dentro del rango elegido.
+   * EL PICO POR CONCEPTO — **esto NO es una serie de tiempo**. Cada
+   * concepto es un PUNTO en el eje X y su altura es la cantidad de casos
+   * de ese concepto dentro del rango elegido: es un gráfico de barras
+   * dibujado con curva, no una línea de tiempo.
    *
-   * - El eje X sale del rango (si está vacío, del primer al último caso)
-   *     y avanza de LUNES en LUNES.
-   * - Se muestran los6 conceptos con más casos: con todos, la gráfica
-   *   queda ilegible — los que quedan fuera se listan debajo.
-   * - Los casos sin concepto no suman curva.
+   * - Van TODOS los conceptos con al menos un caso, de mayor a menor:
+   *     la curva se lee como un ranking de conceptos.
+   * - Los casos sin concepto no suman pico.
    */
   const curvasConceptos = useMemo(() => {
     const delRango = ticketsDashboard.filter((t) => t.category);
     if (!delRango.length) return null;
 
-    const fechas = delRango.map((t) => t.creadoIso).sort();
-    const semanas = semanasEntre(
-      filtroDesde || fechas[0].slice(0, 10),
-      filtroHasta || fechas[fechas.length - 1].slice(0, 10)
-    );
-    if (!semanas.length) return null;
-
-    // Los conceptos de mayor a menor, para quedarse con las6.
-    const porTotal = new Map<string, number>();
+    const conteo = new Map<string, number>();
     for (const t of delRango) {
-      porTotal.set(t.category, (porTotal.get(t.category) ?? 0) + 1);
-    }
-    const orden = [...porTotal.entries()].sort((a, b) => b[1] - a[1]);
-    const elegidas = orden.slice(0, 6).map(([nombre]) => nombre);
-    const restantes = orden.slice(6).map(([nombre]) => nombre);
-
-    const conteo = new Map<string, Map<string, number>>();
-    for (const t of delRango) {
-      if (!elegidas.includes(t.category)) continue;
-      const porSemana = conteo.get(t.category) ?? new Map<string, number>();
-      // La SEMANA del caso: el lunes al que cae su fecha.
-      const clave = lunesDe(t.creadoIso.slice(0, 10));
-      porSemana.set(clave, (porSemana.get(clave) ?? 0) + 1);
-      conteo.set(t.category, porSemana);
+      conteo.set(t.category, (conteo.get(t.category) ?? 0) + 1);
     }
 
-    const datos = semanas.map((semana) => {
-      const fila: Record<string, number | string> = { semana: etiquetaSemana(semana) };
-      for (const nombre of elegidas) {
-        fila[nombre] = conteo.get(nombre)?.get(semana) ?? 0;
-      }
-      return fila;
-    });
+    const datos = [...conteo.entries()]
+      // De mayor a menor (y, a igualdad, alfabético) para que el orden
+      // no salte de una corrida a otra.
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'es'))
+      .map(([concepto, tickets]) => ({ concepto, tickets }));
 
-    return { datos, series: elegidas, restantes };
-  }, [ticketsDashboard, filtroDesde, filtroHasta]);
+    return { datos };
+  }, [ticketsDashboard]);
 
   // ==========================================================================
   // ACCIONES DE NAVEGACIÓN Y GESTIÓN DE CASOS
@@ -1403,132 +1385,132 @@ export function HelpdeskPage() {
                 (teléfono/tablet) sigue siendo la pila de siempre, con su
                 scroll natural. */}
             <div className="max-w-[1500px] w-full mx-auto flex flex-col gap-3 lg:h-[calc(100vh-7rem)] lg:min-h-0 lg:flex-row lg:overflow-hidden">
-              {/* RAIL DE CIFRAS: las seis fichas de la fila de arriba, una
-                  bajo otra. La cifra viaja a la DERECHA de cada ficha, junto
-                  a su icono, para que el rail quede angosto (w-56) y las seis
+              {/* RAIL DE CIFRAS: las cinco fichas de la fila de arriba,
+                  una bajo otra. La cifra viaja a la DERECHA de cada ficha,
+                  junto a su icono, para que el rail quede angosto (w-56) y
                   entren en el alto sin scroll; a la izquierda quedan la
                   etiqueta en versalitas, su bajada y el punto de color. La
                   tinta va con tokens del tema, así los números se leen igual
                   en claro y en oscuro. */}
-              {/* Sin `justify-between`: las fichas van JUNTAS con su gap de
-                  12px y el sobrante de alto queda vacío abajo del rail —
-                  estirarlas era el hueco grande que separaba los contenedores. */}
+              {/* LAS FICHAS LLENAN EL ALTO: cada una lleva `lg:flex-1`,
+                  así el rail cubre la altura entera del tablero y no queda
+                  un hueco muerto abajo. Si el viewport no da abasto, el
+                  mínimo de contenido manda y aparece el scroll del propio
+                  rail. */}
               <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:min-h-0 lg:w-56 lg:shrink-0 lg:flex-col lg:overflow-y-auto">
-                {/* LA CIFRA PRIMERO: en cada ficha el número entra por la
-                    izquierda a todo el tamaño y la etiqueta con su bajada
-                    queda a la derecha —el ojo aterriza en el dato, que es la
-                    tesis del muro de cifras. El Total va un paso arriba
-                    (text-5xl) para tener pico; el icono cierra a la derecha
-                    como sello. */}
-                <div className="border border-slate-200/90 bg-white px-4 py-3 shadow-sm">
-                  <div className="flex items-center gap-3">
-                    <p className="shrink-0 text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
-                      {stats.total}
-                    </p>
-                    <div className="min-w-0 flex-1">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Casos</span>
-                      <p className="mt-0.5 text-[11px] leading-tight text-slate-500">Histórico en el rango</p>
+                {/* LA FICHA DE ARRIBA PARA ABAJO: la etiqueta con su bajada
+                    pegadas arriba, la CIFRA centrada en el resto de la
+                    ficha y el ICONO de cada una grande, al centro y en un
+                    gris sólido que se confunde con el fondo —la marca de
+                    agua por detrás del número—. Las cinco cifras van con
+                    el MISMO cuerpo (text-5xl), sin pico para el Total. */}
+                <div className="relative flex flex-col overflow-hidden border border-slate-200/90 bg-white px-4 py-3 shadow-sm lg:flex-1">
+                  {/* LA MARCA DE AGUA: el icono de la ficha, grande y al
+                      centro, por detrás de la cifra. Va en un GRIS SÓLIDO
+                      del tono del borde (no con transparencia: en un
+                      vector, los trazos que se pisan se oscurecen solos
+                      y las juntas se ven). */}
+                  <BarChart3
+                    aria-hidden="true"
+                    strokeWidth={1.25}
+                    className="pointer-events-none absolute left-1/2 top-1/2 h-28 w-28 -translate-x-1/2 -translate-y-1/2 text-slate-300"
+                  />
+                  <div className="relative flex min-h-0 flex-1 flex-col">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Casos</span>
+                    <p className="mt-0.5 text-[11px] leading-tight text-slate-500">Histórico en el rango</p>
+                    {/* LA CIFRA, centrada en lo que queda de ficha. */}
+                    <div className="flex flex-1 items-center justify-center py-2">
+                      <p className="text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
+                        {stats.total}
+                      </p>
                     </div>
-                    <BarChart3 className="h-4 w-4 shrink-0 text-slate-400" />
                   </div>
                 </div>
 
-                <div className="border border-slate-200/90 bg-white px-4 py-3 shadow-sm">
-                  <div className="flex items-center gap-3">
-                    <p className="shrink-0 text-4xl font-black leading-none tracking-tight tabular-nums text-slate-900">
-                      {stats.open}
-                    </p>
-                    <div className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                        <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--color-sky-600)' }} />
-                        Abiertos
-                      </span>
-                      <p className="mt-0.5 text-[11px] leading-tight text-slate-500">Pendientes por tomar</p>
+                <div className="relative flex flex-col overflow-hidden border border-slate-200/90 bg-white px-4 py-3 shadow-sm lg:flex-1">
+                  <Inbox
+                    aria-hidden="true"
+                    strokeWidth={1.25}
+                    className="pointer-events-none absolute left-1/2 top-1/2 h-28 w-28 -translate-x-1/2 -translate-y-1/2 text-slate-300"
+                  />
+                  <div className="relative flex min-h-0 flex-1 flex-col">
+                    <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--color-sky-600)' }} />
+                      Abiertos
+                    </span>
+                    <p className="mt-0.5 text-[11px] leading-tight text-slate-500">Pendientes por tomar</p>
+                    <div className="flex flex-1 items-center justify-center py-2">
+                      <p className="text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
+                        {stats.open}
+                      </p>
                     </div>
-                    <Inbox className="h-4 w-4 shrink-0 text-slate-400" />
                   </div>
                 </div>
 
-                <div className="border border-slate-200/90 bg-white px-4 py-3 shadow-sm">
-                  <div className="flex items-center gap-3">
-                    <p className="shrink-0 text-4xl font-black leading-none tracking-tight tabular-nums text-slate-900">
-                      {stats.inProgress}
-                    </p>
-                    <div className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                        <span className="h-1.5 w-1.5 rounded-full" style={{ background: HEX_RIESGO }} />
-                        En Progreso
-                      </span>
-                      <p className="mt-0.5 text-[11px] leading-tight text-slate-500">Siendo atendidos</p>
+                <div className="relative flex flex-col overflow-hidden border border-slate-200/90 bg-white px-4 py-3 shadow-sm lg:flex-1">
+                  <Clock
+                    aria-hidden="true"
+                    strokeWidth={1.25}
+                    className="pointer-events-none absolute left-1/2 top-1/2 h-28 w-28 -translate-x-1/2 -translate-y-1/2 text-slate-300"
+                  />
+                  <div className="relative flex min-h-0 flex-1 flex-col">
+                    <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: HEX_RIESGO }} />
+                      En Progreso
+                    </span>
+                    <p className="mt-0.5 text-[11px] leading-tight text-slate-500">Siendo atendidos</p>
+                    <div className="flex flex-1 items-center justify-center py-2">
+                      <p className="text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
+                        {stats.inProgress}
+                      </p>
                     </div>
-                    <Clock className="h-4 w-4 shrink-0 text-slate-400" />
                   </div>
                 </div>
 
-                <div className="border border-slate-200/90 bg-white px-4 py-3 shadow-sm">
-                  <div className="flex items-center gap-3">
-                    <p className="shrink-0 text-4xl font-black leading-none tracking-tight tabular-nums text-slate-900">
-                      {stats.critical}
-                    </p>
-                    <div className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                        <span className="h-1.5 w-1.5 rounded-full" style={{ background: HEX_NO_CUMPLE }} />
-                        Críticos / Altos
-                      </span>
-                      <p className="mt-0.5 text-[11px] leading-tight text-slate-500">Atención urgente</p>
+                <div className="relative flex flex-col overflow-hidden border border-slate-200/90 bg-white px-4 py-3 shadow-sm lg:flex-1">
+                  <Flame
+                    aria-hidden="true"
+                    strokeWidth={1.25}
+                    className="pointer-events-none absolute left-1/2 top-1/2 h-28 w-28 -translate-x-1/2 -translate-y-1/2 text-slate-300"
+                  />
+                  <div className="relative flex min-h-0 flex-1 flex-col">
+                    <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: HEX_NO_CUMPLE }} />
+                      Críticos / Altos
+                    </span>
+                    <p className="mt-0.5 text-[11px] leading-tight text-slate-500">Atención urgente</p>
+                    <div className="flex flex-1 items-center justify-center py-2">
+                      <p className="text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
+                        {stats.critical}
+                      </p>
                     </div>
-                    <Flame className="h-4 w-4 shrink-0 text-slate-400" />
                   </div>
                 </div>
 
-                <div className="border border-slate-200/90 bg-white px-4 py-3 shadow-sm">
-                  <div className="flex items-center gap-3">
-                    <p className="shrink-0 text-4xl font-black leading-none tracking-tight tabular-nums text-slate-900">
-                      {stats.resolved}
-                    </p>
-                    <div className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                        <span className="h-1.5 w-1.5 rounded-full" style={{ background: HEX_CUMPLE }} />
-                        Resueltos
-                      </span>
-                      <p className="mt-0.5 text-[11px] leading-tight text-slate-500">Solucionados con éxito</p>
+                <div className="relative flex flex-col overflow-hidden border border-slate-200/90 bg-white px-4 py-3 shadow-sm lg:flex-1">
+                  <CheckCircle2
+                    aria-hidden="true"
+                    strokeWidth={1.25}
+                    className="pointer-events-none absolute left-1/2 top-1/2 h-28 w-28 -translate-x-1/2 -translate-y-1/2 text-slate-300"
+                  />
+                  <div className="relative flex min-h-0 flex-1 flex-col">
+                    <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: HEX_CUMPLE }} />
+                      Resueltos
+                    </span>
+                    <p className="mt-0.5 text-[11px] leading-tight text-slate-500">Solucionados con éxito</p>
+                    <div className="flex flex-1 items-center justify-center py-2">
+                      <p className="text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
+                        {stats.resolved}
+                      </p>
                     </div>
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-slate-400" />
                   </div>
                 </div>
 
-                {/* El MEDIDOR: la cifra adentro del arco, con la marca del
-                    SLA. Es la única tarjeta con animación del tablero. */}
-                <div className="flex flex-col border border-slate-200/90 bg-white px-4 py-3 shadow-sm">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Tiempo Promedio</span>
-                    <TrendingUp className="h-4 w-4 text-slate-400" />
-                  </div>
-                  <div className="mt-1 flex justify-center">
-                    <MedidorTiempo minutos={stats.avgMinutes} />
-                  </div>
-                  {/* El pie dice el VEREDICTO con forma y color (nunca sólo
-                      color), o el motivo de no haber dato. */}
-                  {stats.avgMinutes === null ? (
-                    <p className="mt-1 text-center text-[11px] font-bold text-slate-500">
-                      Sin resueltos en el rango
-                    </p>
-                  ) : stats.avgMinutes <= 120 ? (
-                    <p className="mt-1 flex items-center justify-center gap-1 text-[11px] font-bold text-green-700">
-                      <Check className="h-3 w-3" />
-                      Dentro de la meta (&lt; 2h)
-                    </p>
-                  ) : (
-                    <p className="mt-1 flex items-center justify-center gap-1 text-[11px] font-bold text-rose-600">
-                      <X className="h-3 w-3" />+{stats.avgMinutes - 120} min sobre la meta
-                    </p>
-                  )}
-                </div>
-
-                {/* EL PIE DEL RAIL: el rango activo y su conteo —llena el
-                    sobrante de alto con información en vez de hueco muerto
-                    (`mt-auto` lo empuja al fondo en `lg`). */}
-                <div className="mt-auto border-t border-slate-200/90 pt-2 text-[11px] leading-tight text-slate-500">
+                {/* EL PIE DEL RAIL: el rango activo y su conteo. Las
+                    fichas de arriba lo empujan al fondo con su propio
+                    `flex-1`: no queda hueco debajo del rail. */}
+                <div className="shrink-0 border-t border-slate-200/90 pt-2 text-[11px] leading-tight text-slate-500">
                   <p className="font-bold uppercase tracking-wider">{rangoTexto}</p>
                   <p className="mt-0.5">
                     {stats.total} {stats.total === 1 ? 'caso' : 'casos'} en el rango
@@ -1547,17 +1529,20 @@ export function HelpdeskPage() {
                     lista de asignación—, así que no hace falta registrar a
                     nadie en `helpdesk_tecnico` desde la pantalla. */}
 
-                {/* LOS ÁREA POR CONCEPTO: una mancha por concepto con los casos
-                    creados en cada semana, dentro del rango de fechas. El tono
-                    sale de `COLORES_MODULOS` (las series `--serie-N` que `.dark`
-                    recolorea solo), así el gráfico se lee igual en ambos modos. */}
+                {/* EL PICO POR CONCEPTO: el eje X son los CONCEPTOS y la
+                    altura, cuántos casos de ese concepto hay en el rango —
+                    NO hay eje de tiempo. Es un barras dibujado con curva:
+                    una sola línea con su punto (su pico) por concepto. El
+                    tono sale de `COLORES_MODULOS` (la serie `--serie-1` que
+                    `.dark` recolorea solo), así el gráfico se lee igual en
+                    ambos modos. */}
                 <section className="flex flex-col border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6 lg:min-h-0 lg:flex-1">
                   <div className="flex min-h-0 flex-1 flex-col">
                     <h3 className="mb-1 shrink-0 text-base font-bold text-slate-900">
                       Tickets por Concepto
                     </h3>
                     <p className="mb-5 shrink-0 text-xs text-slate-500">
-                      Casos creados por semana — una curva por concepto
+                      Un pico por concepto — la altura es la cantidad de casos en el rango elegido
                     </p>
 
                     {curvasConceptos ? (
@@ -1567,37 +1552,47 @@ export function HelpdeskPage() {
                             y en móvil se queda con sus 288px de siempre. */}
                         <div className="h-[288px] lg:min-h-0 lg:flex-1">
                           <ResponsiveContainer width="100%" height="100%">
+                            {/* DOS CANDADOS para que el nombre no se corte:
+                                el `width` del tick parte el texto en dos
+                                renglones (avance horizontal acotado) y
+                                `left: 130` deja margen para el peor caso,
+                                porque las etiquetas van rotadas con
+                                `textAnchor="end"` — crecen HACIA LA
+                                IZQUIERDA desde su punto y con el margen
+                                chico el primer concepto se comía el borde
+                                («Credenciales y permisos» salía «…SOS»). */}
                             <AreaChart
                               data={curvasConceptos.datos}
-                              margin={{ top: 8, right: 12, left: -18, bottom: 4 }}
+                              margin={{ top: 24, right: 24, left: 130, bottom: 4 }}
                             >
-                              {/* El degradado de cada serie: el tono lo pinta el
-                                  CSS (`.g-ser-N`, en `index.css`) con la MISMA
-                                  variable que la línea de encima. */}
+                              {/* El degradado de la curva: el tono lo pinta el
+                                  CSS (`.g-ser-1`, en `index.css`). */}
                               <defs>
-                                {curvasConceptos.series.map((nombre, i) => (
-                                  <linearGradient
-                                    key={nombre}
-                                    id={`ayuda-ser-${i}`}
-                                    className={`g-ser-${(i % 8) + 1}`}
-                                    x1="0"
-                                    y1="0"
-                                    x2="0"
-                                    y2="1"
-                                  >
-                                    <stop offset="0%" stopOpacity={0.34} />
-                                    <stop offset="100%" stopOpacity={0.03} />
-                                  </linearGradient>
-                                ))}
+                                <linearGradient id="ayuda-ser-1" className="g-ser-1" x1="0" y1="0" x2="0" y2="1">
+                                  <stop offset="0%" stopOpacity={0.34} />
+                                  <stop offset="100%" stopOpacity={0.03} />
+                                </linearGradient>
                               </defs>
                               <CartesianGrid strokeDasharray="3 3" stroke="var(--color-slate-200)" vertical={false} />
+                              {/* LOS CONCEPTOS EN EL EJE: `interval={0}` pinta
+                                  todos. `tick.width` hace que el `Text` de
+                                  recharts PARTA el nombre en dos renglones
+                                  en vez de dejarlo crecer sin tope — con eso
+                                  el avance horizontal queda acotado y el
+                                  primer concepto no se come el borde. El
+                                  `height` es el de la BANDA: 96 agota las
+                                  dos líneas rotadas sin pisar la nota. */}
                               <XAxis
-                                dataKey="semana"
+                                dataKey="concepto"
                                 angle={-32}
                                 textAnchor="end"
-                                height={74}
-                                interval="preserveStartEnd"
-                                tick={{ fontSize: 10, fontWeight: 600, fill: 'var(--color-slate-500)' }}
+                                height={96}
+                                interval={0}
+                                tick={{
+                                  width: 130,
+                                  style: { fontSize: 10, fontWeight: 600 },
+                                  fill: 'var(--color-slate-500)',
+                                }}
                                 axisLine={false}
                                 tickLine={false}
                               />
@@ -1609,34 +1604,32 @@ export function HelpdeskPage() {
                                 width={34}
                               />
                               <Tooltip content={<GuiaGrafico />} cursor={{ stroke: 'var(--color-slate-400)', strokeWidth: 1.5 }} />
-                              <Legend
-                                formatter={(nombre) => <span className="font-semibold text-slate-600">{nombre}</span>}
-                                wrapperStyle={{ fontSize: 12 }}
+                              {/* LA CURVA: un punto por concepto, con su cifra
+                                  encima — es lo que la hace leer como barras. */}
+                              <Area
+                                type="monotone"
+                                dataKey="tickets"
+                                name="Casos"
+                                stroke={COLORES_MODULOS[0]}
+                                strokeWidth={2.5}
+                                fill="url(#ayuda-ser-1)"
+                                dot={{ r: 4, strokeWidth: 2, fill: 'var(--color-slate-900)' }}
+                                activeDot={{ r: 6 }}
+                                label={{
+                                  position: 'top',
+                                  offset: 8,
+                                  style: {
+                                    fill: 'var(--color-slate-600)',
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                  },
+                                }}
                               />
-                              {curvasConceptos.series.map((nombre, i) => (
-                                <Area
-                                  key={nombre}
-                                  type="monotone"
-                                  dataKey={nombre}
-                                  name={nombre}
-                                  stroke={COLORES_MODULOS[i % COLORES_MODULOS.length]}
-                                  strokeWidth={2.5}
-                                  fill={`url(#ayuda-ser-${i})`}
-                                  dot={false}
-                                  activeDot={{ r: 5 }}
-                                />
-                              ))}
                             </AreaChart>
                           </ResponsiveContainer>
                         </div>
                         <p className="mt-2 shrink-0 text-[11px] text-slate-500">
-                          {curvasConceptos.restantes.length
-                            ? `Se grafican los 6 conceptos con más casos; también hay ${
-                                curvasConceptos.restantes.length
-                              } con menos volumen (${curvasConceptos.restantes
-                                .slice(0, 3)
-                                .join(', ')}${curvasConceptos.restantes.length > 3 ? '…' : ''}).`
-                            : 'Cada punto es una semana (lunes) dentro del rango elegido.'}
+                          Cada punto es un concepto: se grafican todos los que tienen casos en el rango elegido.
                         </p>
                       </>
                     ) : (
@@ -1654,8 +1647,9 @@ export function HelpdeskPage() {
                 </section>
 
               {/* FILA DE ANÁLISIS: la DONA DE PRIORIDAD con la cifra al
-                  centro y las BARRAS por especialista. Todo lee el mismo
-                  rango de fechas.
+                  centro y las BARRAS por desarrollador (en cuántos tickets
+                  del rango está cada Dev). Todo lee el mismo rango de
+                  fechas.
                   En `lg` la fila tiene alto fijo (300px) y las tarjetas se
                   estiran hasta llenarlo: es el alto que le sobra al tablero
                   después del rail y de la curva de conceptos. */}
@@ -1669,6 +1663,10 @@ export function HelpdeskPage() {
                     <div className="relative h-[290px] lg:min-h-0 lg:flex-1">
                       <ResponsiveContainer width="100%" height="100%">
                         <PieChart>
+                          {/* recharts pinta `stroke: '#fff'` en cada
+                              rebanada por DEFECTO: ése es el borde blanco
+                              que se veía. Sin stroke, la separación entre
+                              porciones la sigue haciendo `paddingAngle`. */}
                           <Pie
                             data={prioridadTorta}
                             dataKey="value"
@@ -1676,6 +1674,7 @@ export function HelpdeskPage() {
                             innerRadius="64%"
                             outerRadius="90%"
                             paddingAngle={2}
+                            stroke="none"
                           >
                             {prioridadTorta.map((d) => (
                               <Cell key={d.name} fill={COLOR_PRIORIDAD[d.name]} />
@@ -1717,13 +1716,15 @@ export function HelpdeskPage() {
                     y arriba lo activo —la barra entera es SU total. */}
                 <div className="flex flex-col border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6 lg:col-span-7 lg:min-h-0">
                   <div className="mb-4 shrink-0">
-                    <h3 className="text-base font-bold text-slate-900">Carga por especialista</h3>
-                    <p className="text-xs text-slate-500">Casos asignados por persona — activos y resueltos apilados</p>
+                    <h3 className="text-base font-bold text-slate-900">Tickets por desarrollador</h3>
+                    <p className="text-xs text-slate-500">
+                      En cuántos tickets del rango está cada Dev — un caso con 2 Devs cuenta en ambos
+                    </p>
                   </div>
-                  {barrasEspecialista.length ? (
+                  {barrasDesarrollador.length ? (
                     <div className="h-[290px] lg:min-h-0 lg:flex-1">
                       <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={barrasEspecialista} margin={{ top: 20, right: 8, left: -18, bottom: 4 }}>
+                        <BarChart data={barrasDesarrollador} margin={{ top: 20, right: 8, left: -18, bottom: 4 }}>
                           <CartesianGrid strokeDasharray="3 3" stroke="var(--color-slate-200)" vertical={false} />
                           <XAxis
                             dataKey="name"
@@ -1744,13 +1745,19 @@ export function HelpdeskPage() {
                             formatter={(nombre) => <span className="font-semibold text-slate-600">{nombre}</span>}
                             wrapperStyle={{ fontSize: 12 }}
                           />
-                          <Bar dataKey="resueltos" name="Resueltos" stackId="carga" fill={HEX_CUMPLE} barSize={46} />
+                          {/* BARRAS ANCHAS: SIN `barSize` fijo recharts las
+                              hace del ancho de la banda (con sus gaps) y
+                              `maxBarSize` las acota — así con 2 Devs salen
+                              gordas y con 8 siguen sin pisarse. Antes
+                              estaban clavadas en 46px y se veían como
+                              alfileres. */}
+                          <Bar dataKey="resueltos" name="Resueltos" stackId="carga" fill={HEX_CUMPLE} maxBarSize={160} />
                           <Bar
                             dataKey="activos"
                             name="Activos"
                             stackId="carga"
                             fill="var(--serie-primaria)"
-                            barSize={46}
+                            maxBarSize={160}
                             radius={[6, 6, 0, 0]}
                           >
                             <LabelList
@@ -2324,6 +2331,21 @@ export function HelpdeskPage() {
                         </span>
                       )}
 
+                      {/* EDITAR ESTADOS: el catálogo se maneja desde el
+                          propio selector, igual que se crea con «Otro…»
+                          (mismo criterio que el «Editar» de Conceptos en
+                          el alta). Sólo el equipo Dev. */}
+                      {role === 'it' ? (
+                        <button
+                          type="button"
+                          onClick={() => abrirCatalogo('estados')}
+                          title="Editar los estados del tablero"
+                          className="shrink-0 rounded-xl border border-slate-200 bg-slate-100 px-2.5 py-2.5 text-[11px] font-bold text-slate-600 transition-colors hover:bg-slate-200 cursor-pointer"
+                        >
+                          Editar
+                        </button>
+                      ) : null}
+
                       {mostrarEstadoNuevo ? (
                         <input
                           autoFocus
@@ -2603,9 +2625,20 @@ export function HelpdeskPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Concepto *
-                  </label>
+                  {/* EL TÍTULO Y SU ACCIÓN: el catálogo se edita desde el
+                      propio campo, igual que se crea. Va en un `div` y no
+                      dentro del `<label>` para que el clic no abra el
+                      selector de arriba. */}
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-slate-700">Concepto *</label>
+                    <button
+                      type="button"
+                      onClick={() => abrirCatalogo('conceptos')}
+                      className="rounded-lg border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600 transition-colors hover:bg-slate-200 cursor-pointer"
+                    >
+                      Editar
+                    </button>
+                  </div>
                   <select
                     value={newCategory}
                     onChange={(e) => setNewCategory(e.target.value)}
@@ -2753,6 +2786,81 @@ export function HelpdeskPage() {
           </div>
         </div>
       )}
+
+      {/* ===================================================================== */}
+      {/* MODAL: EDITOR DE CATÁLOGOS (conceptos o estados) — renombrar y       */}
+      {/* borrar, desde el propio sitio de cada uno: el campo del alta para     */}
+      {/* los conceptos y el selector del detalle para los estados. Renombrar   */}
+      {/* arrastra el nombre a los casos que lo traen: el caso guarda el nombre */}
+      {/* y no el id.                                                          */}
+      {/* ===================================================================== */}
+      <Modal
+        open={catalogoEditando !== null}
+        onClose={() => setCatalogoEditando(null)}
+        title={catalogoEditando === 'estados' ? 'Estados' : 'Conceptos'}
+      >
+        <p className="mb-3 text-xs leading-relaxed text-slate-500">
+          Cambiá el nombre y guardá: los casos que ya lo traen se actualizan solos. Borrar sólo se
+          puede si ningún caso lo está usando.
+        </p>
+        {filasCatalogo.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-center text-xs font-semibold text-slate-500">
+            {catalogoEditando === 'estados'
+              ? 'Todavía no hay estados: creá el primero con «Otro…» en el selector de un caso.'
+              : 'Todavía no hay conceptos: creá el primero en el campo del alta.'}
+          </p>
+        ) : (
+          <ul className="space-y-2">
+            {filasCatalogo.map((c) => {
+              const valor = borradorCatalogo[c.id] ?? c.nombre;
+              const cambiado = valor.trim() !== c.nombre;
+              return (
+                <li key={c.id} className="flex items-center gap-2">
+                  <input
+                    value={valor}
+                    onChange={(e) =>
+                      setBorradorCatalogo((b) => ({ ...b, [c.id]: e.target.value }))
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void guardarFilaCatalogo(c);
+                      }
+                    }}
+                    aria-label={`Nombre ${catalogoEditando === 'estados' ? 'del estado' : 'del concepto'} ${c.nombre}`}
+                    className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-primary focus:bg-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!cambiado}
+                    onClick={() => void guardarFilaCatalogo(c)}
+                    className="rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                  >
+                    Guardar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBorrandoFila(c)}
+                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-rose-600 transition-colors hover:bg-rose-50 cursor-pointer"
+                  >
+                    Borrar
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Modal>
+
+      <Confirmar
+        open={Boolean(borrandoFila)}
+        texto={`¿Borrar ${catalogoEditando === 'estados' ? 'el estado' : 'el concepto'} «${borrandoFila?.nombre ?? ''}»? Sólo se puede si ningún caso lo está usando.`}
+        textoConfirmar="Sí, borrar"
+        onCancel={() => setBorrandoFila(null)}
+        onConfirm={() => {
+          if (borrandoFila) void borrarFilaCatalogo(borrandoFila);
+        }}
+      />
     </div>
   );
 }

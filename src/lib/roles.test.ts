@@ -137,8 +137,8 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(datos).not.toContain('sucursalesNombres')
     // …y el gráfico «Incidencias por Sucursal» no existe más. Tampoco la
     // curva por subcategoría ni la lista de casos prioritarios: el
-    // dashboard quedó en KPIs + categorías + carga —la carga se parte en
-    // dona de prioridad y barras por especialista—.
+    // dashboard quedó en KPIs + categorías + reparto —la dona de prioridad
+    // y las barras por desarrollador—.
     expect(ayuda).not.toContain('branchDistribution')
     expect(ayuda).not.toContain('Incidencias por Sucursal')
     expect(ayuda).not.toContain('Casos Prioritarios en Curso')
@@ -248,6 +248,89 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     // el tablero es flex ahora para caber sin scroll).
     expect(ayuda).toContain('Tickets por Concepto')
     expect(ayuda).toContain('lg:min-h-0 lg:flex-1')
+    // EL EJE X SON LOS CONCEPTOS, NO EL TIEMPO: es un barras dibujado con
+    // curva —un pico por concepto—, no una serie de tiempo por semana.
+    expect(ayuda).toContain('dataKey="concepto"')
+    expect(ayuda).not.toContain('dataKey="semana"')
+    expect(ayuda).not.toContain('semanasEntre')
+    expect(ayuda).toContain('Un pico por concepto — la altura es la cantidad de casos en el rango elegido')
+    expect(ayuda).not.toContain('por mes')
+    // EL EJE NO SE COME LOS NOMBRES: el tick parte el texto en dos
+    // renglones (`width`) y el margen izquierdo es grande, porque las
+    // etiquetas rotadas crecen HACIA LA IZQUIERDA desde su punto.
+    expect(ayuda).toContain('width: 130')
+    expect(ayuda).toContain('margin={{ top: 24, right: 24, left: 130, bottom: 4 }}')
+    // LAS BARRAS DEL DESARROLLADOR NO VAN CLAVADAS EN 46px: se solapan a
+    // la banda (con sus gaps) y sólo las acota `maxBarSize`.
+    expect(ayuda).not.toContain('barSize={46}')
+    expect(ayuda).toContain('maxBarSize={160}')
+  })
+
+  it('la dona de prioridad va SIN el borde blanco que recharts pinta por defecto', () => {
+    const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
+
+    // `<Pie>` trae `stroke: '#fff'` de fábrica: en el modo oscuro se veía
+    // como un contorno blanco alrededor de cada porción. La separación
+    // entre porciones la sigue dando `paddingAngle`.
+    expect(ayuda).toContain('stroke="none"')
+  })
+
+  it('los DOS catálogos se editan desde su propio sitio: conceptos en el alta, estados en el detalle', () => {
+    const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
+    const datos = fuente('../lib/data/helpdesk.ts')
+
+    // La capa de datos: RENOMBRAR (arrastrando el nombre a los casos, porque
+    // el caso guarda el nombre y no el id) y BORRAR, de los DOS catálogos.
+    expect(datos).toContain('export function actualizarCategoriaHelpdesk')
+    expect(datos).toContain('export function actualizarEstadoHelpdesk')
+    expect(datos).toContain('.update({ [enUso.columna]: limpio })')
+    expect(datos).toContain('export function borrarCategoriaHelpdesk')
+    expect(datos).toContain('export function borrarEstadoHelpdesk')
+    expect(ayuda).toContain('actualizarEstadoHelpdesk(')
+    expect(ayuda).toContain('borrarEstadoHelpdesk(')
+
+    // Cada catálogo se maneja en su propio sitio: los conceptos desde el
+    // campo del alta y los estados desde el selector del detalle, donde ya
+    // se crean con «Otro…». Ni rastro del modal de gestión que se quitó
+    // de la vista (`isCatalogosOpen`).
+    expect(ayuda).toContain("abrirCatalogo('conceptos')")
+    expect(ayuda).toContain("abrirCatalogo('estados')")
+    expect(ayuda).not.toContain('isCatalogosOpen')
+  })
+
+  it('el rail llena el alto del tablero y las barras cuentan TICKETS POR DESARROLLADOR', () => {
+    const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
+
+    // LA TARJETA DE «TIEMPO PROMEDIO» SE QUITÓ: ni su medidor en el rail
+    // ni el promedio que lo alimentaba (`avgMinutes` dejó de existir).
+    expect(ayuda).not.toContain('Tiempo Promedio')
+    expect(ayuda).not.toContain('MedidorTiempo')
+    expect(ayuda).not.toContain('avgMinutes')
+
+    // LAS FICHAS DEL RAIL CUBREN LA ALTURA: cada una lleva `lg:flex-1`,
+    // el texto va pegado ARRIBA, la cifra se centra en lo que queda y el
+    // icono queda grande y al centro, en un gris sólido, como MARCA DE
+    // AGUA detrás del número (por eso el pie ya no necesita `mt-auto`).
+    expect(ayuda).toContain(
+      'relative flex flex-col overflow-hidden border border-slate-200/90 bg-white px-4 py-3 shadow-sm lg:flex-1'
+    )
+    // LA MARCA DE AGUA: gris SÓLIDO, no transparencia — en un vector los
+    // trazos que se pisan se componen dos veces y las juntas se ven.
+    expect(ayuda).toContain(
+      'pointer-events-none absolute left-1/2 top-1/2 h-28 w-28 -translate-x-1/2 -translate-y-1/2 text-slate-300'
+    )
+    expect(ayuda).not.toContain('text-slate-500/15')
+    expect(ayuda).not.toContain('mt-auto')
+    // LAS CINCO CIFRAS VAN CON EL MISMO CUERPO: sin pico para el Total.
+    expect(ayuda).not.toContain('text-4xl font-black')
+
+    // EL CONTEO ES POR LISTA, NO POR RESPONSABLE: en cuántos tickets está
+    // configurado cada Dev — un caso con 2 Devs suma en los dos, con uno
+    // sólo suma en ese.
+    expect(ayuda).toContain('Tickets por desarrollador')
+    expect(ayuda).not.toContain('Carga por especialista')
+    expect(ayuda).toContain('(t.devsAsignados ?? []).includes(dev.id)')
+    expect(ayuda).not.toContain('t.assignedTo === tech.id')
   })
 
   it('la columna de COMENTARIOS trae el conteo en la misma consulta (no 0)', () => {

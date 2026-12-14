@@ -567,6 +567,65 @@ export function crearCategoriaHelpdesk(nombre: string): Promise<CatalogoHelpdesk
 }
 
 /**
+ * Renombra un estado o concepto. El caso guarda el NOMBRE y no el id, así
+ * que el cambio se ARRASTRA a los casos que lo traen: sin eso se quedarían
+ * con un nombre que ya no está en el catálogo (la fila lo seguiría
+ * mostrando y el filtro ya no lo ofrecería).
+ *
+ * El `unique (nombre)` manda PRIMERO: si el nombre ya existe, la base
+ * rechaza el rename ANTES de tocar un solo caso.
+ */
+async function renombrarEnCatalogo(
+  tabla: TablaCatalogo,
+  id: string,
+  nombre: string,
+  enUso: { tabla: 'helpdesk_ticket'; columna: 'estado' | 'categoria' }
+): Promise<CatalogoHelpdesk> {
+  const limpio = nombre.trim()
+  if (!limpio) throw new Error('Escribí un nombre.')
+
+  const { data: fila, error: alLeer } = await supabase
+    .from(tabla)
+    .select('nombre')
+    .eq('id', id)
+    .single()
+  if (alLeer) throw alLeer
+  const anterior = (fila as { nombre: string }).nombre
+
+  const { data, error } = await supabase
+    .from(tabla)
+    .update({ nombre: limpio })
+    .eq('id', id)
+    .select('id, nombre, orden')
+    .single()
+  if (error) throw error
+
+  if (anterior !== limpio) {
+    const { error: alArrastrar } = await supabase
+      .from(enUso.tabla)
+      .update({ [enUso.columna]: limpio })
+      .eq(enUso.columna, anterior)
+    if (alArrastrar) throw alArrastrar
+  }
+
+  return data as CatalogoHelpdesk
+}
+
+export function actualizarCategoriaHelpdesk(id: string, nombre: string): Promise<CatalogoHelpdesk> {
+  return renombrarEnCatalogo('helpdesk_categoria', id, nombre, {
+    tabla: 'helpdesk_ticket',
+    columna: 'categoria'
+  })
+}
+
+export function actualizarEstadoHelpdesk(id: string, nombre: string): Promise<CatalogoHelpdesk> {
+  return renombrarEnCatalogo('helpdesk_estado', id, nombre, {
+    tabla: 'helpdesk_ticket',
+    columna: 'estado'
+  })
+}
+
+/**
  * Borra un estado o concepto, PERO sólo si ningún caso lo está usando —
  * un estado que se borra con casos quedaba en el papel con un nombre que
  * ya nadie puede elegir. El error sube con el mensaje para que la

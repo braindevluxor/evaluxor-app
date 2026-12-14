@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { enRango, etiquetaMes, mesesEntre } from './helpdeskFechas'
 
 /**
- * El filtro «desde / hasta» del Dashboard y el eje X del gráfico de
- * curvas por subcategoría. Las fechas se comparan como texto
+ * El filtro «desde / hasta» del Dashboard y los pasos de agrupación
+ * (mes y semana) que ofrece el módulo. Las fechas se comparan como texto
  * ordenable — sin `Date`, sin zonas horarias.
  */
 

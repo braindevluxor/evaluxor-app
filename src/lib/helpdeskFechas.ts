@@ -1,10 +1,12 @@
 /**
  * EL RANGO DE FECHAS DEL DASHBOARD de Métricas Dev.
  *
- * Tres piezas que el tablero usa juntas: `enRango` decide si un caso cae
- * dentro del «desde / hasta», `semanasEntre` arma el eje X del gráfico de
- * curvas (uno por SEMANA, inclusive) y `etiquetaSemana` lo pinta
- * ('03 nov'). `mesesEntre`/`etiquetaMes` quedan por si algo los necesita.
+ * Piezas que el tablero usa juntas: `enRango` decide si un caso cae
+ * dentro del «desde / hasta» —es el que alimenta TODO el tablero—. El
+ * gráfico «Tickets por Concepto» ya NO tiene eje de tiempo (su eje X son
+ * los conceptos), así que `semanasEntre`/`etiquetaSemana`/`lunesDe` y
+ * `mesesEntre`/`etiquetaMes` quedan acá como helpers disponibles, sin
+ * consumirlos en la pantalla.
  *
  * Todo el formato es 'YYYY-MM-DD' / 'YYYY-MM', que se compara
  * lexicográficamente — con la sola excepción de `lunesDe`, que necesita
@@ -81,8 +83,9 @@ export function lunesDe(dia: string): string {
 }
 
 /**
- * Los LUNES de las semanas entre dos fechas, inclusive — el eje X del
- * gráfico de curvas, que es POR SEMANA y no por mes.
+ * Los LUNES de las semanas entre dos fechas, inclusive — el paso por
+ * SEMANA de cualquier eje temporal. Hoy el gráfico de conceptos no lo
+ * usa (su eje X son los conceptos); queda como helper, como `mesesEntre`.
  *
  * Mismo criterio que `mesesEntre`: con un extremo vacío se corta en el
  * otro, y el techo de 260 semanas (cinco años) evita un «desde» absurdo.
