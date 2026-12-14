@@ -10643,6 +10643,9 @@ create policy legales_storage on storage.objects
 --    políticas: sólo la tocan las funciones `security definer`.
 --  - `gastotrack_gasto`: el registro (una fila = un gasto, con el ID de
 --    AppSheet en `codigo_appsheet` para poder re-importar sin duplicar).
+--    Trae `proveedor` aparte de `razon_social`: el sistema viejo no lo
+--    tenía como columna, así que las filas migradas lo traen vacío y se
+--    cargan a mano desde el formulario.
 --    Sin políticas: se entra y sale por las RPC, que exigen token válido —
 --    anon no toca la tabla.
 --
@@ -10730,6 +10733,14 @@ create table if not exists public.gastotrack_gasto (
 );
 create index if not exists gastotrack_gasto_fecha on public.gastotrack_gasto (fecha desc nulls last);
 create index if not exists gastotrack_gasto_departamento on public.gastotrack_gasto (departamento);
+
+-- PROVEEDOR: quién cobró el gasto, aparte de la razón social de la cadena
+-- (que es la que pagó). El sistema viejo NO lo traía como columna — el
+-- proveedor se anotaba adentro del «Concepto»—, así que la columna nueva
+-- arranca VACÍA en las 34.174 filas migradas y se carga a mano desde el
+-- formulario. `if not exists` porque el bloque se corre dos veces.
+alter table public.gastotrack_gasto
+  add column if not exists proveedor text not null default '';
 
 -- TODAS con RLS encendida. Sólo `gastotrack_usuario` tiene política (la del
 -- Líder); las otras dos quedan sin ninguna, que es la cerradura más dura:
@@ -10902,6 +10913,11 @@ begin
       from (select distinct sucursal s from public.gastotrack_gasto
              where sucursal <> '' and (v_vis is null or departamento = v_vis)) t
     ),
+    'proveedores', (
+      select coalesce(jsonb_agg(p order by p), '[]'::jsonb)
+      from (select distinct proveedor p from public.gastotrack_gasto
+             where proveedor <> '' and (v_vis is null or departamento = v_vis)) t
+    ),
     'metodos', (
       select coalesce(jsonb_agg(m order by m), '[]'::jsonb)
       from (select distinct metodo_pago m from public.gastotrack_gasto
@@ -10915,6 +10931,9 @@ grant execute on function public.gastotrack_catalogos(text) to anon;
 -- LISTAR: filtros opcionales + total + página. Todo en UNA ida a la base
 -- (el `with` cuenta y pagina sobre el mismo conjunto), así el total y las
 -- filas no pueden discordarse.
+-- La firma VIEJA (sin `p_proveedor`) se cae antes, o `create or replace`
+-- crearía una sobrecarga con DOS funciones y PostgREST no sabría cuál llamar.
+drop function if exists public.gastotrack_listar_gastos(text, text, text, date, date, text, integer, integer);
 create or replace function public.gastotrack_listar_gastos(
   p_token text,
   p_departamento text default null,
@@ -10922,6 +10941,7 @@ create or replace function public.gastotrack_listar_gastos(
   p_desde date default null,
   p_hasta date default null,
   p_busqueda text default null,
+  p_proveedor text default null,
   p_limite integer default 50,
   p_offset integer default 0
 )
@@ -10932,6 +10952,7 @@ declare
   v_vis text;
   v_dep text := nullif(trim(coalesce(p_departamento, '')), '');
   v_suc text := nullif(trim(coalesce(p_sucursal, '')), '');
+  v_pro text := nullif(trim(coalesce(p_proveedor, '')), '');
   v_bus text := nullif(trim(coalesce(p_busqueda, '')), '');
   v_total bigint;
   v_filas jsonb;
@@ -10951,11 +10972,13 @@ begin
      where (v_vis is null or g.departamento = v_vis)
        and (v_dep is null or g.departamento = v_dep)
        and (v_suc is null or g.sucursal = v_suc)
+       and (v_pro is null or g.proveedor = v_pro)
        and (p_desde is null or g.fecha >= p_desde)
        and (p_hasta is null or g.fecha <= p_hasta)
        and (v_bus is null
             or g.concepto ilike '%' || v_bus || '%'
             or g.razon_social ilike '%' || v_bus || '%'
+            or g.proveedor ilike '%' || v_bus || '%'
             or g.numero_factura ilike '%' || v_bus || '%'
             or g.observaciones ilike '%' || v_bus || '%'
             or g.sucursal ilike '%' || v_bus || '%')
@@ -10972,8 +10995,8 @@ begin
 
   return jsonb_build_object('ok', true, 'total', v_total, 'filas', v_filas);
 end $$;
-revoke execute on function public.gastotrack_listar_gastos(text, text, text, date, date, text, integer, integer) from public, authenticated;
-grant execute on function public.gastotrack_listar_gastos(text, text, text, date, date, text, integer, integer) to anon;
+revoke execute on function public.gastotrack_listar_gastos(text, text, text, date, date, text, text, integer, integer) from public, authenticated;
+grant execute on function public.gastotrack_listar_gastos(text, text, text, date, date, text, text, integer, integer) to anon;
 
 -- GUARDAR: alta (p_id null) o edición, con la misma llamada. `fecha` es la
 -- única obligatoria para lo manual — el histórico migrado puede traerla
@@ -11002,7 +11025,7 @@ begin
 
   if p_id is null then
     insert into public.gastotrack_gasto (
-      codigo_appsheet, fecha, sucursal, razon_social, concepto, numero_factura,
+      codigo_appsheet, fecha, sucursal, razon_social, proveedor, concepto, numero_factura,
       fecha_factura, metodo_pago, monto_bs, tasa_cambio, conversion, divisa,
       total, fecha_registro, observaciones, departamento, documento_adjunto,
       creado_por, actualizado_por
@@ -11011,6 +11034,7 @@ begin
       v_fecha,
       coalesce(p_gasto ->> 'sucursal', ''),
       coalesce(p_gasto ->> 'razon_social', ''),
+      coalesce(p_gasto ->> 'proveedor', ''),
       coalesce(p_gasto ->> 'concepto', ''),
       coalesce(p_gasto ->> 'numero_factura', ''),
       nullif(p_gasto ->> 'fecha_factura', '')::date,
@@ -11032,6 +11056,7 @@ begin
       fecha = v_fecha,
       sucursal = coalesce(p_gasto ->> 'sucursal', ''),
       razon_social = coalesce(p_gasto ->> 'razon_social', ''),
+      proveedor = coalesce(p_gasto ->> 'proveedor', ''),
       concepto = coalesce(p_gasto ->> 'concepto', ''),
       numero_factura = coalesce(p_gasto ->> 'numero_factura', ''),
       fecha_factura = nullif(p_gasto ->> 'fecha_factura', '')::date,

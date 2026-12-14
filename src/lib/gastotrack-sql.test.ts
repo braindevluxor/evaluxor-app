@@ -93,6 +93,7 @@ type Resp = {
   filas?: Record<string, unknown>[]
   departamentos?: string[]
   sucursales?: string[]
+  proveedores?: string[]
   metodos?: string[]
 }
 
@@ -306,7 +307,7 @@ describe('gastotrack.sql · alta, listado, filtros y borrado', () => {
 
   async function listar(filtros: Record<string, unknown> = {}): Promise<Resp> {
     const r = await db.query<{ gastotrack_listar_gastos: Resp }>(
-      `select public.gastotrack_listar_gastos($1, $2, $3, $4::date, $5::date, $6) as gastotrack_listar_gastos`,
+      `select public.gastotrack_listar_gastos($1, $2, $3, $4::date, $5::date, $6, $7) as gastotrack_listar_gastos`,
       [
         token,
         (filtros.departamento as string) ?? null,
@@ -314,6 +315,7 @@ describe('gastotrack.sql · alta, listado, filtros y borrado', () => {
         (filtros.desde as string) ?? null,
         (filtros.hasta as string) ?? null,
         (filtros.busqueda as string) ?? null,
+        (filtros.proveedor as string) ?? null,
       ]
     )
     return r.rows[0].gastotrack_listar_gastos
@@ -328,6 +330,7 @@ describe('gastotrack.sql · alta, listado, filtros y borrado', () => {
       departamento: 'NOMINA',
       sucursal: 'GUACARA',
       concepto: 'Papelería del mes',
+      proveedor: 'Papelería Luxor, C.A.',
       monto_bs: 1500,
       total: 35.5,
       metodo_pago: 'Bolívares (Bs.)',
@@ -342,12 +345,15 @@ describe('gastotrack.sql · alta, listado, filtros y borrado', () => {
       departamento: 'NOMINA',
       sucursal: 'GUACARA',
       concepto: 'Papelería del mes',
+      // El proveedor va y viene en la fila: es columna aparte de la
+      // razón social (que es la que PAGA).
+      proveedor: 'Papelería Luxor, C.A.',
       creado_por: 'ana',
       actualizado_por: 'ana',
     })
   })
 
-  it('filtra por departamento, sucursal, rango de fechas y búsqueda', async () => {
+  it('filtra por departamento, sucursal, proveedor, rango de fechas y búsqueda', async () => {
     await guardar({
       fecha: '2026-12-05',
       departamento: 'TRANSPORTE',
@@ -359,6 +365,11 @@ describe('gastotrack.sql · alta, listado, filtros y borrado', () => {
     expect((await listar({ departamento: 'NOMINA' })).total).toBe(1)
     expect((await listar({ departamento: 'TRANSPORTE' })).total).toBe(1)
     expect((await listar({ sucursal: 'EL BOSQUE' })).total).toBe(1)
+    // El proveedor es un filtro propio (y además entra en la búsqueda
+    // libre, como la razón social).
+    expect((await listar({ proveedor: 'Papelería Luxor, C.A.' })).total).toBe(1)
+    expect((await listar({ proveedor: 'Nadie' })).total).toBe(0)
+    expect((await listar({ busqueda: 'Luxor, C.A.' })).total).toBe(1)
     expect((await listar({ busqueda: 'Combustible' })).total).toBe(1)
     expect((await listar({ busqueda: 'guacara' })).total).toBe(1) // ilike sobre sucursal…
     expect((await listar({ busqueda: 'matutina' })).total).toBe(1) // …y sobre observaciones
@@ -376,6 +387,7 @@ describe('gastotrack.sql · alta, listado, filtros y borrado', () => {
     expect(cat.ok).toBe(true)
     expect(cat.departamentos).toEqual(['NOMINA', 'TRANSPORTE'])
     expect(cat.sucursales).toEqual(['EL BOSQUE', 'GUACARA'])
+    expect(cat.proveedores).toEqual(['Papelería Luxor, C.A.'])
     expect(cat.metodos).toEqual(['Bolívares (Bs.)'])
   })
 

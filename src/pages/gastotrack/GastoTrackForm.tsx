@@ -11,7 +11,9 @@ import { Button, Field, Input, Modal, Textarea } from '../../components/ui'
  * EL FORMULARIO DE UN GASTO — alta y edición con la misma pieza.
  *
  * Los campos son los del CSV de AppSheet (los derivados DIA/MES/Año no:
- * se calculan de la fecha). Los números se tipean como se leen en
+ * se calculan de la fecha), salvo PROVEEDOR, que es nuevo: el sistema
+ * viejo no lo traía como columna, así que las filas migradas lo traen
+ * vacío y se completan desde acá. Los números se tipean como se leen en
  * Venezuela —«1.234,56»— y viajan como número; el TOTAL, si se deja en
  * blanco, se calcula solo como en la app vieja (monto ÷ tasa), que es
  * exactamente la cuenta que hace la columna TOTAL del CSV.
@@ -24,6 +26,7 @@ interface Campos {
   departamento: string
   sucursal: string
   concepto: string
+  proveedor: string
   razon_social: string
   numero_factura: string
   metodo_pago: string
@@ -43,6 +46,7 @@ const VACIO: Campos = {
   departamento: '',
   sucursal: '',
   concepto: '',
+  proveedor: '',
   razon_social: '',
   numero_factura: '',
   metodo_pago: '',
@@ -84,6 +88,7 @@ function deGasto(g: GastoTrack): Campos {
     departamento: g.departamento,
     sucursal: g.sucursal,
     concepto: g.concepto,
+    proveedor: g.proveedor,
     razon_social: g.razon_social,
     numero_factura: g.numero_factura,
     metodo_pago: g.metodo_pago,
@@ -163,6 +168,7 @@ export function GastoTrackForm({
       departamento: campos.departamento.trim(),
       sucursal: campos.sucursal.trim(),
       concepto: campos.concepto.trim(),
+      proveedor: campos.proveedor.trim(),
       razon_social: campos.razon_social.trim(),
       numero_factura: campos.numero_factura.trim(),
       metodo_pago: campos.metodo_pago.trim(),
@@ -262,7 +268,14 @@ export function GastoTrackForm({
             />
           </Field>
 
-          <Field label="Razón social / proveedor" className="sm:col-span-2">
+          <Field label="Proveedor" hint="Quién cobró el gasto">
+            <Input
+              value={campos.proveedor}
+              onChange={(e) => set('proveedor')(e.target.value)}
+              placeholder="CENTRO MÉDICO OCUPACIONAL LUISLAR, C.A."
+            />
+          </Field>
+          <Field label="Razón social" hint="Quién pagó el gasto">
             <Input
               value={campos.razon_social}
               onChange={(e) => set('razon_social')(e.target.value)}

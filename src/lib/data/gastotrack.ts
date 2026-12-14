@@ -41,6 +41,8 @@ export interface GastoTrack {
   fecha: string | null
   sucursal: string
   razon_social: string
+  /** Quién cobró el gasto. El sistema viejo no lo traía: vacío en lo migrado. */
+  proveedor: string
   concepto: string
   numero_factura: string
   fecha_factura: string | null
@@ -68,6 +70,7 @@ export interface FiltrosGastos {
   desde?: string | null
   hasta?: string | null
   busqueda?: string | null
+  proveedor?: string | null
   limite?: number
   offset?: number
 }
@@ -196,6 +199,7 @@ export async function listarGastos(
     p_desde: filtros.desde ?? null,
     p_hasta: filtros.hasta ?? null,
     p_busqueda: filtros.busqueda ?? null,
+    p_proveedor: filtros.proveedor ?? null,
     p_limite: filtros.limite ?? 50,
     p_offset: filtros.offset ?? 0,
   })
@@ -210,6 +214,7 @@ export interface CatalogosGastos {
   departamento: string
   departamentos: string[]
   sucursales: string[]
+  proveedores: string[]
   metodos: string[]
 }
 
@@ -222,13 +227,17 @@ export async function catalogosGastos(sesion: SesionGastoTrack): Promise<Catalog
     departamento?: string
     departamentos?: string[]
     sucursales?: string[]
+    proveedores?: string[]
     metodos?: string[]
   }
-  if (!r?.ok) return { departamento: '', departamentos: [], sucursales: [], metodos: [] }
+  if (!r?.ok) {
+    return { departamento: '', departamentos: [], sucursales: [], proveedores: [], metodos: [] }
+  }
   return {
     departamento: r.departamento ?? '',
     departamentos: r.departamentos ?? [],
     sucursales: r.sucursales ?? [],
+    proveedores: r.proveedores ?? [],
     metodos: r.metodos ?? [],
   }
 }

@@ -40,14 +40,16 @@ import { useSesionGastoTrackContenido } from './sesionGastoTrack'
  * entrar con su propio acceso.
  *
  * - LOS FILTROS VIVEN EN LAS CABECERAS DE LAS COLUMNAS (como en una
- *   planilla): fecha, departamento, sucursal y búsqueda en su propio
- *   encabezado, y esas cabeceras son PEGAJOSAS — al scrollear la tabla
- *   no se pierde dónde se filtra.
+ *   planilla): fecha, departamento, sucursal, proveedor y búsqueda en su
+ *   propio encabezado, y esas cabeceras son PEGAJOSAS — al scrollear la
+ *   tabla no se pierde dónde se filtra.
  * - Las acciones («Nuevo gasto» y «Exportar» con CSV / XLSX / PDF) van a
  *   la BARRA DE NAVEGACIÓN por portal, como en la consola.
  * - La tabla se pinta como una planilla: grilla fina, número de renglón
- *   y cifras a la derecha; «Sucursal» lleva su razón social debajo y
- *   «Concepto» sólo el concepto.
+ *   y cifras a la derecha; «Sucursal» lleva su razón social debajo,
+ *   «Proveedor» va en su propia columna (el sistema viejo no lo traía,
+ *   así que las filas migradas muestran «—») y «Concepto» sólo el
+ *   concepto.
  */
 
 const POR_PAGINA = 50
@@ -65,8 +67,8 @@ const TH =
 /** Celda de cuerpo: la grilla fina. */
 const CELDA = 'border border-slate-200 px-2 py-1.5 align-middle'
 
-/** Las cuatro columnas que traen filtro en su cabecera. */
-type FiltroCol = 'fecha' | 'departamento' | 'sucursal' | 'concepto'
+/** Las cinco columnas que traen filtro en su cabecera. */
+type FiltroCol = 'fecha' | 'departamento' | 'sucursal' | 'proveedor' | 'concepto'
 
 const FORMATOS: { f: FormatoExport; label: string; icon: typeof FileText }[] = [
   { f: 'csv', label: 'CSV (.csv)', icon: FileText },
@@ -149,6 +151,7 @@ export function GastoTrackApp() {
   // texto YA aplicado (con debounce); `busqueda` lo que se teclea.
   const [departamento, setDepartamento] = useState('')
   const [sucursal, setSucursal] = useState('')
+  const [proveedor, setProveedor] = useState('')
   const [desde, setDesde] = useState('')
   const [hasta, setHasta] = useState('')
   const [busqueda, setBusqueda] = useState('')
@@ -159,6 +162,7 @@ export function GastoTrackApp() {
     departamento: '',
     departamentos: [],
     sucursales: [],
+    proveedores: [],
     metodos: [],
   })
   const [filas, setFilas] = useState<GastoTrack[]>([])
@@ -208,7 +212,7 @@ export function GastoTrackApp() {
   // El listado: cada cambio de filtro vuelve a la página 0.
   useEffect(() => {
     setPagina(0)
-  }, [departamento, sucursal, desde, hasta, q])
+  }, [departamento, sucursal, proveedor, desde, hasta, q])
 
   const cargar = useCallback(async () => {
     if (!sesion) return
@@ -216,6 +220,7 @@ export function GastoTrackApp() {
     const r = await listarGastos(sesion, {
       departamento: departamento || null,
       sucursal: sucursal || null,
+      proveedor: proveedor || null,
       desde: desde || null,
       hasta: hasta || null,
       busqueda: q.trim() || null,
@@ -236,14 +241,14 @@ export function GastoTrackApp() {
     setFilas(r.filas)
     setTotal(r.total)
     setCargando(false)
-  }, [sesion, departamento, sucursal, desde, hasta, q, pagina, expirar])
+  }, [sesion, departamento, sucursal, proveedor, desde, hasta, q, pagina, expirar])
 
   useEffect(() => {
     void cargar()
   }, [cargar])
 
-  const hayFiltros = Boolean(departamento || sucursal || desde || hasta || busqueda)
-  const nFiltros = [departamento, sucursal, desde, hasta, busqueda].filter(Boolean).length
+  const hayFiltros = Boolean(departamento || sucursal || proveedor || desde || hasta || busqueda)
+  const nFiltros = [departamento, sucursal, proveedor, desde, hasta, busqueda].filter(Boolean).length
   const paginas = Math.max(1, Math.ceil(total / POR_PAGINA))
   const desdeFila = total === 0 ? 0 : pagina * POR_PAGINA + 1
   const hastaFila = Math.min(total, pagina * POR_PAGINA + filas.length)
@@ -255,6 +260,7 @@ export function GastoTrackApp() {
   const limpiarFiltros = useCallback(() => {
     setDepartamento('')
     setSucursal('')
+    setProveedor('')
     setDesde('')
     setHasta('')
     setBusqueda('')
@@ -268,11 +274,12 @@ export function GastoTrackApp() {
     const partes = [
       departamento || propio ? `Departamento: ${departamento || propio}` : '',
       sucursal ? `Sucursal: ${sucursal}` : '',
+      proveedor ? `Proveedor: ${proveedor}` : '',
       desde || hasta ? `Del ${desde ? fechaCorta(desde) : '-'} al ${hasta ? fechaCorta(hasta) : '-'}` : '',
       q.trim() ? `Busqueda: ${q.trim()}` : '',
     ].filter(Boolean)
     return partes.join(' | ')
-  }, [hayFiltros, departamento, sucursal, desde, hasta, q, sesion])
+  }, [hayFiltros, departamento, sucursal, proveedor, desde, hasta, q, sesion])
 
   const nuevoGasto = useCallback(() => {
     setEditando(null)
@@ -289,6 +296,7 @@ export function GastoTrackApp() {
         const { gastos, truncado } = await traerGastosFiltrados(sesion, {
           departamento: departamento || sesion.departamento || null,
           sucursal: sucursal || null,
+          proveedor: proveedor || null,
           desde: desde || null,
           hasta: hasta || null,
           busqueda: q.trim() || null,
@@ -316,7 +324,7 @@ export function GastoTrackApp() {
         setExportando(false)
       }
     },
-    [sesion, departamento, sucursal, desde, hasta, q, resumenFiltros]
+    [sesion, departamento, sucursal, proveedor, desde, hasta, q, resumenFiltros]
   )
 
   const confirmarBorrado = useCallback(async () => {
@@ -436,12 +444,12 @@ export function GastoTrackApp() {
             </div>
           ) : (
             <div className="overflow-auto lg:min-h-0 lg:flex-1">
-              <table className="w-full min-w-[84rem] table-fixed border-collapse text-[13px]">
+              <table className="w-full min-w-[96rem] table-fixed border-collapse text-[13px]">
                 <thead>
                   <tr>
                     <th className={`${TH} z-10 w-10 text-right text-[11px] font-bold text-slate-600`}>#</th>
 
-                    {/* LOS CUATRO FILTROS: la cabecera sólo muestra la
+                    {/* LOS CINCO FILTROS: la cabecera sólo muestra la
                         etiqueta y su chevron; el control se despliega al
                         hacer clic (popover bajo la celda). */}
                     <CabeceraFiltro
@@ -559,6 +567,48 @@ export function GastoTrackApp() {
                       ) : null}
                     </CabeceraFiltro>
 
+                    {/* PROVEEDOR: la lista sale de los propios datos, como
+                        las demás. Mientras no haya ninguno cargado (las
+                        filas migradas lo traen vacío) se lo dice en vez de
+                        ofrecer un selector con un solo «Todos». */}
+                    <CabeceraFiltro
+                      id="proveedor"
+                      label="Proveedor"
+                      ancho="w-[11rem]"
+                      activo={Boolean(proveedor)}
+                      abierto={filtroAbierto === 'proveedor'}
+                      onAlternar={alternarFiltro}
+                    >
+                      {catalogos.proveedores.length > 0 ? (
+                        <Select
+                          value={proveedor}
+                          onChange={(e) => setProveedor(e.target.value)}
+                          aria-label="Filtrar por proveedor"
+                          className="text-xs"
+                        >
+                          <option value="">Todos</option>
+                          {catalogos.proveedores.map((p) => (
+                            <option key={p} value={p}>
+                              {p}
+                            </option>
+                          ))}
+                        </Select>
+                      ) : (
+                        <p className="text-[11px] text-slate-500">
+                          Todavía no hay proveedores cargados en el registro.
+                        </p>
+                      )}
+                      {proveedor ? (
+                        <button
+                          type="button"
+                          onClick={() => setProveedor('')}
+                          className="mt-2 rounded-lg px-2 py-1 text-[11px] font-bold text-rose-600 hover:bg-rose-50"
+                        >
+                          Limpiar
+                        </button>
+                      ) : null}
+                    </CabeceraFiltro>
+
                     <CabeceraFiltro
                       id="concepto"
                       label="Concepto"
@@ -627,6 +677,11 @@ export function GastoTrackApp() {
                             {g.razon_social}
                           </span>
                         ) : null}
+                      </td>
+                      {/* PROVEEDOR: columna propia (el sistema viejo no
+                          lo traía, así que lo migrado muestra «—»). */}
+                      <td className={`${CELDA} max-w-[11rem]`}>
+                        <span className="line-clamp-1">{g.proveedor || '—'}</span>
                       </td>
                       {/* CONCEPTO: sólo el concepto. */}
                       <td className={`${CELDA} max-w-[20rem]`}>
