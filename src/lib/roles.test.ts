@@ -304,6 +304,27 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(ayuda).not.toContain('isCatalogosOpen')
   })
 
+  it('el alta elige el ESTADO de apertura, por defecto «Abierto»', () => {
+    const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
+    const datos = fuente('../lib/data/helpdesk.ts')
+
+    // La capa de datos lo acepta en el INSERT; sin él manda el default de
+    // la base (`'Abierto'`), que es además lo que preselecciona la pantalla.
+    expect(datos).toContain('estado?: EstadoHelpdesk')
+    expect(datos).toContain('...(datos.estado ? { estado: datos.estado } : {}),')
+
+    // La pantalla lo preselecciona en «Abierto» y el caso nace con el que
+    // se muestre: el update de ASIGNACIÓN ya no lo pisaba a «En Progreso»
+    // (antes el selector podía mostrar un estado y el caso abría con otro).
+    expect(ayuda).toContain("const [newEstado, setNewEstado] = useState('Abierto')")
+    expect(ayuda).toContain('estado: newEstado,')
+    expect(ayuda).not.toContain("estado: 'En Progreso',")
+
+    // La regla de siempre sigue visible: con equipo elegido el selector
+    // se adelanta a «En Progreso», pero sólo si sigue en el default.
+    expect(ayuda).toContain("actual === 'Abierto' &&")
+  })
+
   it('el rail llena el alto del tablero y las barras cuentan TICKETS POR DESARROLLADOR', () => {
     const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
 

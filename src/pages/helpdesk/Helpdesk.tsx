@@ -202,6 +202,16 @@ function mensajeError(e: unknown, porDefecto: string): string {
   return porDefecto;
 }
 
+/**
+ * El estado por defecto al ABRIR un caso: «Abierto» si sigue en el
+ * catálogo, y si no el primero — nunca un valor que el selector no pueda
+ * elegir. Va FUERA del componente (es pura) para que `aplicarCatalogos`
+ * siga referenciando sólo setters estables.
+ */
+function estadoPorDefecto(est: CatalogoHelpdesk[]): string {
+  return est.some((e) => e.nombre === 'Abierto') ? 'Abierto' : est[0]?.nombre || '';
+}
+
 /* --- Los gráficos del tablero ---------------------------------------------- */
 
 /**
@@ -337,6 +347,10 @@ export function HelpdeskPage() {
   const [estadosCatalogo, setEstadosCatalogo] = useState<CatalogoHelpdesk[]>([]);
   const [conceptosCatalogo, setConceptosCatalogo] = useState<CatalogoHelpdesk[]>([]);
   const [newPriority, setNewPriority] = useState('Media');
+  // El ESTADO con el que se ABRE el caso: «Abierto» por defecto. Lo
+  // re-valida `aplicarCatalogos` contra el catálogo, que puede cambiar
+  // (un estado se borra o se renombra) — ver `estadoPorDefecto`.
+  const [newEstado, setNewEstado] = useState('Abierto');
   /** El EQUIPO del caso nuevo: puede ser UNO o VARIOS Devs. */
   const [newDevs, setNewDevs] = useState<string[]>([]);
   /** El menú de Devs ABIERTO en la tabla (el de UNA fila, o ninguno). */
@@ -387,6 +401,11 @@ export function HelpdeskPage() {
     // que EXISTE: un valor que no está en el selector no se puede elegir.
     setNewCategory((actual) =>
       actual && cat.some((c) => c.nombre === actual) ? actual : cat[0]?.nombre || ''
+    );
+    // El mismo criterio para el ESTADO del alta: si el elegido siguió
+    // existiendo se conserva; si no, se recae en el por defecto.
+    setNewEstado((actual) =>
+      actual && est.some((e) => e.nombre === actual) ? actual : estadoPorDefecto(est)
     );
   };
 
@@ -935,8 +954,10 @@ export function HelpdeskPage() {
     const reporter = newReporter.trim() || 'Encargado Equipo Dev';
     // EL EQUIPO DEL CASO: puede ser UNO o VARIOS Devs. No hay un
     // RESPONSABLE aparte — los seleccionados son los responsables (la
-    // base conserva el primero como referencia). Si hay equipo, el caso
-    // arranca «En Progreso».
+    // base conserva el primero como referencia).
+    // El ESTADO lo dice el selector del alta: por defecto «Abierto» y con
+    // equipo se adelanta a «En Progreso» (sólo si sigue en el default),
+    // así que acá NO se decide nada: manda lo que se eligió.
     const equipo = puedeAdministrarTecnicos ? newDevs : [];
     const responsable = atendedores.find((t) => t.id === equipo[0]) ?? null;
 
@@ -947,6 +968,7 @@ export function HelpdeskPage() {
         reporterName: reporter,
         categoria: newCategory,
         prioridad: newPriority as PrioridadHelpdesk,
+        estado: newEstado,
         proyectoId: newProyecto || null,
       });
       setTickets((prev) => [creado, ...prev]);
@@ -962,7 +984,9 @@ export function HelpdeskPage() {
         await actualizarTicketHelpdesk(
           creado.id,
           {
-            estado: 'En Progreso',
+            // SIN `estado`: el caso ya nació con el que eligió el selector
+            // del alta — pisarlo con «En Progreso» acá sería abrirlo con
+            // otro estado del que se mostró.
             devsAsignados: equipo,
             tecnicoDni: responsable?.usuarioId ? null : responsable?.dni ?? null,
             tecnicoUsuario: responsable?.usuarioId ?? null,
@@ -975,7 +999,7 @@ export function HelpdeskPage() {
             t.id === creado.id
               ? {
                   ...t,
-                  status: 'En Progreso',
+                  status: creado.status,
                   assignedTo: responsable?.id ?? null,
                   devsAsignados: equipo,
                   comentarios: t.comentarios + 1,
@@ -1000,6 +1024,8 @@ export function HelpdeskPage() {
       setNewReporter('');
       setNewDevs([]);
       setNewProyecto('');
+      // El siguiente caso vuelve a abrirse en el estado por defecto.
+      setNewEstado(estadoPorDefecto(estadosCatalogo));
       setIsCreateModalOpen(false);
       setActiveView('detail');
       showToast(`Caso ${creado.id} creado`);
@@ -2642,7 +2668,10 @@ export function HelpdeskPage() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
+                {/* CONCEPTO A TODO EL ANCHO: así Prioridad y Estado caben
+                    los dos en la fila de abajo — el modal mide `max-w-lg`,
+                    con tres columnas cada selector quedaría en ~155px. */}
+                <div className="sm:col-span-2">
                   {/* EL TÍTULO Y SU ACCIÓN: el catálogo se edita desde el
                       propio campo, igual que se crea. Va en un `div` y no
                       dentro del `<label>` para que el clic no abra el
@@ -2712,6 +2741,35 @@ export function HelpdeskPage() {
                     ))}
                   </select>
                 </div>
+
+                {/* ESTADO DE APERTURA: por defecto «Abierto» —lo fija
+                    `estadoPorDefecto`— y es lo que MANDA: el caso nace con
+                    el que se muestre acá. Con equipo elegido el alta lo
+                    adelanta a «En Progreso» (la regla de siempre), pero se
+                    puede volver a cambiar. */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 mb-1">
+                    Estado al abrir
+                  </label>
+                  <select
+                    value={newEstado}
+                    onChange={(e) => setNewEstado(e.target.value)}
+                    aria-label="Estado con el que se abre el caso"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium focus:bg-white focus:outline-none focus:border-primary"
+                  >
+                    {/* El estado elegido, si todavía no está en el catálogo
+                        (o si el catálogo todavía no cargó): un valor fuera
+                        del selector no se puede mostrar. */}
+                    {estadosCatalogo.some(({ nombre }) => nombre === newEstado) ? null : (
+                      <option value={newEstado}>{newEstado}</option>
+                    )}
+                    {estadosCatalogo.map(({ nombre: s }) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               {puedeAdministrarTecnicos && (
@@ -2741,6 +2799,18 @@ export function HelpdeskPage() {
                               setNewDevs((prev) =>
                                 marcado ? [...prev, dev.id] : prev.filter((x) => x !== dev.id)
                               );
+                              // CON EQUIPO el caso se adelanta a «En
+                              // Progreso» (la regla de siempre), pero SÓLO
+                              // si sigue en el default: lo que dice el
+                              // selector es lo que manda.
+                              if (marcado) {
+                                setNewEstado((actual) =>
+                                  actual === 'Abierto' &&
+                                  estadosCatalogo.some(({ nombre }) => nombre === 'En Progreso')
+                                    ? 'En Progreso'
+                                    : actual
+                                );
+                              }
                             }}
                             className="h-4 w-4 rounded accent-primary"
                           />

@@ -238,6 +238,12 @@ export async function crearTicketHelpdesk(datos: {
   /** El proyecto al que cuelga (opcional). */
   proyectoId?: string | null
   prioridad: PrioridadHelpdesk
+  /**
+   * El estado con el que se ABRE (una entrada del catálogo). Sin él manda
+   * el default de la base (`'Abierto'`), que es además lo que preselecciona
+   * la pantalla.
+   */
+  estado?: EstadoHelpdesk
 }): Promise<TicketHelpdesk> {
   const usuario = (await supabase.auth.getUser()).data.user
   const { data, error } = await supabase
@@ -251,6 +257,8 @@ export async function crearTicketHelpdesk(datos: {
       subcategoria_id: datos.subcategoriaId ?? null,
       subcategoria_nombre: datos.subcategoriaNombre ?? '',
       prioridad: datos.prioridad,
+      // El estado lo elige quien abre: vacío, el default de la base.
+      ...(datos.estado ? { estado: datos.estado } : {}),
       proyecto_id: datos.proyectoId ?? null
     })
     .select(COLS_TICKET)
