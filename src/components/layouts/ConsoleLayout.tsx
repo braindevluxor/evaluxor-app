@@ -1,4 +1,4 @@
-import { Star, Sprout, Gauge, Globe, FolderOpen, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2, ChevronDown, BarChart3, Trophy, Wallet, ListChecks, Scale } from 'lucide-react'
+import { Star, Sprout, Gauge, Globe, FolderOpen, FolderKanban, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2, ChevronDown, BarChart3, Trophy, Wallet, ListChecks, Scale } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
@@ -80,9 +80,11 @@ const enlaces: SeccionMenu[] = [
   // y así tampoco le llegan solicitudes a nadie más.
   { seccion: 'Métricas Dev', items: [
     { to: '/helpdesk', label: 'Dashboard', end: true, icon: <BarChart3 className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] },
-    // PROYECTOS NO APARECE EN EL MENÚ: son dos vistas (Dashboard y Casos).
-    // Sigue VIVO por su URL (`/helpdesk/proyectos`) —la información se
-    // tiene que migrar—, pero no se ofrece en la barra.
+    // PROYECTOS VOLVIÓ AL MENÚ: la vista seguía VIVA sólo por su URL
+    // (`/helpdesk/proyectos`), o sea que no había forma de llegar a ella
+    // desde la app para editar un proyecto. La ruta y la RLS no cambian
+    // (`RequireRol` + `es_equipo_dev()` piden lo mismo que éste).
+    { to: '/helpdesk/proyectos', label: 'Proyectos', icon: <FolderKanban className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] },
     { to: '/helpdesk/casos', label: 'Casos', icon: <Headset className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] }
   ], submenu: { label: 'Métricas Dev', icon: <Headset className="h-5 w-5" /> } },
   // ACUERDOS COMERCIALES: el alquiler de espacios del piso de venta. Van

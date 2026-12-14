@@ -98,10 +98,24 @@ function aProyecto(f: FilaProyecto, hitos: HitoProyecto[]): Proyecto {
   }
 }
 
-/** Los proyectos con SUS hitos, del más nuevo al más viejo. */
+/**
+ * El NÚMERO del código (`DP-10` → 10): el orden real de la secuencia.
+ *
+ * No se puede ordenar por el TEXTO: `DP-10` < `DP-2` alfabéticamente, así
+ * que la lista saldría DP-1, DP-10, DP-11, DP-2… Un código sin número va
+ * al final, no al principio (Number('') es 0).
+ */
+export function numeroDeCodigo(codigo: string): number {
+  const digitos = codigo.replace(/\D+/g, '')
+  if (!digitos) return Number.MAX_SAFE_INTEGER
+  const n = Number(digitos)
+  return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER
+}
+
+/** Los proyectos con SUS hitos, ORDENADOS POR SU CÓDIGO (DP-1 primero). */
 export async function listarProyectos(): Promise<Proyecto[]> {
   const [proyectos, hitos] = await Promise.all([
-    supabase.from('dev_proyecto').select(COLS_PROYECTO).order('created_at', { ascending: false }),
+    supabase.from('dev_proyecto').select(COLS_PROYECTO).order('codigo'),
     supabase.from('dev_hito').select('id, proyecto_codigo, nombre, orden, listo').order('orden')
   ])
   if (proyectos.error) throw proyectos.error
@@ -112,9 +126,13 @@ export async function listarProyectos(): Promise<Proyecto[]> {
     lista.push({ id: h.id, nombre: h.nombre, orden: h.orden, listo: h.listo })
     porProyecto.set(h.proyecto_codigo, lista)
   }
-  return ((proyectos.data ?? []) as FilaProyecto[]).map((f) =>
-    aProyecto(f, porProyecto.get(f.codigo) ?? [])
-  )
+  return ((proyectos.data ?? []) as FilaProyecto[])
+    .map((f) => aProyecto(f, porProyecto.get(f.codigo) ?? []))
+    // El orden NO puede salir de la base: un `order('codigo')` es
+    // alfabético (DP-1, DP-10, DP-2). Se reordena por el NÚMERO.
+    .sort(
+      (a, b) => numeroDeCodigo(a.codigo) - numeroDeCodigo(b.codigo) || a.codigo.localeCompare(b.codigo)
+    )
 }
 
 /** Los campos del formulario; `hitos` sólo se usa al CREAR. */

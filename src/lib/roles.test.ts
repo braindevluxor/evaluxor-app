@@ -84,15 +84,17 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(consola).toContain(
       "if (rol === 'DEVELOPER') return visibles.filter((s) => s.seccion === 'Métricas Dev')"
     )
-    // LAS DOS vistas del menú: Dashboard y Casos. Proyectos NO se ofrece
-    // (queda vivo por su URL —la información se tiene que migrar—).
+    // LAS TRES vistas del menú: Dashboard, Proyectos y Casos. Proyectos
+    // VOLVIÓ —seguía vivo sólo por su URL (`/helpdesk/proyectos`), o sea
+    // que no había forma de llegar a la pantalla donde se editan—.
     expect(consola).toContain("submenu: { label: 'Métricas Dev'")
     expect(consola).toContain("to: '/helpdesk/casos'")
+    expect(consola).toContain("to: '/helpdesk/proyectos'")
     const seccionDev =
       consola.match(/seccion: 'Métricas Dev'[\s\S]*?submenu: \{ label: 'Métricas Dev'/)?.[0] ?? '';
     expect(seccionDev).toContain("label: 'Dashboard'");
+    expect(seccionDev).toContain("label: 'Proyectos'");
     expect(seccionDev).toContain("label: 'Casos'");
-    expect(seccionDev).not.toContain('Proyectos');
     // El JUEZ ya NO la ve: su filtro sólo conserva Gran Cosecha.
     expect(consola).toContain("if (rol === 'JUEZ') return visibles.filter((s) => s.seccion === 'Gran Cosecha')")
 
