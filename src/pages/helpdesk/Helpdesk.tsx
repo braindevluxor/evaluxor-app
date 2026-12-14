@@ -2464,9 +2464,27 @@ export function HelpdeskPage() {
                       </form>
                       <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
                         <span className="text-slate-500">Concepto</span>
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
-                          {getCategoryIcon(selectedTicket.category)}
-                          {selectedTicket.category}
+                        {/* EL CONCEPTO SE EDITA ACÁ MISMO: el mismo patrón
+                            del lápiz de «Solicitado por», pero abre el
+                            editor del CATÁLOGO (renombrar / borrar), no el
+                            valor del caso — cambiar el concepto de este
+                            caso es otra cosa. */}
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span className="inline-flex items-center gap-1.5 truncate font-semibold text-slate-800">
+                            {getCategoryIcon(selectedTicket.category)}
+                            {selectedTicket.category}
+                          </span>
+                          {role === 'it' ? (
+                            <button
+                              type="button"
+                              onClick={() => abrirCatalogo('conceptos')}
+                              aria-label="Editar los conceptos"
+                              title="Editar los conceptos del tablero (renombrar o borrar)"
+                              className="p-1 rounded-lg text-slate-400 hover:text-primary-700 hover:bg-slate-100 cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          ) : null}
                         </span>
                       </div>
                       {/* ESTOS DOS ERAN DE LA TARJETA DE GESTIÓN, QUE SE

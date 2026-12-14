@@ -295,6 +295,10 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     // de la vista (`isCatalogosOpen`).
     expect(ayuda).toContain("abrirCatalogo('conceptos')")
     expect(ayuda).toContain("abrirCatalogo('estados')")
+    // …y el concepto además se edita desde el PANEL DEL CASO, que es
+    // donde se mira el valor (el lápiz de «Solicitado por» es de otra
+    // cosa: corrige quién solicita, no el catálogo).
+    expect(ayuda).toContain('aria-label="Editar los conceptos"')
     expect(ayuda).not.toContain('isCatalogosOpen')
   })
 
