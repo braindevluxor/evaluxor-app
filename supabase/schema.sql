@@ -10621,3 +10621,690 @@ create policy legales_storage on storage.objects
   for all to authenticated
   using (bucket_id = 'legales' and public.puede_legales())
   with check (bucket_id = 'legales' and public.puede_legales());
+
+-- Archivo consolidado: gastotrack.sql
+-- ###########################################################################
+-- ============================================================================
+-- GASTOTRACK — registro de gastos por departamento con LOGIN PROPIO
+--
+-- La app vieja era un AppSheet donde se entraba con el rol COORTH. GastoTrack
+-- la reemplaza DENTRO de EvaLuxor, pero con credenciales PROPIAS: sus
+-- usuarios NO pasan por Supabase Auth ni comparten sesión con la del
+-- evaluador — si compartieran, entrar a GastoTrack mataría la sesión de
+-- EvaLuxor del mismo navegador. Tres tablas, todas cerradas:
+--
+--  - `gastotrack_usuario`: usuario de acceso + hash con `crypt()` (pgcrypto,
+--    el mismo mecanismo que usa `intento_login`), rol (`COORTH` / `ADMIN`),
+--    bloqueo a los 5 intentos. SÓLO la administra el LÍDER desde EvaLuxor
+--    (política `es_lider()`): «administrat los usuarios donde mismo de
+--    evaluxor». El hash está FUERA del alcance del cliente (revoke + grant
+--    por columnas): ni el Líder lo puede leer por la API.
+--  - `gastotrack_sesion`: token aleatorio con vencimiento (7 días). Sin
+--    políticas: sólo la tocan las funciones `security definer`.
+--  - `gastotrack_gasto`: el registro (una fila = un gasto, con el ID de
+--    AppSheet en `codigo_appsheet` para poder re-importar sin duplicar).
+--    Sin políticas: se entra y sale por las RPC, que exigen token válido —
+--    anon no toca la tabla.
+--
+-- LAS RPC (todas `security definer`; las de la pantalla van sólo para
+-- `anon`, que es el rol con el que corre GastoTrack, que no tiene sesión
+-- de Supabase):
+--  - `gastotrack_login` / `gastotrack_salir` / `gastotrack_quien`: la
+--    sesión. Mismo contrato que `intento_login`: respuesta genérica si el
+--    usuario no existe, `restantes` y bloqueo a los 5 intentos.
+--  - `gastotrack_catalogos`, `gastotrack_listar_gastos` (filtros + total),
+--    `gastotrack_guardar_gasto`, `gastotrack_borrar_gasto`: el registro.
+--    Cualquier usuario activo del turno corrige lo que sea; quién tocó
+--    qué queda en `creado_por` / `actualizado_por`.
+--  - `gastotrack_admin_crear_usuario` / `gastotrack_admin_cambiar_password`:
+--    el alta desde EvaLuxor; adentro exigen `es_lider()`, así que el Líder
+--    administra sin tener cuenta de GastoTrack.
+--
+-- La MIGRACIÓN del histórico de AppSheet (34.203 filas) entra con INSERTs
+-- directos desde `scripts/importar_gastotrack.mjs` (corre como dueño de la
+-- tabla, no necesita token): conserva el ID original en `codigo_appsheet`,
+-- así que el archivo se puede volver a correr sin duplicar nada.
+--
+-- Columnas DERIVADAS que NO se guardan: DIA, MES, Año y Meses del CSV se
+-- calculan de `fecha` (son el mismo dato escrito dos veces). «Meses» además
+-- trae formato «1 ENERO», que sólo servía para el agrupador de AppSheet.
+-- ============================================================================
+
+create table if not exists public.gastotrack_usuario (
+  id uuid primary key default gen_random_uuid(),
+  usuario text not null unique,
+  nombre text not null default '',
+  password_hash text not null,
+  rol text not null default 'COORTH' check (rol in ('ADMIN', 'COORTH')),
+  activo boolean not null default true,
+  intentos_fallidos integer not null default 0,
+  bloqueado boolean not null default false,
+  creado_en timestamptz not null default now(),
+  actualizado_en timestamptz not null default now()
+);
+
+-- La identidad de login es case-insensitive: además del unique normal,
+-- éste impide que «Ana» y «ana» sean dos cuentas distintas.
+create unique index if not exists gastotrack_usuario_lower
+  on public.gastotrack_usuario (lower(usuario));
+
+-- DEPARTAMENTO del usuario (uno solo, como en la app vieja): si trae uno,
+-- LO QUE VE queda cortado a ese departamento — listado, catálogos, guardado
+-- y dashboard lo aplican ADENTRO de las RPC, así la restricción no depende
+-- de la pantalla. Vacío = sin recorte (ve todo), el caso del Líder.
+-- `if not exists` porque el bloque se corre dos veces.
+alter table public.gastotrack_usuario
+  add column if not exists departamento text not null default '';
+
+create table if not exists public.gastotrack_sesion (
+  token text primary key,
+  usuario_id uuid not null references public.gastotrack_usuario(id) on delete cascade,
+  creada timestamptz not null default now(),
+  expira timestamptz not null
+);
+create index if not exists gastotrack_sesion_expira on public.gastotrack_sesion (expira);
+
+create table if not exists public.gastotrack_gasto (
+  id uuid primary key default gen_random_uuid(),
+  codigo_appsheet text unique,          -- el «ID» del CSV; vacío en lo nuevo
+  fecha date,                           -- nullable: 29 filas viejas no traen fecha
+  sucursal text not null default '',
+  razon_social text not null default '',
+  concepto text not null default '',
+  numero_factura text not null default '',
+  fecha_factura date,
+  metodo_pago text not null default '',
+  monto_bs numeric(18, 2) not null default 0,
+  tasa_cambio numeric(18, 4) not null default 0,
+  conversion numeric(18, 2) not null default 0,
+  divisa text not null default '',
+  total numeric(18, 2) not null default 0,   -- TOTAL del CSV: el equivalente en USD
+  fecha_registro date,
+  observaciones text not null default '',
+  departamento text not null default '',
+  documento_adjunto text not null default '',
+  creado_por text not null default '',
+  actualizado_por text not null default '',
+  creado_en timestamptz not null default now(),
+  actualizado_en timestamptz not null default now()
+);
+create index if not exists gastotrack_gasto_fecha on public.gastotrack_gasto (fecha desc nulls last);
+create index if not exists gastotrack_gasto_departamento on public.gastotrack_gasto (departamento);
+
+-- TODAS con RLS encendida. Sólo `gastotrack_usuario` tiene política (la del
+-- Líder); las otras dos quedan sin ninguna, que es la cerradura más dura:
+-- nadie que no sea el dueño de las tablas las toca, ni siquiera anon.
+alter table public.gastotrack_usuario enable row level security;
+alter table public.gastotrack_sesion enable row level security;
+alter table public.gastotrack_gasto enable row level security;
+
+drop policy if exists gastotrack_usuario_lider on public.gastotrack_usuario;
+create policy gastotrack_usuario_lider on public.gastotrack_usuario
+  for all to authenticated
+  using (public.es_lider())
+  with check (public.es_lider());
+
+-- El hash NUNCA sale por la API (el alta y el cambio van por RPC), y las
+-- otras dos tablas quedan sin privilegios para el cliente: si alguien
+-- pide la tabla a PostgREST, ni RLS tiene que salvarnos.
+revoke select on public.gastotrack_usuario from anon, authenticated;
+grant select (id, usuario, nombre, rol, activo, bloqueado, intentos_fallidos, departamento, creado_en, actualizado_en)
+  on public.gastotrack_usuario to authenticated;
+revoke all on public.gastotrack_sesion from anon, authenticated;
+revoke all on public.gastotrack_gasto from anon, authenticated;
+
+-- ----------------------------------------------------------------------------
+-- LA SESIÓN: token en la tabla, no JWT. Un JWT propio obligaría a guardar el
+-- secreto de firma en el cliente; el token opaco se valida contra la base en
+-- cada llamada y se puede revocar de un UPDATE (o del logout).
+-- ----------------------------------------------------------------------------
+
+-- Interna: sólo la llaman las demás funciones (dueño), nunca el cliente.
+create or replace function public.gastotrack_sesion_valida(p_token text)
+returns public.gastotrack_usuario
+language sql stable security definer set search_path = public as $$
+  select u.*
+    from public.gastotrack_sesion s
+    join public.gastotrack_usuario u on u.id = s.usuario_id
+   where s.token = p_token
+     and s.expira > now()
+     and u.activo
+   limit 1;
+$$;
+revoke execute on function public.gastotrack_sesion_valida(text) from public, anon, authenticated;
+
+-- LOGIN: mismo contrato que `intento_login` (respuesta genérica, `restantes`,
+-- bloqueo a los 5). Si la contraseña está bien se emite el token de 7 días.
+create or replace function public.gastotrack_login(p_usuario text, p_password text)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_usr public.gastotrack_usuario%rowtype;
+  v_ok boolean;
+  v_token text;
+  v_expira timestamptz;
+begin
+  -- Barrido de vencidas: la tabla es chica (un usuario pocas sesiones).
+  delete from public.gastotrack_sesion where expira < now();
+
+  select * into v_usr from public.gastotrack_usuario
+   where lower(usuario) = lower(trim(coalesce(p_usuario, '')))
+   limit 1;
+
+  -- Usuario inexistente, inexistente o desactivado: la misma respuesta
+  -- genérica, para no revelar quién tiene cuenta acá.
+  if not found or not v_usr.activo then
+    return jsonb_build_object('ok', false, 'bloqueado', false, 'restantes', 5);
+  end if;
+
+  if v_usr.bloqueado then
+    return jsonb_build_object('ok', false, 'bloqueado', true, 'restantes', 0);
+  end if;
+
+  v_ok := crypt(coalesce(p_password, ''), v_usr.password_hash) = v_usr.password_hash;
+
+  if v_ok then
+    update public.gastotrack_usuario set intentos_fallidos = 0 where id = v_usr.id;
+    v_token := gen_random_uuid()::text || gen_random_uuid()::text;
+    v_expira := now() + interval '7 days';
+    insert into public.gastotrack_sesion (token, usuario_id, expira)
+    values (v_token, v_usr.id, v_expira);
+    return jsonb_build_object(
+      'ok', true, 'bloqueado', false, 'restantes', 5,
+      'token', v_token,
+      'usuario', v_usr.usuario,
+      'nombre', v_usr.nombre,
+      'rol', v_usr.rol,
+      'departamento', v_usr.departamento,
+      'expira', v_expira
+    );
+  end if;
+
+  v_usr.intentos_fallidos := v_usr.intentos_fallidos + 1;
+  if v_usr.intentos_fallidos >= 5 then
+    update public.gastotrack_usuario
+       set intentos_fallidos = 5, bloqueado = true, actualizado_en = now()
+     where id = v_usr.id;
+    return jsonb_build_object('ok', false, 'bloqueado', true, 'restantes', 0);
+  end if;
+
+  update public.gastotrack_usuario
+     set intentos_fallidos = v_usr.intentos_fallidos, actualizado_en = now()
+   where id = v_usr.id;
+  return jsonb_build_object('ok', false, 'bloqueado', false, 'restantes', 5 - v_usr.intentos_fallidos);
+end $$;
+revoke execute on function public.gastotrack_login(text, text) from public, authenticated;
+grant execute on function public.gastotrack_login(text, text) to anon;
+
+-- QUIÉN ES: valida el token (y barre vencidas). Es lo que la pantalla corre
+-- al recargar para restaurar la sesión.
+create or replace function public.gastotrack_quien(p_token text)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_usr public.gastotrack_usuario;
+begin
+  v_usr := public.gastotrack_sesion_valida(p_token);
+  if v_usr.id is null then
+    return jsonb_build_object('ok', false);
+  end if;
+  return jsonb_build_object(
+    'ok', true,
+    'usuario', v_usr.usuario,
+    'nombre', v_usr.nombre,
+    'rol', v_usr.rol,
+    'departamento', v_usr.departamento
+  );
+end $$;
+revoke execute on function public.gastotrack_quien(text) from public, authenticated;
+grant execute on function public.gastotrack_quien(text) to anon;
+
+-- LOGOUT: borra el token. Las demás sesiones del usuario no se tocan.
+create or replace function public.gastotrack_salir(p_token text)
+returns void
+language sql security definer set search_path = public as $$
+  delete from public.gastotrack_sesion where token = p_token;
+$$;
+revoke execute on function public.gastotrack_salir(text) from public, authenticated;
+grant execute on function public.gastotrack_salir(text) to anon;
+
+-- ----------------------------------------------------------------------------
+-- EL REGISTRO
+-- ----------------------------------------------------------------------------
+
+-- Catálogos de los filtros: las listas que se pueden elegir salen de los
+-- datos mismos (no hay tabla de sucursales/departamentos que mantener).
+-- Con departamento asignado, las TRES listas salen sólo de lo que ese
+-- usuario puede ver: el filtro nunca ofrece lo que la base no le va a devolver.
+create or replace function public.gastotrack_catalogos(p_token text)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_usr public.gastotrack_usuario;
+  v_vis text;
+begin
+  v_usr := public.gastotrack_sesion_valida(p_token);
+  if v_usr.id is null then
+    return jsonb_build_object('ok', false, 'error', 'sesion');
+  end if;
+  v_vis := nullif(v_usr.departamento, '');
+
+  return jsonb_build_object(
+    'ok', true,
+    'departamento', coalesce(v_vis, ''),
+    'departamentos', (
+      select coalesce(jsonb_agg(d order by d), '[]'::jsonb)
+      from (select distinct departamento d from public.gastotrack_gasto
+             where departamento <> '' and (v_vis is null or departamento = v_vis)) t
+    ),
+    'sucursales', (
+      select coalesce(jsonb_agg(s order by s), '[]'::jsonb)
+      from (select distinct sucursal s from public.gastotrack_gasto
+             where sucursal <> '' and (v_vis is null or departamento = v_vis)) t
+    ),
+    'metodos', (
+      select coalesce(jsonb_agg(m order by m), '[]'::jsonb)
+      from (select distinct metodo_pago m from public.gastotrack_gasto
+             where metodo_pago <> '' and (v_vis is null or departamento = v_vis)) t
+    )
+  );
+end $$;
+revoke execute on function public.gastotrack_catalogos(text) from public, authenticated;
+grant execute on function public.gastotrack_catalogos(text) to anon;
+
+-- LISTAR: filtros opcionales + total + página. Todo en UNA ida a la base
+-- (el `with` cuenta y pagina sobre el mismo conjunto), así el total y las
+-- filas no pueden discordarse.
+create or replace function public.gastotrack_listar_gastos(
+  p_token text,
+  p_departamento text default null,
+  p_sucursal text default null,
+  p_desde date default null,
+  p_hasta date default null,
+  p_busqueda text default null,
+  p_limite integer default 50,
+  p_offset integer default 0
+)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_usr public.gastotrack_usuario;
+  v_vis text;
+  v_dep text := nullif(trim(coalesce(p_departamento, '')), '');
+  v_suc text := nullif(trim(coalesce(p_sucursal, '')), '');
+  v_bus text := nullif(trim(coalesce(p_busqueda, '')), '');
+  v_total bigint;
+  v_filas jsonb;
+begin
+  v_usr := public.gastotrack_sesion_valida(p_token);
+  if v_usr.id is null then
+    return jsonb_build_object('ok', false, 'error', 'sesion');
+  end if;
+  -- EL CORTE DEL USUARIO: con departamento asignado, el pedido se recorta a
+  -- él aunque la pantalla mande otro filtro — el resultado es la
+  -- intersección, que da vacío si pide un departamento ajeno.
+  v_vis := nullif(v_usr.departamento, '');
+
+  with filtrados as (
+    select g.*
+      from public.gastotrack_gasto g
+     where (v_vis is null or g.departamento = v_vis)
+       and (v_dep is null or g.departamento = v_dep)
+       and (v_suc is null or g.sucursal = v_suc)
+       and (p_desde is null or g.fecha >= p_desde)
+       and (p_hasta is null or g.fecha <= p_hasta)
+       and (v_bus is null
+            or g.concepto ilike '%' || v_bus || '%'
+            or g.razon_social ilike '%' || v_bus || '%'
+            or g.numero_factura ilike '%' || v_bus || '%'
+            or g.observaciones ilike '%' || v_bus || '%'
+            or g.sucursal ilike '%' || v_bus || '%')
+  )
+  select
+    (select count(*) from filtrados),
+    coalesce((
+      select jsonb_agg(to_jsonb(f) order by f.fecha desc nulls last, f.creado_en desc)
+        from (select * from filtrados order by fecha desc nulls last, creado_en desc
+               limit least(greatest(coalesce(p_limite, 50), 1), 500)
+               offset greatest(coalesce(p_offset, 0), 0)) f
+    ), '[]'::jsonb)
+  into v_total, v_filas;
+
+  return jsonb_build_object('ok', true, 'total', v_total, 'filas', v_filas);
+end $$;
+revoke execute on function public.gastotrack_listar_gastos(text, text, text, date, date, text, integer, integer) from public, authenticated;
+grant execute on function public.gastotrack_listar_gastos(text, text, text, date, date, text, integer, integer) to anon;
+
+-- GUARDAR: alta (p_id null) o edición, con la misma llamada. `fecha` es la
+-- única obligatoria para lo manual — el histórico migrado puede traerla
+-- vacía, pero una fila nueva no se cuelga sin fecha.
+create or replace function public.gastotrack_guardar_gasto(p_token text, p_gasto jsonb, p_id uuid default null)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_usr public.gastotrack_usuario;
+  v_vis text;
+  v_id uuid;
+  v_fecha date := nullif(p_gasto ->> 'fecha', '')::date;
+begin
+  v_usr := public.gastotrack_sesion_valida(p_token);
+  if v_usr.id is null then
+    return jsonb_build_object('ok', false, 'error', 'sesion');
+  end if;
+  -- EL CORTE DEL USUARIO: con departamento asignado no se escribe fuera de
+  -- él — la alta se fuerza a SU departamento y la edición/borrado sólo
+  -- encuentran filas del suyo (las ajenas responden `no_existe`).
+  v_vis := nullif(v_usr.departamento, '');
+
+  if v_fecha is null then
+    return jsonb_build_object('ok', false, 'error', 'fecha');
+  end if;
+
+  if p_id is null then
+    insert into public.gastotrack_gasto (
+      codigo_appsheet, fecha, sucursal, razon_social, concepto, numero_factura,
+      fecha_factura, metodo_pago, monto_bs, tasa_cambio, conversion, divisa,
+      total, fecha_registro, observaciones, departamento, documento_adjunto,
+      creado_por, actualizado_por
+    ) values (
+      nullif(p_gasto ->> 'codigo_appsheet', ''),
+      v_fecha,
+      coalesce(p_gasto ->> 'sucursal', ''),
+      coalesce(p_gasto ->> 'razon_social', ''),
+      coalesce(p_gasto ->> 'concepto', ''),
+      coalesce(p_gasto ->> 'numero_factura', ''),
+      nullif(p_gasto ->> 'fecha_factura', '')::date,
+      coalesce(p_gasto ->> 'metodo_pago', ''),
+      coalesce(nullif(p_gasto ->> 'monto_bs', '')::numeric, 0),
+      coalesce(nullif(p_gasto ->> 'tasa_cambio', '')::numeric, 0),
+      coalesce(nullif(p_gasto ->> 'conversion', '')::numeric, 0),
+      coalesce(p_gasto ->> 'divisa', ''),
+      coalesce(nullif(p_gasto ->> 'total', '')::numeric, 0),
+      nullif(p_gasto ->> 'fecha_registro', '')::date,
+      coalesce(p_gasto ->> 'observaciones', ''),
+      coalesce(v_vis, coalesce(p_gasto ->> 'departamento', '')),
+      coalesce(p_gasto ->> 'documento_adjunto', ''),
+      v_usr.usuario, v_usr.usuario
+    )
+    returning id into v_id;
+  else
+    update public.gastotrack_gasto set
+      fecha = v_fecha,
+      sucursal = coalesce(p_gasto ->> 'sucursal', ''),
+      razon_social = coalesce(p_gasto ->> 'razon_social', ''),
+      concepto = coalesce(p_gasto ->> 'concepto', ''),
+      numero_factura = coalesce(p_gasto ->> 'numero_factura', ''),
+      fecha_factura = nullif(p_gasto ->> 'fecha_factura', '')::date,
+      metodo_pago = coalesce(p_gasto ->> 'metodo_pago', ''),
+      monto_bs = coalesce(nullif(p_gasto ->> 'monto_bs', '')::numeric, 0),
+      tasa_cambio = coalesce(nullif(p_gasto ->> 'tasa_cambio', '')::numeric, 0),
+      conversion = coalesce(nullif(p_gasto ->> 'conversion', '')::numeric, 0),
+      divisa = coalesce(p_gasto ->> 'divisa', ''),
+      total = coalesce(nullif(p_gasto ->> 'total', '')::numeric, 0),
+      fecha_registro = nullif(p_gasto ->> 'fecha_registro', '')::date,
+      observaciones = coalesce(p_gasto ->> 'observaciones', ''),
+      departamento = coalesce(v_vis, coalesce(p_gasto ->> 'departamento', '')),
+      documento_adjunto = coalesce(p_gasto ->> 'documento_adjunto', ''),
+      actualizado_por = v_usr.usuario,
+      actualizado_en = now()
+    where id = p_id
+      and (v_vis is null or departamento = v_vis)
+    returning id into v_id;
+
+    if v_id is null then
+      return jsonb_build_object('ok', false, 'error', 'no_existe');
+    end if;
+  end if;
+
+  return jsonb_build_object('ok', true, 'id', v_id);
+end $$;
+revoke execute on function public.gastotrack_guardar_gasto(text, jsonb, uuid) from public, authenticated;
+grant execute on function public.gastotrack_guardar_gasto(text, jsonb, uuid) to anon;
+
+-- BORRAR: cualquier usuario activo corrige su registro (la app vieja
+-- también lo permitía); el rastro de quién borró no queda en la fila
+-- (se borra), por eso el borrado es un hecho explícito del turno.
+create or replace function public.gastotrack_borrar_gasto(p_token text, p_id uuid)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_usr public.gastotrack_usuario;
+  v_vis text;
+  v_borrado uuid;
+begin
+  v_usr := public.gastotrack_sesion_valida(p_token);
+  if v_usr.id is null then
+    return jsonb_build_object('ok', false, 'error', 'sesion');
+  end if;
+  -- Igual que en guardar: fuera del departamento del usuario no existe nada
+  -- que borrar.
+  v_vis := nullif(v_usr.departamento, '');
+
+  delete from public.gastotrack_gasto
+   where id = p_id
+     and (v_vis is null or departamento = v_vis)
+   returning id into v_borrado;
+  if v_borrado is null then
+    return jsonb_build_object('ok', false, 'error', 'no_existe');
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+revoke execute on function public.gastotrack_borrar_gasto(text, uuid) from public, authenticated;
+grant execute on function public.gastotrack_borrar_gasto(text, uuid) to anon;
+
+-- DASHBOARD: los agregados de `/gastotrack/dashboard` en UNA ida a la base,
+-- con el MISMO corte del usuario que el listado — si tiene departamento
+-- asignado, todas las series salen sólo de él (aquí, no en la pantalla) —
+-- y con el RANGO DE FECHAS opcional, que recorta todos los agregados.
+-- La firma vieja (sin fechas) se cae antes, o `create or replace` crearía
+-- una sobrecarga con DOS funciones.
+drop function if exists public.gastotrack_dashboard(text);
+create or replace function public.gastotrack_dashboard(
+  p_token text,
+  p_desde date default null,
+  p_hasta date default null
+)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  v_usr public.gastotrack_usuario;
+  v_vis text;
+  v_total bigint;
+  v_monto numeric;
+  v_monto_bs numeric;
+  v_por_mes jsonb;
+  v_por_departamento jsonb;
+  v_por_sucursal jsonb;
+  v_por_metodo jsonb;
+begin
+  v_usr := public.gastotrack_sesion_valida(p_token);
+  if v_usr.id is null then
+    return jsonb_build_object('ok', false, 'error', 'sesion');
+  end if;
+  v_vis := nullif(v_usr.departamento, '');
+
+  -- DOS monedas: `total` es el TOTAL del CSV (USD) y `monto_bs` el MONTO
+  -- BS. — el tablero las muestra las dos. Con el rango puesto, las filas
+  -- sin fecha quedan FUERA (no caen en ningún mes del rango).
+  select count(*), coalesce(sum(total), 0), coalesce(sum(monto_bs), 0)
+    into v_total, v_monto, v_monto_bs
+    from public.gastotrack_gasto g
+   where (v_vis is null or g.departamento = v_vis)
+     and (p_desde is null or g.fecha >= p_desde)
+     and (p_hasta is null or g.fecha <= p_hasta);
+
+  -- La evolución mensual: sólo filas con fecha (las 0 sin fecha no se
+  -- cuelgan de ningún mes), orden cronológico.
+  select coalesce(jsonb_agg(to_jsonb(x) order by x.mes), '[]'::jsonb)
+    into v_por_mes
+    from (
+      select to_char(g.fecha, 'YYYY-MM') as mes,
+             count(*)::int as gastos,
+             round(coalesce(sum(g.total), 0), 2) as monto,
+             round(coalesce(sum(g.monto_bs), 0), 2) as monto_bs
+        from public.gastotrack_gasto g
+       where g.fecha is not null
+         and (v_vis is null or g.departamento = v_vis)
+         and (p_desde is null or g.fecha >= p_desde)
+         and (p_hasta is null or g.fecha <= p_hasta)
+       group by 1
+    ) x;
+
+  select coalesce(jsonb_agg(to_jsonb(x) order by x.monto desc nulls last), '[]'::jsonb)
+    into v_por_departamento
+    from (
+      select nullif(g.departamento, '') as departamento,
+             count(*)::int as gastos,
+             round(coalesce(sum(g.total), 0), 2) as monto,
+             round(coalesce(sum(g.monto_bs), 0), 2) as monto_bs
+        from public.gastotrack_gasto g
+       where (v_vis is null or g.departamento = v_vis)
+         and (p_desde is null or g.fecha >= p_desde)
+         and (p_hasta is null or g.fecha <= p_hasta)
+       group by 1
+    ) x;
+
+  -- TODAS las sucursales, de más a menos: en barras verticales entran
+  -- completas (son 22), sin el corte a 10 que traía el corte de «top».
+  select coalesce(jsonb_agg(to_jsonb(x) order by x.monto desc), '[]'::jsonb)
+    into v_por_sucursal
+    from (
+      select nullif(g.sucursal, '') as sucursal,
+             count(*)::int as gastos,
+             round(coalesce(sum(g.total), 0), 2) as monto,
+             round(coalesce(sum(g.monto_bs), 0), 2) as monto_bs
+        from public.gastotrack_gasto g
+       where (v_vis is null or g.departamento = v_vis)
+         and (p_desde is null or g.fecha >= p_desde)
+         and (p_hasta is null or g.fecha <= p_hasta)
+       group by 1
+       order by sum(g.total) desc
+    ) x;
+
+  select coalesce(jsonb_agg(to_jsonb(x) order by x.monto desc), '[]'::jsonb)
+    into v_por_metodo
+    from (
+      select nullif(g.metodo_pago, '') as metodo,
+             count(*)::int as gastos,
+             round(coalesce(sum(g.total), 0), 2) as monto,
+             round(coalesce(sum(g.monto_bs), 0), 2) as monto_bs
+        from public.gastotrack_gasto g
+       where (v_vis is null or g.departamento = v_vis)
+         and (p_desde is null or g.fecha >= p_desde)
+         and (p_hasta is null or g.fecha <= p_hasta)
+       group by 1
+    ) x;
+
+  return jsonb_build_object(
+    'ok', true,
+    'departamento', coalesce(v_vis, ''),
+    'total_gastos', v_total,
+    'total_monto', round(v_monto, 2),
+    'total_monto_bs', round(v_monto_bs, 2),
+    'por_mes', v_por_mes,
+    'por_departamento', v_por_departamento,
+    'por_sucursal', v_por_sucursal,
+    'por_metodo', v_por_metodo
+  );
+end $$;
+revoke execute on function public.gastotrack_dashboard(text, date, date) from public, authenticated;
+grant execute on function public.gastotrack_dashboard(text, date, date) to anon;
+
+-- ----------------------------------------------------------------------------
+-- LA ADMINISTRACIÓN DESDE EVALUXOR (rol LÍDER)
+--
+-- El alta no puede ser un INSERT del cliente: el hash sale de `crypt()`, que
+-- es SQL. Como la función es `security definer` y adentro exige `es_lider()`,
+-- se da de alta con la sesión de EvaLuxor sin necesidad de cuenta de
+-- GastoTrack — que es lo que pidió el usuario: administrar los usuarios
+-- «donde mismo de evaluxor».
+-- ----------------------------------------------------------------------------
+
+-- El alta con departamento: la firma VIEJA (sin departamento) se cae antes,
+-- o `create or replace` crearía una sobrecarga y quedarían DOS funciones.
+drop function if exists public.gastotrack_admin_crear_usuario(text, text, text, text);
+create or replace function public.gastotrack_admin_crear_usuario(
+  p_usuario text, p_nombre text, p_password text, p_rol text default 'COORTH',
+  p_departamento text default ''
+)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_id uuid;
+begin
+  if not public.es_lider() then
+    return jsonb_build_object('ok', false, 'error', 'permiso');
+  end if;
+  if length(coalesce(p_password, '')) < 6 then
+    return jsonb_build_object('ok', false, 'error', 'password_corta');
+  end if;
+  if p_rol not in ('ADMIN', 'COORTH') then
+    return jsonb_build_object('ok', false, 'error', 'rol');
+  end if;
+  if length(trim(coalesce(p_usuario, ''))) < 3 then
+    return jsonb_build_object('ok', false, 'error', 'usuario');
+  end if;
+
+  begin
+    insert into public.gastotrack_usuario (usuario, nombre, password_hash, rol, departamento)
+    values (lower(trim(p_usuario)), trim(coalesce(p_nombre, '')),
+            crypt(p_password, gen_salt('bf')), p_rol,
+            trim(coalesce(p_departamento, '')))
+    returning id into v_id;
+  exception when unique_violation then
+    return jsonb_build_object('ok', false, 'error', 'existe');
+  end;
+
+  return jsonb_build_object('ok', true, 'id', v_id);
+end $$;
+revoke execute on function public.gastotrack_admin_crear_usuario(text, text, text, text, text) from public, anon;
+grant execute on function public.gastotrack_admin_crear_usuario(text, text, text, text, text) to authenticated;
+
+-- Cambiar la contraseña (o desbloquear de paso, que es el motivo real:
+-- un usuario bloqueado llama al Líder).
+create or replace function public.gastotrack_admin_cambiar_password(p_id uuid, p_password text)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  if not public.es_lider() then
+    return jsonb_build_object('ok', false, 'error', 'permiso');
+  end if;
+  if length(coalesce(p_password, '')) < 6 then
+    return jsonb_build_object('ok', false, 'error', 'password_corta');
+  end if;
+
+  update public.gastotrack_usuario
+     set password_hash = crypt(p_password, gen_salt('bf')),
+         intentos_fallidos = 0,
+         bloqueado = false,
+         actualizado_en = now()
+   where id = p_id;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'no_existe');
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+revoke execute on function public.gastotrack_admin_cambiar_password(uuid, text) from public, anon;
+grant execute on function public.gastotrack_admin_cambiar_password(uuid, text) to authenticated;
+
+-- Los DEPARTAMENTOS que existen en el registro, para el selector del alta:
+-- la tabla de gastos está cerrada, así que el Líder no la puede leer
+-- directo ni para armar el datalist.
+create or replace function public.gastotrack_admin_departamentos()
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.es_lider() then
+    return jsonb_build_object('ok', false, 'error', 'permiso');
+  end if;
+  return jsonb_build_object(
+    'ok', true,
+    'departamentos', (
+      select coalesce(jsonb_agg(d order by d), '[]'::jsonb)
+      from (select distinct departamento d from public.gastotrack_gasto where departamento <> '') t
+    )
+  );
+end $$;
+revoke execute on function public.gastotrack_admin_departamentos() from public, anon;
+grant execute on function public.gastotrack_admin_departamentos() to authenticated;

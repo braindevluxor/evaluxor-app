@@ -18,6 +18,10 @@ import { EditarConciliacion } from './pages/EditarConciliacion'
 import { CargadorPantalla } from './components/ui'
 import { AvisoHost } from './components/AvisoHost'
 import { ErrorBoundary } from './components/ErrorBoundary'
+// El CHASIS de GastoTrack va EAGER (sin lazy): es la cabecera que tiene
+// que estar montada aunque el contenido de sus rutas cargue — ver la ruta
+// madre `/gastotrack/app` más abajo.
+import { GastoTrackLayout } from './pages/gastotrack/GastoTrackLayout'
 
 const EvaluarResumen = lazy(() => import('./pages/evaluar/EvaluarResumen').then((m) => ({ default: m.EvaluarResumen })))
 const MisEvaluaciones = lazy(() => import('./pages/evaluar/MisEvaluaciones').then((m) => ({ default: m.MisEvaluaciones })))
@@ -31,6 +35,22 @@ const UnidadesPage = lazy(() => import('./pages/config/Unidades').then((m) => ({
 const ModulosPage = lazy(() => import('./pages/config/Modulos').then((m) => ({ default: m.ModulosPage })))
 const ItemsPage = lazy(() => import('./pages/config/Items').then((m) => ({ default: m.ItemsPage })))
 const UsuariosPage = lazy(() => import('./pages/config/Usuarios').then((m) => ({ default: m.UsuariosPage })))
+// GASTOTRACK: el registro de gastos con LOGIN PROPIO — sus cuentas no son
+// cuentas de EvaLuxor (tabla y RPC propias, ver `gastotrack.sql`), así que
+// las dos rutas de la app van FUERA de `RequireAuth`. La administración de
+// esos usuarios sí vive en la consola, para el Líder.
+const GastoTrackLogin = lazy(() =>
+  import('./pages/gastotrack/GastoTrackLogin').then((m) => ({ default: m.GastoTrackLogin }))
+)
+const GastoTrackApp = lazy(() =>
+  import('./pages/gastotrack/GastoTrackApp').then((m) => ({ default: m.GastoTrackApp }))
+)
+const GastoTrackDashboard = lazy(() =>
+  import('./pages/gastotrack/GastoTrackDashboard').then((m) => ({ default: m.GastoTrackDashboard }))
+)
+const GastoTrackUsuariosPage = lazy(() =>
+  import('./pages/config/GastoTrackUsuarios').then((m) => ({ default: m.GastoTrackUsuarios }))
+)
 // Bonos por desempeño: qué cargos gozan de bono y el pago de los mismos.
 const BonosPage = lazy(() => import('./pages/config/Bonos').then((m) => ({ default: m.BonosPage })))
 // Tabulador de paquetes: las cifras de Talento Humano por cargo, en BS y
@@ -160,6 +180,21 @@ function Rutas() {
                         autorización es la RPC (`ver_menu_publico`), que
                         devuelve una sucursal o nada. */}
                     <Route path="/menu/:sucursalId" element={<MenuPublico />} />
+                    {/* GASTOTRACK: la puerta y el registro, con SU propio
+                        login. Sin `RequireAuth` a propósito — la cerradura
+                        es el token de `gastotrack_sesion`, y entrar acá no
+                        toca ni pide la sesión de Supabase Auth. */}
+                    <Route path="/gastotrack" element={<GastoTrackLogin />} />
+                    {/* EL CHASIS es una RUTA MADRE: queda montado y al
+                        cambiar entre Registro y Dashboard sólo cambia el
+                        `<Outlet>` — la barra no desaparece. Va EAGER (sin
+                        lazy) y el `Suspense` del contenido vive dentro de
+                        él, así que un chunk nuevo también se carga sin
+                        tocar la cabecera. */}
+                    <Route element={<GastoTrackLayout />}>
+                      <Route path="/gastotrack/app" element={<GastoTrackApp />} />
+                      <Route path="/gastotrack/dashboard" element={<GastoTrackDashboard />} />
+                    </Route>
                     <Route
                       path="/evaluaciones/:evaluacionId"
                       element={
@@ -348,6 +383,9 @@ function Rutas() {
                       />
                       <Route path="/config/items" element={<SoloLider><ItemsPage /></SoloLider>} />
                       <Route path="/config/usuarios" element={<SoloLider><UsuariosPage /></SoloLider>} />
+                    {/* GASTOTRACK · USUARIOS: el alta y la gestión de las
+                        cuentas del registro de gastos, desde EvaLuxor. */}
+                    <Route path="/config/gastotrack" element={<SoloLider><GastoTrackUsuariosPage /></SoloLider>} />
                       {/* Bonos por desempeño: es manejo de plata de RRHH, así
                           que entran los DOS roles que lo gestionan —LÍDER y
                           GERENTE TH— y el RLS (`puede_bonos`) vuelve a pedir

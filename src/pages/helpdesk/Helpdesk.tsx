@@ -226,12 +226,21 @@ function GuiaGrafico({
  * - Al montar el arco se llena una vez (`.medidor-llena`, en `index.css`);
  *   con `prefers-reduced-motion` nace lleno y queda quieto.
  */
-function MedidorTiempo({ minutos }: { minutos: number }) {
+function MedidorTiempo({ minutos }: { minutos: number | null }) {
   const TECHO = 180;
   const SLA = 120;
-  const fraccion = Math.max(0, Math.min(minutos / TECHO, 1));
+  // `null` = no hay resueltos en el rango: arco apagado y cifra «—», sin
+  // inventar un valor que el operador leería como dato real.
+  const fraccion = minutos === null ? 0 : Math.max(0, Math.min(minutos / TECHO, 1));
   const largo = Math.round(Math.PI * 84); // π × el radio del arco (84)
-  const color = minutos <= SLA ? HEX_CUMPLE : minutos <= TECHO ? HEX_RIESGO : HEX_NO_CUMPLE;
+  const color =
+    minutos === null
+      ? 'var(--color-slate-300)'
+      : minutos <= SLA
+        ? HEX_CUMPLE
+        : minutos <= TECHO
+          ? HEX_RIESGO
+          : HEX_NO_CUMPLE;
   const offset = Math.round(largo * (1 - fraccion) * 100) / 100;
   // La marca de la meta: el punto del arco que corresponde a 120 min.
   const alfa = Math.PI * (1 - SLA / TECHO);
@@ -246,7 +255,11 @@ function MedidorTiempo({ minutos }: { minutos: number }) {
       viewBox="0 0 200 120"
       className="w-full max-w-[210px]"
       role="img"
-      aria-label={`Tiempo promedio: ${minutos} minutos. Meta del SLA: ${SLA} minutos.`}
+      aria-label={
+        minutos === null
+          ? `Sin resueltos en el rango. Meta del SLA: ${SLA} minutos.`
+          : `Tiempo promedio: ${minutos} minutos. Meta del SLA: ${SLA} minutos.`
+      }
     >
       <path
         d="M 16 102 A 84 84 0 0 1 184 102"
@@ -271,12 +284,17 @@ function MedidorTiempo({ minutos }: { minutos: number }) {
         y1={marca.y1}
         x2={marca.x2}
         y2={marca.y2}
-        stroke="var(--color-slate-400)"
+        stroke="var(--color-slate-500)"
         strokeWidth={2.5}
         strokeLinecap="round"
       />
+      {/* LA META EN EL ARCO: la marca de los 120 min era código mudo —el
+          cumplimiento se leía sólo por color—; ahora lleva su etiqueta. */}
+      <text x={152} y={14} textAnchor="middle" fontSize={10} fontWeight={700} className="fill-slate-500">
+        2h
+      </text>
       <text x={100} y={94} textAnchor="middle" fontSize={40} fontWeight={900} letterSpacing={-1.5} className="fill-slate-900">
-        {minutos}
+        {minutos ?? '—'}
       </text>
       <text x={100} y={116} textAnchor="middle" fontSize={11} fontWeight={700} letterSpacing={1.5} className="fill-slate-500">
         MIN
@@ -607,18 +625,29 @@ export function HelpdeskPage() {
     const resolvedWithTime = ticketsDashboard.filter(
       (t) => typeof t.resolutionMinutes === 'number' && t.resolutionMinutes > 0
     );
+    // SIN DATOS = `null`, nunca un número inventado: el MEDIDOR muestra «—»
+    // y su pie lo dice, en vez de presentar un «78 min» fabricado como si
+    // fuera métrica verificable (principio 4: cifras verificables).
     const avgMinutes =
       resolvedWithTime.length > 0
         ? Math.round(
             resolvedWithTime.reduce((acc, item) => acc + (item.resolutionMinutes ?? 0), 0) /
               resolvedWithTime.length
           )
-        : 78;
+        : null;
 
     // Los MINUTOS crudos: los pinta el MEDIDOR del dashboard (la cadena
     // «1.3h» ya no hace falta — el número va adentro del arco).
     return { total, open, inProgress, resolved, critical, avgMinutes };
   }, [ticketsDashboard]);
+
+  // El RANGO ACTIVO en texto corto para el pie del rail del dashboard:
+  // «Histórico completo» sin filtro, y las dos orillas en dd/mm/aaaa cuando
+  // lo hay («…» del lado que falta).
+  const rangoTexto =
+    filtroDesde || filtroHasta
+      ? `${filtroDesde ? filtroDesde.split('-').reverse().join('/') : '…'} – ${filtroHasta ? filtroHasta.split('-').reverse().join('/') : '…'}`
+      : 'Histórico completo';
 
   // Carga de trabajo por responsable para el Dashboard
   const techWorkload = useMemo(() => {
@@ -1324,7 +1353,7 @@ export function HelpdeskPage() {
                 Ver todo
               </button>
             ) : (
-              <span className="text-[11px] text-slate-400 font-semibold hidden xl:inline">
+              <span className="text-[11px] text-slate-500 font-semibold hidden xl:inline">
                 Histórico completo
               </span>
             )}
@@ -1362,178 +1391,245 @@ export function HelpdeskPage() {
           />
         )}
         {activeView === 'dashboard' && (
-          <main className="space-y-6">
-            <div className="max-w-[1500px] w-full mx-auto space-y-6">
-              {/* FILA DE TARJETAS KPI: el MURO DE CIFRAS — la cifra gigante
-                  primero, la etiqueta en versalitas arriba y el estado en su
-                  punto de color. La tinta va con tokens del tema, así los
-                  números se leen igual en claro y en oscuro. */}
-              <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-                <div className="border border-slate-200/90 bg-white p-5 shadow-sm">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Casos</span>
-                    <BarChart3 className="h-4 w-4 text-slate-400" />
+          <main>
+            {/* EL TABLERO ENTERO EN PANTALLA, SIN SCROLL: en `lg` el alto del
+                contenedor es el viewport menos la barra de la consola (64px,
+                `min-h-16`) y el padding del `<main>` (py-6 = 48px) —7rem—, y
+                el `overflow-hidden` cierra la cuenta: nada se desborda. Las
+                CIFRAS bajan de la fila de arriba a un RAIL VERTICAL a la
+                izquierda; a la derecha sólo quedan los gráficos, que se
+                reparten el alto sobrante con `flex-1` + `min-h-0` (y
+                `height="100%"` en los ResponsiveContainer). Por debajo de `lg`
+                (teléfono/tablet) sigue siendo la pila de siempre, con su
+                scroll natural. */}
+            <div className="max-w-[1500px] w-full mx-auto flex flex-col gap-3 lg:h-[calc(100vh-7rem)] lg:min-h-0 lg:flex-row lg:overflow-hidden">
+              {/* RAIL DE CIFRAS: las seis fichas de la fila de arriba, una
+                  bajo otra. La cifra viaja a la DERECHA de cada ficha, junto
+                  a su icono, para que el rail quede angosto (w-56) y las seis
+                  entren en el alto sin scroll; a la izquierda quedan la
+                  etiqueta en versalitas, su bajada y el punto de color. La
+                  tinta va con tokens del tema, así los números se leen igual
+                  en claro y en oscuro. */}
+              {/* Sin `justify-between`: las fichas van JUNTAS con su gap de
+                  12px y el sobrante de alto queda vacío abajo del rail —
+                  estirarlas era el hueco grande que separaba los contenedores. */}
+              <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:min-h-0 lg:w-56 lg:shrink-0 lg:flex-col lg:overflow-y-auto">
+                {/* LA CIFRA PRIMERO: en cada ficha el número entra por la
+                    izquierda a todo el tamaño y la etiqueta con su bajada
+                    queda a la derecha —el ojo aterriza en el dato, que es la
+                    tesis del muro de cifras. El Total va un paso arriba
+                    (text-5xl) para tener pico; el icono cierra a la derecha
+                    como sello. */}
+                <div className="border border-slate-200/90 bg-white px-4 py-3 shadow-sm">
+                  <div className="flex items-center gap-3">
+                    <p className="shrink-0 text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
+                      {stats.total}
+                    </p>
+                    <div className="min-w-0 flex-1">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Casos</span>
+                      <p className="mt-0.5 text-[11px] leading-tight text-slate-500">Histórico en el rango</p>
+                    </div>
+                    <BarChart3 className="h-4 w-4 shrink-0 text-slate-400" />
                   </div>
-                  <p className="mt-3 text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
-                    {stats.total}
-                  </p>
-                  <p className="mt-2 text-[11px] text-slate-500">Histórico en el rango</p>
                 </div>
 
-                <div className="border border-slate-200/90 bg-white p-5 shadow-sm">
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--color-sky-600)' }} />
-                      Abiertos
-                    </span>
-                    <Inbox className="h-4 w-4 text-slate-400" />
+                <div className="border border-slate-200/90 bg-white px-4 py-3 shadow-sm">
+                  <div className="flex items-center gap-3">
+                    <p className="shrink-0 text-4xl font-black leading-none tracking-tight tabular-nums text-slate-900">
+                      {stats.open}
+                    </p>
+                    <div className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        <span className="h-1.5 w-1.5 rounded-full" style={{ background: 'var(--color-sky-600)' }} />
+                        Abiertos
+                      </span>
+                      <p className="mt-0.5 text-[11px] leading-tight text-slate-500">Pendientes por tomar</p>
+                    </div>
+                    <Inbox className="h-4 w-4 shrink-0 text-slate-400" />
                   </div>
-                  <p className="mt-3 text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
-                    {stats.open}
-                  </p>
-                  <p className="mt-2 text-[11px] text-slate-500">Pendientes por tomar</p>
                 </div>
 
-                <div className="border border-slate-200/90 bg-white p-5 shadow-sm">
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: HEX_RIESGO }} />
-                      En Progreso
-                    </span>
-                    <Clock className="h-4 w-4 text-slate-400" />
+                <div className="border border-slate-200/90 bg-white px-4 py-3 shadow-sm">
+                  <div className="flex items-center gap-3">
+                    <p className="shrink-0 text-4xl font-black leading-none tracking-tight tabular-nums text-slate-900">
+                      {stats.inProgress}
+                    </p>
+                    <div className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        <span className="h-1.5 w-1.5 rounded-full" style={{ background: HEX_RIESGO }} />
+                        En Progreso
+                      </span>
+                      <p className="mt-0.5 text-[11px] leading-tight text-slate-500">Siendo atendidos</p>
+                    </div>
+                    <Clock className="h-4 w-4 shrink-0 text-slate-400" />
                   </div>
-                  <p className="mt-3 text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
-                    {stats.inProgress}
-                  </p>
-                  <p className="mt-2 text-[11px] text-slate-500">Siendo atendidos</p>
                 </div>
 
-                <div className="border border-slate-200/90 bg-white p-5 shadow-sm">
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: HEX_NO_CUMPLE }} />
-                      Críticos / Altos
-                    </span>
-                    <Flame className="h-4 w-4 text-slate-400" />
+                <div className="border border-slate-200/90 bg-white px-4 py-3 shadow-sm">
+                  <div className="flex items-center gap-3">
+                    <p className="shrink-0 text-4xl font-black leading-none tracking-tight tabular-nums text-slate-900">
+                      {stats.critical}
+                    </p>
+                    <div className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        <span className="h-1.5 w-1.5 rounded-full" style={{ background: HEX_NO_CUMPLE }} />
+                        Críticos / Altos
+                      </span>
+                      <p className="mt-0.5 text-[11px] leading-tight text-slate-500">Atención urgente</p>
+                    </div>
+                    <Flame className="h-4 w-4 shrink-0 text-slate-400" />
                   </div>
-                  <p className="mt-3 text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
-                    {stats.critical}
-                  </p>
-                  <p className="mt-2 text-[11px] text-slate-500">Atención urgente</p>
                 </div>
 
-                <div className="border border-slate-200/90 bg-white p-5 shadow-sm">
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: HEX_CUMPLE }} />
-                      Resueltos
-                    </span>
-                    <CheckCircle2 className="h-4 w-4 text-slate-400" />
+                <div className="border border-slate-200/90 bg-white px-4 py-3 shadow-sm">
+                  <div className="flex items-center gap-3">
+                    <p className="shrink-0 text-4xl font-black leading-none tracking-tight tabular-nums text-slate-900">
+                      {stats.resolved}
+                    </p>
+                    <div className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        <span className="h-1.5 w-1.5 rounded-full" style={{ background: HEX_CUMPLE }} />
+                        Resueltos
+                      </span>
+                      <p className="mt-0.5 text-[11px] leading-tight text-slate-500">Solucionados con éxito</p>
+                    </div>
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-slate-400" />
                   </div>
-                  <p className="mt-3 text-5xl font-black leading-none tracking-tight tabular-nums text-slate-900">
-                    {stats.resolved}
-                  </p>
-                  <p className="mt-2 text-[11px] text-slate-500">Solucionados con éxito</p>
                 </div>
 
                 {/* El MEDIDOR: la cifra adentro del arco, con la marca del
                     SLA. Es la única tarjeta con animación del tablero. */}
-                <div className="flex flex-col border border-slate-200/90 bg-white p-5 shadow-sm">
+                <div className="flex flex-col border border-slate-200/90 bg-white px-4 py-3 shadow-sm">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Tiempo Promedio</span>
                     <TrendingUp className="h-4 w-4 text-slate-400" />
                   </div>
-                  <div className="mt-2 flex justify-center">
+                  <div className="mt-1 flex justify-center">
                     <MedidorTiempo minutos={stats.avgMinutes} />
                   </div>
-                  <p className="mt-auto pt-1 text-center text-[11px] font-bold text-green-700">Meta SLA: &lt; 2h</p>
+                  {/* El pie dice el VEREDICTO con forma y color (nunca sólo
+                      color), o el motivo de no haber dato. */}
+                  {stats.avgMinutes === null ? (
+                    <p className="mt-1 text-center text-[11px] font-bold text-slate-500">
+                      Sin resueltos en el rango
+                    </p>
+                  ) : stats.avgMinutes <= 120 ? (
+                    <p className="mt-1 flex items-center justify-center gap-1 text-[11px] font-bold text-green-700">
+                      <Check className="h-3 w-3" />
+                      Dentro de la meta (&lt; 2h)
+                    </p>
+                  ) : (
+                    <p className="mt-1 flex items-center justify-center gap-1 text-[11px] font-bold text-rose-600">
+                      <X className="h-3 w-3" />+{stats.avgMinutes - 120} min sobre la meta
+                    </p>
+                  )}
+                </div>
+
+                {/* EL PIE DEL RAIL: el rango activo y su conteo —llena el
+                    sobrante de alto con información en vez de hueco muerto
+                    (`mt-auto` lo empuja al fondo en `lg`). */}
+                <div className="mt-auto border-t border-slate-200/90 pt-2 text-[11px] leading-tight text-slate-500">
+                  <p className="font-bold uppercase tracking-wider">{rangoTexto}</p>
+                  <p className="mt-0.5">
+                    {stats.total} {stats.total === 1 ? 'caso' : 'casos'} en el rango
+                  </p>
                 </div>
               </section>
 
-              {/* SIN «EQUIPO TI» POR DECLARAR: eran dos personas y SIEMPRE
-                  están de guardia —con el rol DEVELOPER ya aparecen en la
-                  lista de asignación—, así que no hace falta registrar a
-                  nadie en `helpdesk_tecnico` desde la pantalla. */}
+              {/* Columna derecha: los gráficos apilados. En `lg` su alto es
+                  el que sobra del viewport —el rail se lleva su ancho y la
+                  fila de abajo su alto fijo—; cada tarjeta crece con
+                  `flex-1 min-h-0` y su gráfico va con `height="100%"`, así
+                  que el tablero entero cabe en pantalla sin scroll. */}
+              <div className="flex min-h-0 flex-col gap-3 lg:min-w-0 lg:flex-1">
+                {/* SIN «EQUIPO TI» POR DECLARAR: eran dos personas y SIEMPRE
+                    están de guardia —con el rol DEVELOPER ya aparecen en la
+                    lista de asignación—, así que no hace falta registrar a
+                    nadie en `helpdesk_tecnico` desde la pantalla. */}
 
-              {/* LOS ÁREA POR CONCEPTO: una mancha por concepto con los casos
-                  creados en cada semana, dentro del rango de fechas. El tono
-                  sale de `COLORES_MODULOS` (las series `--serie-N` que `.dark`
-                  recolorea solo), así el gráfico se lee igual en ambos modos. */}
-              <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                <div className="lg:col-span-12 bg-white border border-slate-200/90 p-5 sm:p-6 shadow-sm flex flex-col justify-between">
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900 mb-1">
+                {/* LOS ÁREA POR CONCEPTO: una mancha por concepto con los casos
+                    creados en cada semana, dentro del rango de fechas. El tono
+                    sale de `COLORES_MODULOS` (las series `--serie-N` que `.dark`
+                    recolorea solo), así el gráfico se lee igual en ambos modos. */}
+                <section className="flex flex-col border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6 lg:min-h-0 lg:flex-1">
+                  <div className="flex min-h-0 flex-1 flex-col">
+                    <h3 className="mb-1 shrink-0 text-base font-bold text-slate-900">
                       Tickets por Concepto
                     </h3>
-                    <p className="text-xs text-slate-500 mb-5">
+                    <p className="mb-5 shrink-0 text-xs text-slate-500">
                       Casos creados por semana — una curva por concepto
                     </p>
 
                     {curvasConceptos ? (
                       <>
-                        <ResponsiveContainer width="100%" height={288}>
-                          <AreaChart
-                            data={curvasConceptos.datos}
-                            margin={{ top: 8, right: 12, left: -18, bottom: 4 }}
-                          >
-                            {/* El degradado de cada serie: el tono lo pinta el
-                                CSS (`.g-ser-N`, en `index.css`) con la MISMA
-                                variable que la línea de encima. */}
-                            <defs>
-                              {curvasConceptos.series.map((nombre, i) => (
-                                <linearGradient
-                                  key={nombre}
-                                  id={`ayuda-ser-${i}`}
-                                  className={`g-ser-${(i % 8) + 1}`}
-                                  x1="0"
-                                  y1="0"
-                                  x2="0"
-                                  y2="1"
-                                >
-                                  <stop offset="0%" stopOpacity={0.34} />
-                                  <stop offset="100%" stopOpacity={0.03} />
-                                </linearGradient>
-                              ))}
-                            </defs>
-                            <CartesianGrid strokeDasharray="3 3" stroke="var(--color-slate-200)" vertical={false} />
-                            <XAxis
-                              dataKey="semana"
-                              angle={-32}
-                              textAnchor="end"
-                              height={74}
-                              interval="preserveStartEnd"
-                              tick={{ fontSize: 10, fontWeight: 600, fill: 'var(--color-slate-500)' }}
-                              axisLine={false}
-                              tickLine={false}
-                            />
-                            <YAxis
-                              allowDecimals={false}
-                              tick={{ fontSize: 10, fill: 'var(--color-slate-400)' }}
-                              axisLine={false}
-                              tickLine={false}
-                              width={34}
-                            />
-                            <Tooltip content={<GuiaGrafico />} cursor={{ stroke: 'var(--color-slate-400)', strokeWidth: 1.5 }} />
-                            <Legend
-                              formatter={(nombre) => <span className="font-semibold text-slate-600">{nombre}</span>}
-                              wrapperStyle={{ fontSize: 12 }}
-                            />
-                            {curvasConceptos.series.map((nombre, i) => (
-                              <Area
-                                key={nombre}
-                                type="monotone"
-                                dataKey={nombre}
-                                name={nombre}
-                                stroke={COLORES_MODULOS[i % COLORES_MODULOS.length]}
-                                strokeWidth={2.5}
-                                fill={`url(#ayuda-ser-${i})`}
-                                dot={false}
-                                activeDot={{ r: 5 }}
+                        {/* El gráfico llena el alto que le sobra a la tarjeta
+                            (`height="100%"` contra el `flex-1` del envoltorio)
+                            y en móvil se queda con sus 288px de siempre. */}
+                        <div className="h-[288px] lg:min-h-0 lg:flex-1">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <AreaChart
+                              data={curvasConceptos.datos}
+                              margin={{ top: 8, right: 12, left: -18, bottom: 4 }}
+                            >
+                              {/* El degradado de cada serie: el tono lo pinta el
+                                  CSS (`.g-ser-N`, en `index.css`) con la MISMA
+                                  variable que la línea de encima. */}
+                              <defs>
+                                {curvasConceptos.series.map((nombre, i) => (
+                                  <linearGradient
+                                    key={nombre}
+                                    id={`ayuda-ser-${i}`}
+                                    className={`g-ser-${(i % 8) + 1}`}
+                                    x1="0"
+                                    y1="0"
+                                    x2="0"
+                                    y2="1"
+                                  >
+                                    <stop offset="0%" stopOpacity={0.34} />
+                                    <stop offset="100%" stopOpacity={0.03} />
+                                  </linearGradient>
+                                ))}
+                              </defs>
+                              <CartesianGrid strokeDasharray="3 3" stroke="var(--color-slate-200)" vertical={false} />
+                              <XAxis
+                                dataKey="semana"
+                                angle={-32}
+                                textAnchor="end"
+                                height={74}
+                                interval="preserveStartEnd"
+                                tick={{ fontSize: 10, fontWeight: 600, fill: 'var(--color-slate-500)' }}
+                                axisLine={false}
+                                tickLine={false}
                               />
-                            ))}
-                          </AreaChart>
-                        </ResponsiveContainer>
-                        <p className="text-[11px] text-slate-500 mt-2">
+                              <YAxis
+                                allowDecimals={false}
+                                tick={{ fontSize: 10, fill: 'var(--color-slate-500)' }}
+                                axisLine={false}
+                                tickLine={false}
+                                width={34}
+                              />
+                              <Tooltip content={<GuiaGrafico />} cursor={{ stroke: 'var(--color-slate-400)', strokeWidth: 1.5 }} />
+                              <Legend
+                                formatter={(nombre) => <span className="font-semibold text-slate-600">{nombre}</span>}
+                                wrapperStyle={{ fontSize: 12 }}
+                              />
+                              {curvasConceptos.series.map((nombre, i) => (
+                                <Area
+                                  key={nombre}
+                                  type="monotone"
+                                  dataKey={nombre}
+                                  name={nombre}
+                                  stroke={COLORES_MODULOS[i % COLORES_MODULOS.length]}
+                                  strokeWidth={2.5}
+                                  fill={`url(#ayuda-ser-${i})`}
+                                  dot={false}
+                                  activeDot={{ r: 5 }}
+                                />
+                              ))}
+                            </AreaChart>
+                          </ResponsiveContainer>
+                        </div>
+                        <p className="mt-2 shrink-0 text-[11px] text-slate-500">
                           {curvasConceptos.restantes.length
                             ? `Se grafican los 6 conceptos con más casos; también hay ${
                                 curvasConceptos.restantes.length
@@ -1544,31 +1640,33 @@ export function HelpdeskPage() {
                         </p>
                       </>
                     ) : (
-                      <div className="h-[288px] flex flex-col items-center justify-center gap-2 text-center border border-dashed border-slate-300 bg-slate-50/60">
+                      <div className="flex h-[288px] flex-col items-center justify-center gap-2 border border-dashed border-slate-300 bg-slate-50/60 text-center lg:min-h-0 lg:flex-1">
                         <Inbox className="w-7 h-7 text-slate-300" />
                         <p className="text-xs font-semibold text-slate-500">
                           Sin casos en el rango elegido
                         </p>
-                        <p className="text-[11px] text-slate-400">
+                        <p className="text-[11px] text-slate-500">
                           Ampliá el «desde / hasta» de arriba o creá casos.
                         </p>
                       </div>
                     )}
                   </div>
-                </div>
-              </section>
+                </section>
 
               {/* FILA DE ANÁLISIS: la DONA DE PRIORIDAD con la cifra al
-                  centro y las BARRAS por especialista. Debajo, el equipo en
-                  chips con sus conteos. Todo lee el mismo rango de fechas. */}
-              <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                <div className="lg:col-span-5 bg-white border border-slate-200/90 p-5 sm:p-6 shadow-sm">
-                  <div className="mb-4">
+                  centro y las BARRAS por especialista. Todo lee el mismo
+                  rango de fechas.
+                  En `lg` la fila tiene alto fijo (300px) y las tarjetas se
+                  estiran hasta llenarlo: es el alto que le sobra al tablero
+                  después del rail y de la curva de conceptos. */}
+              <section className="grid grid-cols-1 gap-3 lg:h-[300px] lg:min-h-0 lg:grid-cols-12 lg:shrink-0">
+                <div className="flex flex-col border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6 lg:col-span-5 lg:min-h-0">
+                  <div className="mb-4 shrink-0">
                     <h3 className="text-base font-bold text-slate-900">Prioridad</h3>
                     <p className="text-xs text-slate-500">Reparto de los casos del rango</p>
                   </div>
                   {prioridadTorta.length ? (
-                    <div className="relative h-[290px]">
+                    <div className="relative h-[290px] lg:min-h-0 lg:flex-1">
                       <ResponsiveContainer width="100%" height="100%">
                         <PieChart>
                           <Pie
@@ -1607,23 +1705,23 @@ export function HelpdeskPage() {
                       </div>
                     </div>
                   ) : (
-                    <div className="h-[290px] flex flex-col items-center justify-center gap-2 text-center border border-dashed border-slate-300 bg-slate-50/60">
+                    <div className="flex h-[290px] flex-col items-center justify-center gap-2 border border-dashed border-slate-300 bg-slate-50/60 text-center lg:min-h-0 lg:flex-1">
                       <Inbox className="w-7 h-7 text-slate-300" />
                       <p className="text-xs font-semibold text-slate-500">Sin casos en el rango elegido</p>
-                      <p className="text-[11px] text-slate-400">Ampliá el «desde / hasta» de arriba o creá casos.</p>
+                      <p className="text-[11px] text-slate-500">Ampliá el «desde / hasta» de arriba o creá casos.</p>
                     </div>
                   )}
                 </div>
 
                 {/* LAS BARRAS: quién carga con qué. Abajo se apila lo resuelto
                     y arriba lo activo —la barra entera es SU total. */}
-                <div className="lg:col-span-7 bg-white border border-slate-200/90 p-5 sm:p-6 shadow-sm">
-                  <div className="mb-4">
+                <div className="flex flex-col border border-slate-200/90 bg-white p-5 shadow-sm sm:p-6 lg:col-span-7 lg:min-h-0">
+                  <div className="mb-4 shrink-0">
                     <h3 className="text-base font-bold text-slate-900">Carga por especialista</h3>
                     <p className="text-xs text-slate-500">Casos asignados por persona — activos y resueltos apilados</p>
                   </div>
                   {barrasEspecialista.length ? (
-                    <div className="h-[290px]">
+                    <div className="h-[290px] lg:min-h-0 lg:flex-1">
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart data={barrasEspecialista} margin={{ top: 20, right: 8, left: -18, bottom: 4 }}>
                           <CartesianGrid strokeDasharray="3 3" stroke="var(--color-slate-200)" vertical={false} />
@@ -1636,7 +1734,7 @@ export function HelpdeskPage() {
                           />
                           <YAxis
                             allowDecimals={false}
-                            tick={{ fontSize: 10, fill: 'var(--color-slate-400)' }}
+                            tick={{ fontSize: 10, fill: 'var(--color-slate-500)' }}
                             axisLine={false}
                             tickLine={false}
                             width={34}
@@ -1665,15 +1763,15 @@ export function HelpdeskPage() {
                       </ResponsiveContainer>
                     </div>
                   ) : (
-                    <div className="h-[290px] flex flex-col items-center justify-center gap-2 text-center border border-dashed border-slate-300 bg-slate-50/60">
+                    <div className="flex h-[290px] flex-col items-center justify-center gap-2 border border-dashed border-slate-300 bg-slate-50/60 text-center lg:min-h-0 lg:flex-1">
                       <Inbox className="w-7 h-7 text-slate-300" />
                       <p className="text-xs font-semibold text-slate-500">Sin Devs cargados todavía</p>
-                      <p className="text-[11px] text-slate-400">La lista de asignación sale de los usuarios DEVELOPER.</p>
+                      <p className="text-[11px] text-slate-500">La lista de asignación sale de los usuarios DEVELOPER.</p>
                     </div>
                   )}
                 </div>
               </section>
-
+              </div>
             </div>
           </main>
         )}

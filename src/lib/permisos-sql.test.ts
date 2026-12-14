@@ -294,6 +294,18 @@ describe('schema.sql · los enlaces públicos', () => {
     )].map((m) => m[1]))].sort()
     expect(abiertas).toEqual([
       'email_por_usuario',
+      // GASTOTRACK: el LOGIN PROPIO del registro de gastos — sus usuarios
+      // no tienen sesión de Supabase Auth, así que la pantalla corre como
+      // anon y cada RPC valida su token opaco (`gastotrack.sql`). Ninguna
+      // toca tabla sin token: sólo emiten/sirven el registro.
+      'gastotrack_borrar_gasto',
+      'gastotrack_catalogos',
+      'gastotrack_dashboard',
+      'gastotrack_guardar_gasto',
+      'gastotrack_listar_gastos',
+      'gastotrack_login',
+      'gastotrack_quien',
+      'gastotrack_salir',
       'intento_login',
       // El menú público de cada sucursal (QR de clientes, sin sesión):
       // lee su carta y cuenta la apertura, una vez por hora.

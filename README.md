@@ -239,6 +239,18 @@ Devuelve los `proyecto_id` que ese usuario ya regó (en TODOS los proyectos, sin
 3. Aplicar `supabase/schema.sql` en el SQL Editor: trae `gran_cosecha_riego` y los `participantes` con `riegos` de `ver_contenido_gran_cosecha`. Es idempotente.
 4. Pasar a cada portal la URL, la API key y el formato acordado de `usuario`.
 
+## GastoTrack — registro de gastos con login propio
+
+App interna **dentro de EvaLuxor** pero con acceso separado: `/gastotrack` tiene su propia pantalla de login y sus propias cuentas (rol `COORTH`, el de la app AppSheet que reemplaza, o `ADMIN`). Entrar a GastoTrack **no toca la sesión de EvaLuxor** del mismo navegador ni al revés.
+
+- **Esquema**: bloque `gastotrack.sql` en `supabase/schema.sql` (se pega en el SQL Editor, idempotente). Tres tablas cerradas: `gastotrack_usuario` (usuario + hash con `crypt()`, bloqueo a los 5 intentos, **departamento** opcional), `gastotrack_sesion` (token opaco de 7 días) y `gastotrack_gasto` (el registro). Sólo se entra por las RPC `security definer` concedidas a `anon`.
+- **Usuarios**: el Líder los administra desde **Gestión → GastoTrack** (`/config/gastotrack`): crear (usuario, nombre, contraseña de 6+, rol y **departamento**), cambiar contraseña (eso además **desbloquea**), congelar/descongelar y borrar. La política es `es_lider()` y el `password_hash` está revokeado al cliente.
+- **El departamento corta lo que se ve**: si el usuario tiene departamento asignado, el listado, los catálogos, el guardado y el dashboard lo aplican **adentro de la RPC** — la alta se fuerza a su departamento y las filas ajenas responden `no_existe`. Vacío = ve todo (el caso del Líder).
+- **Uso**: en `/gastotrack` se entra con usuario y contraseña; el mini-app tiene **menú lateral** (Registro y Dashboard en escritorio, pestañas en el teléfono). El registro trae el histórico con filtros (departamento, sucursal, rango de fechas, búsqueda) en una tabla estilo planilla, y permite crear, editar y borrar gastos. Cualquier usuario activo corrige lo que sea; quién tocó qué queda en `creado_por`/`actualizado_por`.
+- **Dashboard** (`/gastotrack/dashboard`): tarjetas de totales en USD y BS, evolución mensual, por departamento, top sucursales y método de pago — todo de UNA llamada (`gastotrack_dashboard`), con el corte del usuario y el **rango de fechas** («Fechas DESDE–HASTA» en la barra) que recorta todos los agregados.
+- **Migración del histórico**: `SUPABASE_ACCESS_TOKEN=… SUPABASE_PROJECT_REF=… node scripts/importar_gastotrack.mjs <csv>` carga el export de AppSheet (separado `;`, UTF-8 con BOM, números a la venezolana, campos multilínea). Es idempotente: cada fila conserva su `ID` de AppSheet en `codigo_appsheet` (único), así que re-correrlo no duplica. `GASTOTRACK_LIMPIAR=1` borra todo antes de cargar (sólo para rehacer una importación).
+- **Tests**: `src/lib/gastotrack-sql.test.ts` corre el bloque dos veces (idempotencia) contra un Postgres real en memoria y cubre login/bloqueo/sesión, el registro cerrado, los filtros y la administración del Líder.
+
 ## Puesta en marcha
 
 1. Clonar e instalar:

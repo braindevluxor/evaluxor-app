@@ -142,7 +142,10 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(ayuda).not.toContain('branchDistribution')
     expect(ayuda).not.toContain('Incidencias por Sucursal')
     expect(ayuda).not.toContain('Casos Prioritarios en Curso')
-    expect(ayuda).toContain('lg:col-span-12 bg-white')
+    // El gráfico de categorías sigue, a todo el ancho de su columna (el
+    // tablero se rearmó en flex para que entre sin scroll en pantalla).
+    expect(ayuda).toContain('Tickets por Concepto')
+    expect(ayuda).toContain('lg:min-h-0 lg:flex-1')
     // La tabla y el detalle tampoco pintan sucursales.
     expect(ayuda).not.toContain('ticket.branch')
     expect(ayuda).not.toContain('selectedTicket.sucursalesNombres')
@@ -241,7 +244,10 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(ayuda).not.toContain('Subcategorías en el tiempo')
     expect(ayuda).not.toContain('const curvasSubcategorias')
     expect(ayuda).not.toContain('PALETA_CURVAS')
-    expect(ayuda).toContain('lg:col-span-12 bg-white')
+    // …y ocupa todo el ancho de su columna (antes `lg:col-span-12` de grid;
+    // el tablero es flex ahora para caber sin scroll).
+    expect(ayuda).toContain('Tickets por Concepto')
+    expect(ayuda).toContain('lg:min-h-0 lg:flex-1')
   })
 
   it('la columna de COMENTARIOS trae el conteo en la misma consulta (no 0)', () => {

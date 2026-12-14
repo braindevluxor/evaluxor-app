@@ -16,8 +16,12 @@ export const supabase = createClient(url, anonKey)
  * de una cuenta crea sesión para el usuario nuevo, y en el cliente principal
  * eso dejaría deslogueado a quien la está creando. Éste no persiste nada ni
  * refresca solo: la sesión nacida acá se descarta apenas se usa.
+ *
+ * El tipo de retorno es el del cliente principal a propósito: `ReturnType
+ * de createClient` resuelve los genéricos de otra manera y las RPC quedan
+ * sin poder recibir argumentos (GastoTrack llama `rpc` desde acá).
  */
-export function crearClienteAislado(): ReturnType<typeof createClient> {
+export function crearClienteAislado(): typeof supabase {
   return createClient(url, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
   })

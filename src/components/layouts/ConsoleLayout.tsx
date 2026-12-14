@@ -170,6 +170,10 @@ const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
     subtitulo: 'Corte mensual de indicadores por departamento para el pago del bono'
   },
   '/config/usuarios': { titulo: 'Usuarios', subtitulo: 'Gestión de roles y accesos' },
+  '/config/gastotrack': {
+    titulo: 'GastoTrack · Usuarios',
+    subtitulo: 'Cuentas con acceso propio al registro de gastos por departamento'
+  },
   '/config/unidades': { titulo: 'Unidades', subtitulo: 'Registro de sucursales y departamentos' },
   '/config/modulos': { titulo: 'Módulos', subtitulo: 'Configuración y explicación de cada módulo' },
   '/config/bonos': { titulo: 'Bonos por desempeño', subtitulo: 'Cargos que gozan de bono y pago de los mismos' },
@@ -277,6 +281,11 @@ function ConsoleLayoutInterna() {
         { to: '/config/unidades', label: 'Unidades', icon: <Store className="h-5 w-5" /> },
         { to: '/config/modulos', label: 'Módulos', icon: <FolderOpen className="h-5 w-5" /> },
         { to: '/config/usuarios', label: 'Usuarios', icon: <Users className="h-5 w-5" /> },
+        // GASTOTRACK: las CUENTAS del registro de gastos con login propio.
+        // Sólo el Líder las administra (`SoloLider` en la ruta y
+        // `es_lider()` en la RLS); el registro en sí se abre en
+        // /gastotrack con SU login, al margen de la consola.
+        { to: '/config/gastotrack', label: 'GastoTrack', icon: <Wallet className="h-5 w-5" />, soloLider: true },
         // El menú público de las sucursales: el Líder lo edita desde
         // cualquier tienda y es el ÚNICO que escribe (RLS
         // `menu_productos_gestion`); el Gerente de Sucursal lo mira.
