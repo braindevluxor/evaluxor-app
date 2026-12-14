@@ -524,12 +524,48 @@ input[type='date'] {
   --color-red-200: #562027;
   --color-red-700: #f79b9b;
   --color-red-800: #f9c0c0;
+
+  /* Chips de estado en las escalas que la app usa además de green/amber/red:
+     sólo los FONDOS pastel (50/100/200) se oscurecen; los rellenos sólidos
+     (700/800) no se tocan —`bg-sky-700` es un botón con texto blanco—, su
+     tinta se aclara con las reglas `.dark .text-*` de más abajo.
+
+     Van por TOKEN y no por regla (como el resto de este bloque) para que
+     también alcancen las variantes con alfa y con pseudo: `bg-primary-50/70`
+     del botón de Equipo y `hover:bg-emerald-100` tienen OTRO nombre de clase,
+     así que una regla `.dark .bg-primary-50` no les pega —de hecho ya
+     existía una y el chip se seguía viendo claro—.
+
+     `--color-primary-50` entra acá por lo mismo. Los 100/200 del primario NO
+     se tocan: `text-primary-100/200` es tinta clara sobre la cabecera navy
+     del móvil y se quedaría ilegible (para sus fondos ya están las reglas). */
+  --color-primary-50: #14223a;
+  --color-emerald-50: #0c271a;
+  --color-emerald-100: #10331f;
+  --color-emerald-200: #16472b;
+  --color-sky-50: #0a1a26;
+  --color-sky-100: #0d2431;
+  --color-sky-200: #17405c;
+  --color-rose-50: #2f1316;
+  --color-rose-100: #40181d;
+  --color-rose-200: #562027;
+  --color-orange-50: #2b1e09;
+  --color-orange-100: #3b290c;
+  --color-orange-200: #4f3810;
 }
 
 /* Rellenos que conservan su tono: el mismo token es texto y relleno en
    pantallas distintas, y acá manda el relleno (el texto se restaura abajo). */
 .dark .bg-white { background-color: #101a2e; }
 .dark .bg-slate-900 { background-color: #020617; }
+/* Mismo problema, otra cara: `focus:bg-white` y `hover:bg-white` llevan OTRO
+   nombre de clase (`focus:bg-white`, no `bg-white`), así que ninguna regla de
+   ésta ni de más abajo les pega y el campo se encendía BLANCO al empezar a
+   escribir en modo oscuro —lo que se ve en el modal de «Nuevo caso». Mismo
+   tono de superficie que la tarjeta, para que el foco siga distinguiéndose
+   (el reposo es `bg-slate-50`, un paso más oscuro). */
+.dark .focus\:bg-white:focus,
+.dark .hover\:bg-white:hover { background-color: #101a2e; }
 /* La franja de sincronización es `bg-slate-800 text-white`: ese token aclarado
    dejaba fondo claro con texto blanco (ilegible). El relleno mantiene su tono
    oscuro; el texto blanco de encima ya estaba bien. */
@@ -658,21 +694,6 @@ html.dark {
 .g-ser-7 stop { stop-color: var(--serie-7); }
 .g-ser-8 stop { stop-color: var(--serie-8); }
 
-/* El MEDIDOR de tiempo: el arco se llena una vez, al montar —el único
-   movimiento del tablero—. `from` arranca en el arco vacío (264 = π × 84,
-   el largo del trazo) y `to` toma la variable que trae cada instancia con
-   su offset final. Con `prefers-reduced-motion`, el arco nace lleno. */
-@keyframes medidor-llena {
-  from { stroke-dashoffset: 264; }
-  to { stroke-dashoffset: var(--gauge-offset, 0); }
-}
-.medidor-llena {
-  animation: medidor-llena 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-@media (prefers-reduced-motion: reduce) {
-  .medidor-llena { animation: none; }
-}
-
 /* El círculo del icono dentro de una tarjeta pastel: en claro va blanco
    semitransparente sobre el pastel, en oscuro va velo OSCURO, porque el
    pastel de oscuro es un bloque saturado con tinta oscura encima. */
@@ -707,6 +728,20 @@ html.dark {
 .dark .text-red-600 { color: #f79b9b; }
 .dark .text-amber-600 { color: #f2c46b; }
 .dark .text-green-600 { color: #6ee7a0; }
+
+/* El mismo criterio para las OTRAS escalas de estado: su fondo pastel ya se
+   oscureció en el bloque de arriba, así que la tinta oscura de la escala
+   clara se queda sin contraste («Resuelto» salía verde sobre pastel claro,
+   «Alta» naranja sobre pastel claro, etc.). Sólo se toca el TEXTO: el 700/800
+   sólido sigue siendo fondo de botón. */
+.dark .text-emerald-600 { color: #6ee7b7; }
+.dark .text-emerald-700 { color: #6ee7b7; }
+.dark .text-emerald-800 { color: #a7f3d0; }
+.dark .text-sky-700 { color: #7dd3fc; }
+.dark .text-sky-900 { color: #bae6fd; }
+.dark .text-rose-600 { color: #fda4af; }
+.dark .text-rose-700 { color: #fda4af; }
+.dark .text-orange-700 { color: #fdba74; }
 
 /* --- Revelado radial al cambiar de tema ------------------------------------
    `startViewTransition` captura antes/después de aplicar el tema; la capa

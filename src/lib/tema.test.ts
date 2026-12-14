@@ -174,4 +174,32 @@ describe('tema · dónde vive el efecto', () => {
     expect(principal).toContain('aplicarTema(temaInicial())')
     expect(principal.indexOf('aplicarTema(temaInicial())')).toBeLessThan(principal.indexOf('createRoot('))
   })
+
+  it('en oscuro ningún campo se enciende blanco y los chips de estado no se quedan claros', () => {
+    const css = fuente('../index.css')
+
+    // `focus:bg-white` y `hover:bg-white` llevan OTRO nombre de clase que
+    // `bg-white`, así que `.dark .bg-white` no les pega: el campo se
+    // encendía BLANCO al empezar a escribir (modal de «Nuevo caso»).
+    expect(css).toContain('.dark .focus\\:bg-white:focus')
+    expect(css).toContain('.dark .hover\\:bg-white:hover')
+
+    // Los chips de estado de las escalas que no estaban tematizadas se
+    // oscurecen por TOKEN y no por regla: sólo así alcanzan las variantes
+    // con alfa y con pseudo (`bg-primary-50/70`, `hover:bg-emerald-100`),
+    // que tienen otro nombre de clase.
+    for (const escala of ['emerald', 'sky', 'rose', 'orange']) {
+      expect(css, `falta oscurecer ${escala}-50 en modo oscuro`).toContain(`--color-${escala}-50:`)
+    }
+    // El primario va con el MISMO tono que ya tenía la regla suelta (que no
+    // alcanzaba a las variantes con alfa).
+    expect(css).toContain('--color-primary-50: #14223a')
+
+    // Y la tinta de esas escalas se aclara: el fondo ya está oscuro, así
+    // que la tinta de la escala clara se quedaría sin contraste.
+    expect(css).toContain('.dark .text-emerald-700')
+    expect(css).toContain('.dark .text-orange-700')
+    expect(css).toContain('.dark .text-sky-700')
+    expect(css).toContain('.dark .text-rose-700')
+  })
 })
