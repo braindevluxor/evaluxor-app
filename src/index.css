@@ -67,6 +67,61 @@
   src: url('@fontsource/poppins/files/poppins-latin-800-normal.woff2') format('woff2');
 }
 
+/* --- Poppins: la carta digital de clientes (/menu/:id) ---------------------
+   La referencia de diseño de la carta usa Poppins de punta a punta. Los
+   pesos 500/600/800 ya viajan en el bundle (son los que 'Lato' sirve como
+   faltantes); éstos los declaran bajo SU nombre de familia para que SÓLO
+   esta página cambie de familia — el resto de la app sigue con Lato.
+   Mismo subset `latin` y mismo `font-display: swap`. */
+@font-face {
+  font-family: 'Poppins';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('@fontsource/poppins/files/poppins-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Poppins';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('@fontsource/poppins/files/poppins-latin-500-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Poppins';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('@fontsource/poppins/files/poppins-latin-600-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Poppins';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('@fontsource/poppins/files/poppins-latin-700-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Poppins';
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url('@fontsource/poppins/files/poppins-latin-800-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Poppins';
+  font-style: normal;
+  font-weight: 900;
+  font-display: swap;
+  src: url('@fontsource/poppins/files/poppins-latin-900-normal.woff2') format('woff2');
+}
+
+/* La familia de la carta: utilidad de UNA sola página (MenuPublico), no
+   un token del tema — por eso va como clase y no en `--font-sans`. */
+.font-carta {
+  font-family: 'Poppins', ui-sans-serif, system-ui, sans-serif;
+}
+
 /* --- Archivo: la tipografía de la landing pública Gran Cosecha (/concurso) --
    Familia medida sobre el comp aprobado (font-match la eligió por huella:
    Archivo 900 para el display, 96px de tamaño para la altura de mayúscula

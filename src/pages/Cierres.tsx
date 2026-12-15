@@ -1417,6 +1417,20 @@ export function CierresPage() {
   /** La ventana de CARGA MASIVA: todos los archivos que faltan, de todos
    *  los cortes, en una sola tanda (ver `ImportacionMasiva`). */
   const [importacionAbierta, setImportacionAbierta] = useState(false)
+  /** El desplegable «Acciones» de la cabecera está abierto. */
+  const [accionesAbiertas, setAccionesAbiertas] = useState(false)
+
+  // Clic FUERA del desplegable = cerrarlo (mismo criterio que los filtros
+  // de columna del registro de GastoTrack).
+  useEffect(() => {
+    if (!accionesAbiertas) return
+    const cerrarSiFuera = (e: MouseEvent) => {
+      const destino = e.target as HTMLElement | null
+      if (!destino?.closest('[data-cierres-acciones]')) setAccionesAbiertas(false)
+    }
+    document.addEventListener('click', cerrarSiFuera)
+    return () => document.removeEventListener('click', cerrarSiFuera)
+  }, [accionesAbiertas])
   /**
    * RED DE SUCURSALES · El DETALLE del cálculo de Metas por ventas
    * («X de Y sucursales cumplen · N de M pares en meta»): se muestra en
@@ -3255,62 +3269,113 @@ export function CierresPage() {
           </label>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* CARGA MASIVA: todos los archivos que faltan, de todos los
-                cortes, en UNA tanda — en vez de ir corte por corte. */}
-            <Button
-              variant="secondary"
-              className="h-9 px-3 text-xs"
-              onClick={() => setImportacionAbierta(true)}
-              title="Importar varios archivos de todos los cortes en una sola tanda"
-            >
-              <Upload className="h-4 w-4" /> Importar todo
-            </Button>
-            {/* COMPRAS · La identificación de quién lleva cada departamento
-                vive en su modal (en vez de una columna por tabla): el
-                botón va en la cabecera, sólo con este corte seleccionado. */}
-            {departamento === 'Compras' ? (
-              <Button
-                variant="secondary"
-                className="h-9 px-3 text-xs"
-                onClick={() => setDistribucionComprador(true)}
-                title="Qué comprador lleva cada departamento"
-              >
-                <Users className="h-4 w-4" /> Distribución por comprador
-              </Button>
-            ) : null}
+            {/* EL ESTADO SE QUEDA A LA VISTA: es contexto, no acción. */}
             {cierre ? (
               <>
-                {/* EL PAPEL: la tabla del corte con cada columna como KPI y
-                    la nota. Con el corte abierto sale marcado como borrador. */}
-                <Button
-                  variant="secondary"
-                  className="h-9 px-3 text-xs"
-                  onClick={() => imprimirResultado()}
-                  title={
-                    cerrado
-                      ? 'Descargar el resultado final del corte en PDF'
-                      : 'Descargar el borrador del corte en PDF (todavía sin cerrar)'
-                  }
-                >
-                  <Printer className="h-4 w-4" /> Imprimir resultado
-                </Button>
                 <Badge color={cerrado ? 2 : 1}>{cerrado ? 'Cerrado' : 'Abierto'}</Badge>
                 {cerrado && cierre.cerrado_en ? (
                   <span className="hidden text-xs text-slate-500 lg:inline">
                     {fechaCorta(cierre.cerrado_en.slice(0, 10))} · nota {cierre.nota ?? '—'}
                   </span>
                 ) : null}
-                {!cerrado && puedeCerrar ? (
-                  <Button className="h-9 px-3 text-xs" onClick={() => void pedirCierre()}>
-                    <Lock className="h-4 w-4" /> Cerrar y aplicar al bono
-                  </Button>
-                ) : null}
               </>
-            ) : puedeCerrar ? (
-              <Button className="h-9 px-3 text-xs" onClick={() => void abrir()} disabled={abriendo || !departamento}>
-                <CalendarCheck className="h-4 w-4" /> Abrir cierre de {etiquetaPeriodo(periodo)}
-              </Button>
             ) : null}
+
+            {/* TODO LO ACCIONABLE, en UN desplegable «Acciones»: la barra
+                queda en los dos selects + el estado + el menú. */}
+            <div className="relative" data-cierres-acciones>
+              <button
+                type="button"
+                onClick={() => setAccionesAbiertas((a) => !a)}
+                aria-expanded={accionesAbiertas}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50"
+              >
+                Acciones
+                <ChevronDown
+                  className={cn('h-3.5 w-3.5 transition-transform', accionesAbiertas && 'rotate-180')}
+                />
+              </button>
+              {accionesAbiertas ? (
+                <div className="absolute right-0 top-full z-40 mt-1.5 w-72 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+                  {/* CARGA MASIVA: todos los archivos que faltan, de todos los
+                      cortes, en UNA tanda — en vez de ir corte por corte. */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccionesAbiertas(false)
+                      setImportacionAbierta(true)
+                    }}
+                    title="Importar varios archivos de todos los cortes en una sola tanda"
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Upload className="h-4 w-4 shrink-0 text-slate-400" /> Importar todo
+                  </button>
+                  {/* COMPRAS · La identificación de quién lleva cada departamento
+                      vive en su modal (en vez de una columna por tabla): sólo
+                      con este corte seleccionado. */}
+                  {departamento === 'Compras' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccionesAbiertas(false)
+                        setDistribucionComprador(true)
+                      }}
+                      title="Qué comprador lleva cada departamento"
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Users className="h-4 w-4 shrink-0 text-slate-400" /> Distribución por comprador
+                    </button>
+                  ) : null}
+                  {/* EL PAPEL: la tabla del corte con cada columna como KPI y
+                      la nota. Con el corte abierto sale marcado como borrador. */}
+                  {cierre ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccionesAbiertas(false)
+                        void imprimirResultado()
+                      }}
+                      title={
+                        cerrado
+                          ? 'Descargar el resultado final del corte en PDF'
+                          : 'Descargar el borrador del corte en PDF (todavía sin cerrar)'
+                      }
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Printer className="h-4 w-4 shrink-0 text-slate-400" /> Imprimir resultado
+                    </button>
+                  ) : null}
+                  {cierre && !cerrado && puedeCerrar ? (
+                    <>
+                      <div className="my-1.5 border-t border-slate-100" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccionesAbiertas(false)
+                          void pedirCierre()
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-bold text-primary-700 hover:bg-primary-50"
+                      >
+                        <Lock className="h-4 w-4 shrink-0" /> Cerrar y aplicar al bono
+                      </button>
+                    </>
+                  ) : null}
+                  {!cierre && puedeCerrar ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccionesAbiertas(false)
+                        void abrir()
+                      }}
+                      disabled={abriendo || !departamento}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-bold text-primary-700 hover:bg-primary-50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <CalendarCheck className="h-4 w-4 shrink-0" /> Abrir cierre de {etiquetaPeriodo(periodo)}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           </div>
         </div>
       </PortalCabecera>
@@ -3360,9 +3425,15 @@ export function CierresPage() {
           }
         />
       ) : (
-        <>
+        // LAS TARJETAS, VERTICALIZADAS A LA IZQUIERDA: la columna de
+        // tarjetas ocupa 15rem y la tabla corre a su derecha (en móvil
+        // todo sigue apilado, con las tarjetas en dos columnas).
+        <div className="grid gap-4 lg:grid-cols-[15rem_minmax(0,1fr)] lg:items-start">
           {/* NOTA EN VIVO: la misma cuenta que corre la base al cerrar. */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {/* PEGADAS al viewport en escritorio: con la tabla larga, las
+              cifras siguen a la vista mientras se scrollea (bajo `lg` no
+              aplica — ahí están apiladas arriba). */}
+          <div className="grid grid-cols-2 gap-3 lg:sticky lg:top-16 lg:row-span-2 lg:grid-cols-1 lg:content-start">
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <span className="block text-xs font-semibold text-slate-500">Nota del cierre</span>
               <p
@@ -3420,7 +3491,32 @@ export function CierresPage() {
 
           <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-              <h3 className="text-sm font-bold text-slate-800">Indicadores de {departamento}</h3>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <h3 className="text-sm font-bold text-slate-800">Indicadores de {departamento}</h3>
+                {/* EL CÓMO SE CALCULA LA NOTA: era un párrafo entero debajo
+                    de la tabla; ahora vive en este ? (hover o foco). */}
+                <span className="group relative inline-flex">
+                  <button
+                    type="button"
+                    aria-label="¿Cómo se calcula la nota?"
+                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-slate-300 text-[11px] font-bold text-slate-500 transition-colors hover:border-primary hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  >
+                    ?
+                  </button>
+                  <span className="pointer-events-none invisible absolute left-0 top-full z-30 mt-1.5 w-80 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-relaxed text-slate-600 opacity-0 shadow-xl transition-all group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
+                    La nota es la suma de los <b>pesos</b> de los puntos cuyo porcentaje declarado llega a su{' '}
+                    <b>objetivo</b>. Los puntos marcados <b>Automático</b> no se declaran: salen sólo del promedio de
+                    la conciliación de su ítem en las <b>sucursales</b> del período —cada tienda pesa lo mismo— y se
+                    recalculan cada vez que se abre el corte. Los de <b>Importación CSV</b> se declaran sólo al
+                    importar su reporte y el de <b>API</b> sólo al consultarla: su % no se edita a mano. Los de{' '}
+                    <b>Formulario</b> (Mercadeo) se declaran con los DATOS del panel —mes anterior contra mes
+                    actual, los SKU de marca propia o las capturas subidas— y el % lo calcula la misma regla. Al
+                    cerrar, la nota se escribe en los pagos de bono <b>pendientes</b> de {departamento} en{' '}
+                    {etiquetaPeriodo(periodo)} —con la misma regla de la nota mínima que usa Bonos— y los valores
+                    quedan sin poder modificarse.
+                  </span>
+                </span>
+              </div>
               {puedeEditarPesos && !cerrado ? (
                 <Button variant="ghost" onClick={() => setEditandoPesos((v) => !v)}>
                   <Pencil className="h-4 w-4" /> {editandoPesos ? 'Listo' : 'Pesos y objetivos'}
@@ -5160,21 +5256,7 @@ export function CierresPage() {
             </table>
           </div>
 
-          <p className="text-[11px] leading-relaxed text-slate-500">
-            La nota es la suma de los <b>pesos</b> de los puntos cuyo porcentaje declarado llega a su{' '}
-            <b>objetivo</b>. Los puntos marcados <b>Automático</b> no se declaran: salen sólo del promedio de
-            la conciliación de su ítem en las <b>sucursales</b> del período —cada tienda pesa lo mismo— y se
-            recalculan cada vez que se abre el corte. Los de <b>Importación CSV</b> se declaran sólo al
-            importar su reporte y el de <b>API</b> sólo al consultarla: su % no se edita a mano. Los de{' '}
-            <b>Formulario</b> (Mercadeo) se declaran con los DATOS del panel —mes anterior contra mes
-            actual, los SKU de marca propia o las capturas subidas— y el % lo calcula la misma regla. Al
-            cerrar,
-            la nota se escribe en los pagos de bono{' '}
-            <b>pendientes</b> de {departamento} en{' '}
-            {etiquetaPeriodo(periodo)} —con la misma regla de la nota mínima que usa Bonos— y los valores
-            quedan sin poder modificarse.
-          </p>
-        </>
+      </div>
       )}
 
       <Confirmar

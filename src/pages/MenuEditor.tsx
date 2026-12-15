@@ -51,15 +51,18 @@ function contar(n: number, uno: string, varios: string): string {
  * Las VISITAS viven aparte, en `VisitasMenu`: una tarjeta que abre el
  * modal con la curva de los 7 días y el detalle por hora de cada uno.
  *
- * La ruta pide `LIDER` o `GERENTE_S`, pero el Gerente de Sucursal la abre
- * en SÓLO LECTURA: ve su carta y su reporte de visitas y nada más. Quien
- * altera el menú es el Líder —la RLS (`menu_productos_gestion` y
- * `menu_fotos_encargado`) lo dice desde la base—, y esta pantalla acompaña
- * escondiendo los controles para que no haya un botón que falle.
+ * La ruta pide `LIDER`, `GERENTE_S` o `ANALITICS_COST`: el Gerente sólo
+ * ve la SUYA y el Analista de costos CUALQUIERA, los dos en SÓLO LECTURA
+ * —ven la carta y su reporte de visitas y nada más. Quien altera el menú
+ * es el Líder —la RLS (`menu_productos_gestion` y `menu_fotos_encargado`)
+ * lo dice desde la base—, y esta pantalla acompaña escondiendo los
+ * controles para que no haya un botón que falle.
  */
 export function MenuEditorPage() {
   const { profile } = useAuth()
   const esLider = profile?.rol === 'LIDER'
+  /** El analista de costos: entra a MIRAR cualquier tienda, en sólo lectura. */
+  const esAnalista = profile?.rol === 'ANALITICS_COST'
   /** El Gerente de Sucursal sólo mira: no agrega, no edita, no borra. */
   const soloLectura = !esLider
   const sucursalPropia = profile?.rol === 'GERENTE_S' ? (profile.sucursal_id ?? null) : null
@@ -107,7 +110,7 @@ export function MenuEditorPage() {
         setSucursalId(
           (actual) =>
             actual ??
-            (esLider
+            (esLider || esAnalista
               ? (lista[0]?.id ?? null)
               : (lista.find((s) => s.id === sucursalPropia)?.id ?? null))
         )
@@ -120,7 +123,7 @@ export function MenuEditorPage() {
     return () => {
       vivo = false
     }
-  }, [esLider, sucursalPropia])
+  }, [esLider, esAnalista, sucursalPropia])
 
   // El menú de la sucursal elegida.
   useEffect(() => {
@@ -369,7 +372,9 @@ export function MenuEditorPage() {
   }
 
   // Un Gerente de Sucursal sin sucursal en el perfil no tiene dónde pararse.
-  if (!esLider && !sucursalPropia) {
+  // El analista pasa igual: él ELIGE la tienda (como el Líder), no depende
+  // de una propia.
+  if (!esLider && !esAnalista && !sucursalPropia) {
     return (
       <div className="mx-auto max-w-3xl rounded-2xl border border-slate-200 bg-white p-8 text-center">
         <p className="text-sm font-bold text-slate-700">
@@ -389,7 +394,7 @@ export function MenuEditorPage() {
             Líder cambia de tienda sin bajar de la pantalla, y el encargado
             ve la suya como etiqueta —no la puede cambiar—. El porqué está
             en el `title`, que era el hint del campo viejo. */}
-        {esLider ? (
+        {esLider || esAnalista ? (
           <select
             value={sucursalId ?? ''}
             onChange={(e) => {
@@ -400,8 +405,8 @@ export function MenuEditorPage() {
             // Mientras corre una importación no se cambia de tienda: los
             // renglones van a la sucursal con la que arrancó.
             disabled={importando}
-            aria-label="Sucursal que se está editando"
-            title="El encargado siempre ve la suya; el Líder elige de qué tienda editar."
+            aria-label="Sucursal de la carta"
+            title="El encargado siempre ve la suya; el Líder elige cuál editar y el analista de costos cuál mirar."
             className="h-[34px] max-w-[7rem] cursor-pointer rounded-full border border-primary-200 bg-primary-50 px-2.5 text-xs font-semibold text-primary-700 focus:border-[#dc2626] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:max-w-[13rem] sm:px-3"
           >
             {sucursales.map((s) => (

@@ -1,6 +1,6 @@
 import type { ContraDatoConciliacion } from './scoring'
 
-export type Rol = 'SIN_ROL' | 'LIDER' | 'EVALUADOR' | 'GERENTE_S' | 'GERENTE_C' | 'GERENTE_TH' | 'JUEZ' | 'DEVELOPER' | 'COOR_ACU' | 'AUD_EX'
+export type Rol = 'SIN_ROL' | 'LIDER' | 'EVALUADOR' | 'GERENTE_S' | 'GERENTE_C' | 'GERENTE_TH' | 'JUEZ' | 'DEVELOPER' | 'COOR_ACU' | 'AUD_EX' | 'ANALITICS_COST'
 
 export type TipoItem =
   | 'CHECKLIST'

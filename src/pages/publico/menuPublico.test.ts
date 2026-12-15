@@ -29,18 +29,23 @@ describe('menú público · la ruta', () => {
 })
 
 describe('menú público · la pantalla', () => {
-  it('no trae controles de edición', () => {
-    expect(pagina).not.toContain('<input')
+  it('no trae controles de edición: el único input es el BUSCADOR', () => {
+    // La carta es de consulta: busca, pero no edita nada. El buscador es
+    // un input de texto; ni selects, ni textareas, ni campos numéricos o
+    // de fecha (los que usaría quien edita).
+    expect(pagina).toContain('placeholder="Buscar en la carta…"')
     expect(pagina).not.toContain('<select')
     expect(pagina).not.toContain('<textarea')
+    expect(pagina).not.toContain('type="number"')
+    expect(pagina).not.toContain('type="date"')
   })
 
   it('usa la identidad corporativa de Supermercados Luxor', () => {
     expect(pagina).toContain('/supermercados-luxor.png')
     // Navy, amarillo y rojo de la marca.
-    expect(pagina).toContain('#0a1e5e')
-    expect(pagina).toContain('#facc15')
-    expect(pagina).toContain('#dc2626')
+    expect(pagina).toContain('#222E5B')
+    expect(pagina).toContain('#F8C400')
+    expect(pagina).toContain('#C8162E')
   })
 
   it('maneja sus cuatro estados: cargando, no existe, falla y vacío', () => {
@@ -78,7 +83,7 @@ describe('menú público · la pantalla', () => {
     expect(pagina).toContain('disponibles')
     expect(pagina).toContain('p.turnos')
     // …el chip de cabecera lo dice…
-    expect(pagina).toContain('Ahora: {infoTurno.nombre}')
+    expect(pagina).toContain('{infoTurno.nombre} · {infoTurno.horario}')
     // …y si no queda nada en el horario, un aviso con el horario en vez
     // de una carta que parezca rota.
     expect(pagina).toContain('No hay productos en este horario')
@@ -98,7 +103,57 @@ describe('menú público · la pantalla', () => {
     expect(datos).toContain("supabase.rpc('ver_sucursales_menu'")
     // …la tapa vieja (antetillo, nombre grande y rombo) se fue…
     expect(pagina).not.toContain('function Rombo')
-    // …y el h1 sigue existiendo invisible, para el lector de pantalla.
-    expect(pagina).toContain('sr-only')
+    // …y el h1 ahora es VISIBLE: la referencia lo muestra en la cabecera.
+    expect(pagina).toContain('Carta Digital de Precios')
+  })
+})
+
+/**
+ * La CABECERA de la referencia (estado + identidad + tarjeta de consulta)
+ * y la grilla de productos: la identidad que antes sólo vivía en el
+ * botón del selector, ahora es la cabecera completa.
+ */
+describe('menú público · la cabecera y la grilla', () => {
+  const pagina = fuente('./MenuPublico.tsx')
+
+  it('la cabecera trae estado, identidad y la tarjeta de consulta', () => {
+    // Título VISIBLE (el h1 dejó de ser sr-only) + chip de la tienda.
+    expect(pagina).toContain(
+      '<h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">'
+    )
+    expect(pagina).toContain('Menú de consulta')
+    // El estado con el punto verde y el turno, en la barra superior.
+    expect(pagina).toContain('>Abierto</span>')
+    expect(pagina).toContain('{infoTurno.nombre} · {infoTurno.horario}')
+    // La línea de acento y el patrón de puntos de la cabecera.
+    expect(pagina).toContain('radial-gradient(#F8C400_1px,transparent_1px)')
+  })
+
+  it('la carta se abre en tres columnas en escritorio', () => {
+    expect(pagina).toContain('grid gap-5 sm:grid-cols-2 lg:grid-cols-3')
+    // El placeholder sin foto ahora es la INICIAL del producto.
+    expect(pagina).not.toContain('Package')
+  })
+})
+
+/**
+ * El BUSCADOR y el DETALLE: lo que agregó la carta digital de la
+ * referencia — buscar en vivo dentro de la pestaña elegida, «Todos» como
+ * apertura de la carta, y la ficha completa del producto en modal.
+ */
+describe('menú público · buscador y detalle', () => {
+  const pagina = fuente('./MenuPublico.tsx')
+
+  it('la carta arranca en «Todos» y busca por nombre o descripción', () => {
+    expect(pagina).toContain("const categorias = ['Todos', ...base]")
+    expect(pagina).toContain('setBusqueda(')
+    // El conteo del encabezado cuenta lo FILTRADO, no lo total.
+    expect(pagina).toContain('{filtrados.length} {filtrados.length === 1')
+  })
+
+  it('el detalle se abre en modal y Escape lo cierra', () => {
+    expect(pagina).toContain('setDetalle(')
+    expect(pagina).toContain("if (e.key === 'Escape') setDetalle(null)")
+    expect(pagina).toContain('aria-modal="true"')
   })
 })

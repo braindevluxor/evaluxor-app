@@ -503,13 +503,13 @@ function Rutas() {
                       />
                       {/* El menú de la sucursal: lo carga y lo modifica el
                           Líder de cualquier tienda. El Gerente de Sucursal
-                          entra a verlo en SÓLO LECTURA —la RLS
-                          (`menu_productos_gestion`) escribe sólo con
-                          `es_lider()`—. */}
+                          y el Analista de costos entran a verlo en SÓLO
+                          LECTURA —la RLS (`menu_productos_gestion`) escribe
+                          sólo con `es_lider()`—. */}
                       <Route
                         path="/menu-editor"
                         element={
-                          <RequireRol roles={['LIDER', 'GERENTE_S']}>
+                          <RequireRol roles={['LIDER', 'GERENTE_S', 'ANALITICS_COST']}>
                             <MenuEditor />
                           </RequireRol>
                         }

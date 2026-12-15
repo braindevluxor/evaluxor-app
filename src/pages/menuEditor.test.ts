@@ -22,7 +22,7 @@ const componente = fuente('../components/VisitasMenu.tsx')
 
 describe('editor del menú · rutas y consola', () => {
   it('la ruta pide Líder o Gerente de Sucursal, con su guard', () => {
-    expect(app).toMatch(/path="\/menu-editor"[\s\S]{0,200}roles={\['LIDER', 'GERENTE_S'\]}/)
+    expect(app).toMatch(/path="\/menu-editor"[\s\S]{0,200}roles={\['LIDER', 'GERENTE_S', 'ANALITICS_COST'\]}/)
   })
 
   it('aparece en el menú de la consola y tiene su título', () => {

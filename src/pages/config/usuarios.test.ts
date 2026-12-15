@@ -40,3 +40,28 @@ describe('usuarios · las tiendas del evaluador', () => {
     expect(existsSync(fileURLToPath(new URL('./asignaciones.test.ts', import.meta.url)))).toBe(false)
   })
 })
+
+/**
+ * El ALTA de usuario: las DOS contraseñas se miran EN VIVO y se pueden
+ * revelar mientras se teclean — una clave mal tecleada no debería llegar
+ * ni al envío ni a quedar oculta para siempre.
+ */
+describe('usuarios · contraseñas del alta', () => {
+  const pagina = fuente('./Usuarios.tsx')
+
+  it('el aviso de coincidencia es en vivo, antes del envío', () => {
+    expect(pagina).toContain('const coincide = repetir.length > 0 && password === repetir')
+    expect(pagina).toContain('Las contraseñas coinciden')
+    expect(pagina).toContain('Las contraseñas no coinciden')
+    // El envío sigue exigiendo las dos iguales: la red de fondo no se fue.
+    expect(pagina).toContain("setError('Las dos contraseñas no coinciden.')")
+  })
+
+  it('cada campo tiene su ojo para revelar la clave', () => {
+    expect(pagina).toContain("type={verPassword ? 'text' : 'password'}")
+    expect(pagina).toContain("type={verRepetir ? 'text' : 'password'}")
+    expect(pagina).toContain("aria-label={verPassword ? 'Ocultar la contraseña' : 'Mostrar la contraseña'}")
+    // Es un botón DENTRO del formulario: sin `type="button"` mandaría el alta.
+    expect(pagina).toContain('onClick={() => setVerPassword((v) => !v)}')
+  })
+})

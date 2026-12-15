@@ -10,6 +10,8 @@ import {
   gestionaAcuerdos,
   gestionaMetricasDev,
   homePorRol,
+  puedeConfigurar,
+  puedeEvaluar,
 } from './roles'
 
 function fuente(rel: string): string {
@@ -417,5 +419,27 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(ayuda).toContain('guardarSolicitante')
     expect(datos).toContain('reportadoNombre?: string')
     expect(datos).toContain("campos.reportado_nombre = cambios.reportadoNombre")
+  })
+})
+
+describe('roles · el analista de costos (ANALITICS_COST)', () => {
+  it('casa en el menú público y sólo tiene esa sección', () => {
+    expect(homePorRol('ANALITICS_COST')).toBe('/menu-editor')
+    expect(ETIQUETAS_ROL.ANALITICS_COST).toBe('Analista de costos')
+    expect(ROLES_EDITABLES).toContain('ANALITICS_COST')
+
+    // El menú lateral lo corta en secciones: el analista no ve NINGUNA
+    // sección principal — su consola es sólo «Menús» (se arma en `config`).
+    const consola = fuente('../components/layouts/ConsoleLayout.tsx')
+    expect(consola).toContain("if (rol === 'ANALITICS_COST') return []")
+    expect(consola).toContain("profile.rol === 'ANALITICS_COST'")
+
+    // Y ninguna otra cerradura se le abre: ni evaluar, ni configurar, ni
+    // los equipos de los módulos.
+    expect(puedeEvaluar('ANALITICS_COST')).toBe(false)
+    expect(puedeConfigurar('ANALITICS_COST')).toBe(false)
+    expect(esEquipoDev('ANALITICS_COST')).toBe(false)
+    expect(gestionaMetricasDev('ANALITICS_COST')).toBe(false)
+    expect(esEquipoAcuerdos('ANALITICS_COST')).toBe(false)
   })
 })

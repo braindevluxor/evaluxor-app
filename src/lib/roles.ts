@@ -13,7 +13,8 @@ export const ETIQUETAS_ROL: Record<Rol, string> = {
   JUEZ: 'Juez de Gran Cosecha',
   DEVELOPER: 'Developer',
   COOR_ACU: 'Coordinador de Acuerdos',
-  AUD_EX: 'Auditor de Acuerdos'
+  AUD_EX: 'Auditor de Acuerdos',
+  ANALITICS_COST: 'Analista de costos'
 }
 
 export const ROLES_EDITABLES: Exclude<Rol, 'SIN_ROL'>[] = [
@@ -25,7 +26,8 @@ export const ROLES_EDITABLES: Exclude<Rol, 'SIN_ROL'>[] = [
   'JUEZ',
   'DEVELOPER',
   'COOR_ACU',
-  'AUD_EX'
+  'AUD_EX',
+  'ANALITICS_COST'
 ]
 
 /**
@@ -126,6 +128,10 @@ export function homePorRol(rol: Rol): string {
     case 'AUD_EX':
       // Acuerdos Comerciales es SU módulo: ahí trabajan y ahí vuelven.
       return '/acuerdos'
+    case 'ANALITICS_COST':
+      // El analista de costos sólo tiene el menú público de las sucursales:
+      // ahí vive y ahí vuelve cualquier ruta que le quede fuera.
+      return '/menu-editor'
     default:
       return '/pendiente'
   }

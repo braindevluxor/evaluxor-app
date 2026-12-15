@@ -60,7 +60,7 @@ const DDL = `
     id uuid primary key references auth.users(id) on delete cascade,
     nombre text not null default '',
     rol text not null default 'SIN_ROL'
-      check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','GERENTE_TI','TECNICO_TI')),
+      check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','GERENTE_TI','TECNICO_TI','ANALITICS_COST')),
     sucursal_id uuid,
     activo boolean not null default true
   );
@@ -92,6 +92,7 @@ const LIDER = '00000000-0000-0000-0000-000000000002'
 const EVALUADOR = '00000000-0000-0000-0000-000000000003'
 const GERENTE_A = '00000000-0000-0000-0000-000000000004'
 const GERENTE_B = '00000000-0000-0000-0000-000000000005'
+const ANALISTA = '00000000-0000-0000-0000-000000000006'
 const SUC_A = '00000000-0000-0000-0000-0000000000a1'
 const SUC_B = '00000000-0000-0000-0000-0000000000a2'
 const SUC_CERRADA = '00000000-0000-0000-0000-0000000000a3'
@@ -103,7 +104,7 @@ beforeAll(async () => {
   await db.exec(DDL)
   await db.exec(
     `insert into auth.users (id) values
-       ('${LIDER}'), ('${EVALUADOR}'), ('${GERENTE_A}'), ('${GERENTE_B}')`
+       ('${LIDER}'), ('${EVALUADOR}'), ('${GERENTE_A}'), ('${GERENTE_B}'), ('${ANALISTA}')`
   )
   await db.exec(
     `insert into public.sucursales (id, nombre, activa) values
@@ -116,7 +117,8 @@ beforeAll(async () => {
        ('${LIDER}', 'Ana Líder', 'LIDER', null),
        ('${EVALUADOR}', 'Juan Trabajador', 'EVALUADOR', null),
        ('${GERENTE_A}', 'Carla Encargada', 'GERENTE_S', '${SUC_A}'),
-       ('${GERENTE_B}', 'Beto Encargado', 'GERENTE_S', '${SUC_B}')`
+       ('${GERENTE_B}', 'Beto Encargado', 'GERENTE_S', '${SUC_B}'),
+       ('${ANALISTA}', 'Ana Costos', 'ANALITICS_COST', null)`
   )
   // Primera corrida… y la segunda: el bloque tiene que ser idempotente.
   await db.exec(bloqueSql('menu-sucursal.sql'))
@@ -271,6 +273,29 @@ describe('menu-sucursal.sql · RLS', () => {
     const vistos = filas.rows.map((f) => `${f.policyname}:${f.cmd.toLowerCase()}`).sort()
     expect(vistos).toEqual(['menu_productos_gestion:all', 'menu_productos_select:select'])
     for (const f of filas.rows) expect(f.roles).toEqual(['authenticated'])
+  })
+
+  it('el analista de costos lee la carta de CUALQUIERA y no escribe', async () => {
+    // Un producto en la OTRA tienda: su acceso no está atado a una sucursal.
+    await agregar(LIDER, SUC_B, '5555555', 'Del Norte', 3)
+
+    await conRol(ANALISTA, async () => {
+      const tiendas = new Set(
+        (await db.query<{ sucursal_id: string }>(`select sucursal_id from public.menu_productos`)).rows.map(
+          (r) => r.sucursal_id
+        )
+      )
+      expect(tiendas.has(SUC_A)).toBe(true)
+      expect(tiendas.has(SUC_B)).toBe(true)
+
+      // Escribe: la política de gestión sigue siendo sólo del Líder.
+      await expect(
+        db.query(
+          `insert into public.menu_productos (sucursal_id, sku, nombre)
+           values ('${SUC_A}', '4444444', 'Del analista')`
+        )
+      ).rejects.toThrow(/row-level security/i)
+    })
   })
 })
 

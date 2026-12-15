@@ -1,4 +1,5 @@
-import { Star, Sprout, Gauge, Globe, FolderOpen, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2, ChevronDown, BarChart3, Trophy, Wallet, ListChecks, Scale } from 'lucide-react'
+import { Gauge, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, X, ChevronDown } from 'lucide-react'
+import { FaBookOpen, FaChartColumn, FaClipboardCheck, FaClockRotateLeft, FaFolderOpen, FaGear, FaGlobe, FaHeadset, FaListCheck, FaScaleBalanced, FaSeedling, FaStore, FaStar, FaTable, FaTrophy, FaUsers, FaWallet } from 'react-icons/fa6'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
@@ -45,13 +46,13 @@ interface SeccionMenu {
 const enlaces: SeccionMenu[] = [
   { seccion: 'Resultados', items: [
     { to: '/dashboard', label: 'Dashboard', end: true, icon: <Gauge className="h-5 w-5" /> },
-    { to: '/dashboard/historial', label: 'Historial', icon: <History className="h-5 w-5" /> },
+    { to: '/dashboard/historial', label: 'Historial', icon: <FaClockRotateLeft className="h-5 w-5" /> },
     // EL CORTE MENSUAL de un departamento para el pago del bono: venía en su
     // propia sección «Cierres» (que era un solo enlace) y se muda acá como un
     // hijo más de Resultados, con el nombre nuevo. Van los MISMOS dos roles
     // que la RLS (`es_lider() or es_evaluador()`) y el RequireRol de la ruta.
-    { to: '/cierres', label: 'Cierre de KPI', icon: <ClipboardCheck className="h-5 w-5" />, roles: ['LIDER', 'EVALUADOR'] }
-  ], submenu: { label: 'Resultados', icon: <BarChart3 className="h-5 w-5" /> } },
+    { to: '/cierres', label: 'Cierre de KPI', icon: <FaClipboardCheck className="h-5 w-5" />, roles: ['LIDER', 'EVALUADOR'] }
+  ], submenu: { label: 'Resultados', icon: <FaChartColumn className="h-5 w-5" /> } },
   // Gran Cosecha va en SU sección y no dentro de «Resultados»: es un concurso
   // al que entra toda la empresa (presentan los trabajadores, dan seguimiento
   // los jueces), no una pantalla de indicadores.
@@ -63,14 +64,14 @@ const enlaces: SeccionMenu[] = [
     {
       to: '/gran-cosecha/proyectos',
       label: 'Proyectos',
-      icon: <Sprout className="h-5 w-5" />,
+      icon: <FaSeedling className="h-5 w-5" />,
       roles: ['LIDER', 'EVALUADOR', 'GERENTE_C', 'GERENTE_TH', 'JUEZ']
     },
     // La landing /gran-cosecha.html: su contenido lo escribe sólo el Líder,
     // así que el item tampoco se muestra a nadie más (no es un guard, es
     // sólo el menú: la ruta y la RLS siguen pidiendo lo mismo).
-    { to: '/gran-cosecha/pagina', label: 'Página', icon: <Globe className="h-5 w-5" />, soloLider: true }
-  ], submenu: { label: 'Gran Cosecha', icon: <Trophy className="h-5 w-5" /> } },
+    { to: '/gran-cosecha/pagina', label: 'Página', icon: <FaGlobe className="h-5 w-5" />, soloLider: true }
+  ], submenu: { label: 'Gran Cosecha', icon: <FaTrophy className="h-5 w-5" /> } },
   // MÉTRICAS DEV (antes «Mesa de Ayuda»): el tablero de proyectos y
   // solicitudes del equipo Dev, con sus DOS vistas como SUBMENÚ —el mismo
   // patrón que Acuerdos Comerciales—. Van SÓLO el Líder —que lo vigila— y
@@ -78,12 +79,13 @@ const enlaces: SeccionMenu[] = [
   // (`RequireRol` en cada ruta y la RLS `es_equipo_dev()` piden lo mismo),
   // y así tampoco le llegan solicitudes a nadie más.
   { seccion: 'Métricas Dev', items: [
-    { to: '/helpdesk', label: 'Dashboard', end: true, icon: <BarChart3 className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] },
-    { to: '/helpdesk/casos', label: 'Casos', icon: <Headset className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] }
-    // El icono de la SECCIÓN es de UIcons (Flaticon, «ventana de código»):
-    // la fuente se carga en `index.html`, por eso va como <i> y no como los
-    // demás, que son iconos de lucide.
-  ], submenu: { label: 'Métricas Dev', icon: <i className="fi fi-rr-code-window text-lg leading-none" aria-hidden="true" /> } },
+    { to: '/helpdesk', label: 'Dashboard', end: true, icon: <FaChartColumn className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] },
+    { to: '/helpdesk/casos', label: 'Casos', icon: <FaHeadset className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] }
+    // El icono de la SECCIÓN es de UIcons (Flaticon, «ventana de código» en
+    // su peso SOLIDO): la fuente se carga en `index.html`, por eso va como
+    // <i> y no como los demás, que son de react-icons (FA6 sólido) o de
+    // lucide (los dos que se quedaron en outline: Dashboard y Acuerdos).
+  ], submenu: { label: 'Métricas Dev', icon: <i className="fi fi-sr-code-window text-lg leading-none" aria-hidden="true" /> } },
   // ACUERDOS COMERCIALES: el alquiler de espacios del piso de venta. Van
   // los TRES roles del módulo —el Líder sólo ve— y para los otros dos es
   // TODO lo que ven (el filtro de `seccionesDe` más abajo). Cada vista del
@@ -98,19 +100,19 @@ const enlaces: SeccionMenu[] = [
   // y su URL vieja redirige a `/acuerdos/historial`.
   { seccion: 'Comercial', items: [
     { to: '/acuerdos', label: 'Dashboard', end: true, icon: <Gauge className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
-    { to: '/acuerdos/planos', label: 'Planos', icon: <Table2 className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
-    { to: '/acuerdos/proveedores', label: 'Proveedores', icon: <Users className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
+    { to: '/acuerdos/planos', label: 'Planos', icon: <FaTable className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
+    { to: '/acuerdos/proveedores', label: 'Proveedores', icon: <FaUsers className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
     // El hijo usa la firma y no el apretón de manos: el apretón es el del
     // padre, y con el mismo icono uno encima del otro parecían el mismo botón.
-    { to: '/acuerdos/calendario', label: 'Calendario', icon: <History className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
-    { to: '/acuerdos/historial', label: 'Historial', icon: <FolderOpen className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] }
+    { to: '/acuerdos/calendario', label: 'Calendario', icon: <FaClockRotateLeft className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
+    { to: '/acuerdos/historial', label: 'Historial', icon: <FaFolderOpen className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] }
   ], submenu: { label: 'Acuerdos comerciales', icon: <Handshake className="h-5 w-5" /> } },
   // LEGALES: los casos de la empresa con sus trabajadores. Van los DOS roles
   // del módulo —el mismo par que los bonos, porque la casa de los casos
   // legales es RRHH— con la misma cerradura en la ruta (`RequireRol`) y en
   // la RLS (`puede_legales()`), y la vista se puede vetar por persona.
   { seccion: 'Legales', items: [
-    { to: '/legales', label: 'Casos legales', icon: <Scale className="h-5 w-5" />, roles: ['LIDER', 'GERENTE_TH'] }
+    { to: '/legales', label: 'Casos legales', icon: <FaScaleBalanced className="h-5 w-5" />, roles: ['LIDER', 'GERENTE_TH'] }
   ] }
 ]
 
@@ -145,6 +147,10 @@ function seccionesDe(rol: string | undefined): SeccionMenu[] {
   // El equipo de Acuerdos Comerciales sólo ve SU sección: el Coordinador
   // gestiona y el Auditor cobra, y ninguna otra pantalla les sirve.
   if (rol === 'COOR_ACU' || rol === 'AUD_EX') return visibles.filter((s) => s.seccion === 'Comercial')
+  // El analista de costos no entra a NINGUNA sección principal: su consola
+  // es sólo el menú público, que se arma en `config` (mismo criterio que el
+  // JUEZ con Gran Cosecha y el DEVELOPER con Métricas Dev).
+  if (rol === 'ANALITICS_COST') return []
   return visibles
 }
 
@@ -273,23 +279,23 @@ function ConsoleLayoutInterna() {
     {
       seccion: 'Gestión',
       items: [
-        { to: '/config/unidades', label: 'Unidades', icon: <Store className="h-5 w-5" /> },
-        { to: '/config/modulos', label: 'Módulos', icon: <FolderOpen className="h-5 w-5" /> },
-        { to: '/config/usuarios', label: 'Usuarios', icon: <Users className="h-5 w-5" /> },
+        { to: '/config/unidades', label: 'Unidades', icon: <FaStore className="h-5 w-5" /> },
+        { to: '/config/modulos', label: 'Módulos', icon: <FaFolderOpen className="h-5 w-5" /> },
+        { to: '/config/usuarios', label: 'Usuarios', icon: <FaUsers className="h-5 w-5" /> },
         // GASTOTRACK: las CUENTAS del registro de gastos con login propio.
         // Sólo el Líder las administra (`SoloLider` en la ruta y
         // `es_lider()` en la RLS); el registro en sí se abre en
         // /gastotrack con SU login, al margen de la consola.
-        { to: '/config/gastotrack', label: 'GastoTrack', icon: <Wallet className="h-5 w-5" />, soloLider: true },
+        { to: '/config/gastotrack', label: 'GastoTrack', icon: <FaWallet className="h-5 w-5" />, soloLider: true },
         // El menú público de las sucursales: el Líder lo edita desde
         // cualquier tienda y es el ÚNICO que escribe (RLS
         // `menu_productos_gestion`); el Gerente de Sucursal lo mira.
-        { to: '/menu-editor', label: 'Menús', icon: <BookOpen className="h-5 w-5" /> }
+        { to: '/menu-editor', label: 'Menús', icon: <FaBookOpen className="h-5 w-5" /> }
       ],
       // OJO: el campo va DESPUÉS de `items` — `bonos-integracion.test.ts` y
       // `tabuladorPaquetes-integracion.test.ts` leen el bloque con
       // `/seccion: 'Gestión',\s*items: \[/` y un `submenu` en medio lo rompe.
-      submenu: { label: 'Gestión', icon: <Settings className="h-5 w-5" /> }
+      submenu: { label: 'Gestión', icon: <FaGear className="h-5 w-5" /> }
     },
     // COMPENSACIÓN: lo que es plata de RRHH, en SU bloque —mismo criterio
     // que «Gran Cosecha»—. Los DOS roles que lo gestionan entran por acá
@@ -299,14 +305,14 @@ function ConsoleLayoutInterna() {
       items: [
         // Bonos por desempeño: acá entra también el Gerente de Talento Humano
         // (la ruta lo permite y `puede_bonos` es la misma cerradura en RLS).
-        { to: '/config/bonos', label: 'Bonos', icon: <Star className="h-5 w-5" /> },
+        { to: '/config/bonos', label: 'Bonos', icon: <FaStar className="h-5 w-5" /> },
         // Las cifras de Talento Humano: misma cerradura que los bonos
         // (cifra de sueldo) y los DOS roles los editan.
-        { to: '/config/bonos/tabulador', label: 'Tabulador de paquetes', icon: <Table2 className="h-5 w-5" /> }
+        { to: '/config/bonos/tabulador', label: 'Tabulador de paquetes', icon: <FaTable className="h-5 w-5" /> }
       ],
       // Después de `items`: ver el comentario de «Gestión» (mismos tests
       // leyendo el bloque de Compensación).
-      submenu: { label: 'Compensación', icon: <Wallet className="h-5 w-5" /> }
+      submenu: { label: 'Compensación', icon: <FaWallet className="h-5 w-5" /> }
     }
   ] : profile && profile.rol === 'GERENTE_TH' ? [
     // El Gerente de Talento Humano no configura evaluaciones —por eso no ve
@@ -315,12 +321,12 @@ function ConsoleLayoutInterna() {
     {
       seccion: 'Compensación',
       items: [
-        { to: '/config/bonos', label: 'Bonos', icon: <Star className="h-5 w-5" /> },
+        { to: '/config/bonos', label: 'Bonos', icon: <FaStar className="h-5 w-5" /> },
         // Mismo dueño que los bonos: el área de Talento Humano también
         // carga y consulta el tabulador de paquetes.
-        { to: '/config/bonos/tabulador', label: 'Tabulador de paquetes', icon: <Table2 className="h-5 w-5" /> }
+        { to: '/config/bonos/tabulador', label: 'Tabulador de paquetes', icon: <FaTable className="h-5 w-5" /> }
       ],
-      submenu: { label: 'Compensación', icon: <Wallet className="h-5 w-5" /> }
+      submenu: { label: 'Compensación', icon: <FaWallet className="h-5 w-5" /> }
     }
   ] : profile && profile.rol === 'EVALUADOR' ? [
     // El evaluador no configura nada, pero sí necesita entrar a Módulos para
@@ -329,7 +335,7 @@ function ConsoleLayoutInterna() {
     {
       seccion: 'Consulta',
       items: [
-        { to: '/config/modulos', label: 'Módulos', icon: <FolderOpen className="h-5 w-5" /> }
+        { to: '/config/modulos', label: 'Módulos', icon: <FaFolderOpen className="h-5 w-5" /> }
       ]
     }
   ] : profile && profile.rol === 'GERENTE_S' ? [
@@ -340,8 +346,16 @@ function ConsoleLayoutInterna() {
     {
       seccion: 'Mi sucursal',
       items: [
-        { to: '/menu-editor', label: 'Menú', icon: <BookOpen className="h-5 w-5" /> }
+        { to: '/menu-editor', label: 'Menú', icon: <FaBookOpen className="h-5 w-5" /> }
       ]
+    }
+  ] : profile && profile.rol === 'ANALITICS_COST' ? [
+    // EL ANALISTA DE COSTOS: sólo el menú público de las sucursales —lo
+    // mira en SÓLO LECTURA desde cualquier tienda (la RLS
+    // `es_encargado_menu` lo deja leer; escribir es sólo del Líder).
+    {
+      seccion: 'Menús',
+      items: [{ to: '/menu-editor', label: 'Menú', icon: <FaBookOpen className="h-5 w-5" /> }]
     }
   ] : []
 
@@ -357,10 +371,10 @@ function ConsoleLayoutInterna() {
       ? [
           {
             seccion: 'Gestión',
-            items: [{ to: '/config/items', label: 'Ítems', icon: <ListChecks className="h-5 w-5" /> }],
+            items: [{ to: '/config/items', label: 'Ítems', icon: <FaListCheck className="h-5 w-5" /> }],
             // Mismo submenú que la Gestión del Líder: se colapsa igual y no
             // aparece una segunda carpeta con otro nombre en la barra.
-            submenu: { label: 'Gestión', icon: <Settings className="h-5 w-5" /> }
+            submenu: { label: 'Gestión', icon: <FaGear className="h-5 w-5" /> }
           }
         ]
       : []
@@ -507,7 +521,7 @@ function ConsoleLayoutInterna() {
                   colapsado && 'lg:justify-center lg:px-0'
                 )}
               >
-                <ClipboardCheck className="h-5 w-5 shrink-0 text-[#28315F]" />
+                <FaClipboardCheck className="h-5 w-5 shrink-0 text-[#28315F]" />
                 <span className={cn(colapsado && 'lg:hidden')}>Ir a evaluaciones</span>
               </Link>
             ) : null}
@@ -532,7 +546,7 @@ function ConsoleLayoutInterna() {
                   onFocus={(e) => mostrarTip(submenu.label, e.currentTarget)}
                   onBlur={() => setTip(null)}
                   className={cn(
-                    'mb-1 flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-semibold transition-colors',
+                    'mb-1 flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-xs font-semibold transition-colors',
                     colapsado && 'lg:justify-center lg:px-0',
                     // La sección activa se marca igual que la página activa:
                     // el anillo amarillo dice «hay pantallas de acá abajo».
@@ -572,7 +586,7 @@ function ConsoleLayoutInterna() {
                       onFocus={(e) => mostrarTip(i.label, e.currentTarget)}
                       onBlur={() => setTip(null)}
                       className={({ isActive }) =>
-                        cn('relative flex items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-medium transition-colors',
+                        cn('relative flex items-center gap-3 rounded-2xl px-3 py-2.5 text-xs font-medium transition-colors',
                           colapsado && 'lg:justify-center lg:px-0',
                           // La página activa se marca con una sombra amarilla:
                           // en una barra sólo de iconos es lo único que dice

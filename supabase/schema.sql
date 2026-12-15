@@ -8901,13 +8901,17 @@ alter table public.menu_productos
 -- sucursal en el perfil) o el Líder. `security definer` para leer `profiles`
 -- sin que sus políticas se interpongan, igual que `es_lider` y `puede_bonos`.
 -- El veto por persona (`usuario_vista`) manda sobre el rol: sin la sección
--- «Menú de la sucursal», ni el Gerente ni el Líder tocan la carta.
+-- «Menú de la sucursal», ni el Gerente, ni el analista ni el Líder tocan
+-- la carta.
 create or replace function public.es_encargado_menu(p_sucursal uuid)
 returns boolean language sql stable security definer set search_path = public as $$
+  -- El Gerente lee SU tienda; el analista de costos (ANALITICS_COST) lee
+  -- CUALQUIERA —en sólo lectura, porque escribir es sólo del Líder.
   select public.puede_ver_vista('menu_sucursal', public.es_lider() or exists (
     select 1 from public.profiles p
-     where p.id = auth.uid() and p.activo and p.rol = 'GERENTE_S'
-       and p.sucursal_id = p_sucursal
+     where p.id = auth.uid() and p.activo
+       and (p.rol = 'GERENTE_S' and p.sucursal_id = p_sucursal
+            or p.rol = 'ANALITICS_COST')
   ));
 $$;
 
@@ -9901,14 +9905,15 @@ end $$;
 -- ----------------------------------------------------------------------------
 -- ROLES NUEVOS: se rehacen los checks (mismo patrón que JUEZ y los de TI).
 -- `create table if not exists` no toca un check de una tabla ya creada.
+-- En esta tanda entra ANALITICS_COST (analista de costos).
 -- ----------------------------------------------------------------------------
 alter table public.profiles drop constraint if exists profiles_rol_check;
 alter table public.profiles add constraint profiles_rol_check
-  check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','DEVELOPER','COOR_ACU','AUD_EX'));
+  check (rol in ('SIN_ROL','LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','DEVELOPER','COOR_ACU','AUD_EX','ANALITICS_COST'));
 
 alter table public.invitaciones drop constraint if exists invitaciones_rol_check;
 alter table public.invitaciones add constraint invitaciones_rol_check
-  check (rol in ('LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','DEVELOPER','COOR_ACU','AUD_EX'));
+  check (rol in ('LIDER','EVALUADOR','GERENTE_S','GERENTE_C','GERENTE_TH','JUEZ','DEVELOPER','COOR_ACU','AUD_EX','ANALITICS_COST'));
 
 -- ----------------------------------------------------------------------------
 -- QUIÉN ES QUIÉN EN ESTE MÓDULO. `security definer` como `es_lider()`:

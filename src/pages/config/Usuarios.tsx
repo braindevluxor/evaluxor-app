@@ -8,7 +8,7 @@ import { avisar } from '../../lib/aviso'
 import type { Modulo, Rol, Sucursal } from '../../lib/types'
 import { Badge, Button, ButtonIcon, Confirmar, Field, Input, Modal, Select, Skeleton, SkeletonFilas, cn } from '../../components/ui'
 import { UltimaSync } from '../../components/UltimaSync'
-import { Copy, FolderOpen, KeyRound, ListChecks, Pencil, Snowflake } from 'lucide-react'
+import { Check, Copy, Eye, EyeOff, FolderOpen, KeyRound, ListChecks, Pencil, Snowflake, X } from 'lucide-react'
 
 export function UsuariosPage() {
   const [usuarios, setUsuarios] = useState<ProfileVista[]>([])
@@ -791,6 +791,12 @@ function FormUsuarioNuevo({
   const [sucursal, setSucursal] = useState('')
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState('')
+  /** Revelar la contraseña mientras se teclea (un ojo por campo). */
+  const [verPassword, setVerPassword] = useState(false)
+  const [verRepetir, setVerRepetir] = useState(false)
+  /** El aviso EN VIVO de coincidencia: sólo juzga cuando ya se repitió —
+   *  una clave mal tecleada se ve acá mismo, sin esperar el envío. */
+  const coincide = repetir.length > 0 && password === repetir
 
   return (
     <form
@@ -850,28 +856,66 @@ function FormUsuarioNuevo({
       </Field>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Contraseña">
-          <Input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            minLength={6}
-            placeholder="Mínimo 6 caracteres"
-            autoComplete="new-password"
-          />
+          <div className="relative">
+            <Input
+              type={verPassword ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              minLength={6}
+              placeholder="Mínimo 6 caracteres"
+              autoComplete="new-password"
+              className="pr-9"
+            />
+            <button
+              type="button"
+              onClick={() => setVerPassword((v) => !v)}
+              aria-label={verPassword ? 'Ocultar la contraseña' : 'Mostrar la contraseña'}
+              title={verPassword ? 'Ocultar la contraseña' : 'Mostrar la contraseña'}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition-colors hover:text-slate-600 focus:outline-none focus:ring-2 focus:ring-primary/20"
+            >
+              {verPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
         </Field>
         <Field label="Repetir contraseña">
-          <Input
-            type="password"
-            value={repetir}
-            onChange={(e) => setRepetir(e.target.value)}
-            required
-            minLength={6}
-            placeholder="La misma de nuevo"
-            autoComplete="new-password"
-          />
+          <div className="relative">
+            <Input
+              type={verRepetir ? 'text' : 'password'}
+              value={repetir}
+              onChange={(e) => setRepetir(e.target.value)}
+              required
+              minLength={6}
+              placeholder="La misma de nuevo"
+              autoComplete="new-password"
+              className="pr-9"
+            />
+            <button
+              type="button"
+              onClick={() => setVerRepetir((v) => !v)}
+              aria-label={verRepetir ? 'Ocultar la contraseña' : 'Mostrar la contraseña'}
+              title={verRepetir ? 'Ocultar la contraseña' : 'Mostrar la contraseña'}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition-colors hover:text-slate-600 focus:outline-none focus:ring-2 focus:ring-primary/20"
+            >
+              {verRepetir ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
         </Field>
       </div>
+      {/* EL «CHECK» EN VIVO: verde cuando las dos claves son la misma, rojo
+          en cuanto se separan — no espera al submit (el `required` y el
+          `minLength` siguen cortando el envío igual). */}
+      {repetir.length > 0 ? (
+        <p
+          className={cn(
+            'flex items-center gap-1.5 text-xs font-semibold',
+            coincide ? 'text-green-700' : 'text-red-600'
+          )}
+        >
+          {coincide ? <Check className="h-3.5 w-3.5" /> : <X className="h-3.5 w-3.5" />}
+          {coincide ? 'Las contraseñas coinciden' : 'Las contraseñas no coinciden'}
+        </p>
+      ) : null}
       <Field label="Rol a asignar">
         <Select value={rol} onChange={(e) => setRol(e.target.value as Exclude<Rol, 'SIN_ROL'>)}>
           {ROLES_EDITABLES.map((r) => <option key={r} value={r}>{ETIQUETAS_ROL[r]}</option>)}
