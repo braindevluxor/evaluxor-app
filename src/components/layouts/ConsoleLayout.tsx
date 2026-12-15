@@ -45,7 +45,6 @@ interface SeccionMenu {
 const enlaces: SeccionMenu[] = [
   { seccion: 'Resultados', items: [
     { to: '/dashboard', label: 'Dashboard', end: true, icon: <Gauge className="h-5 w-5" /> },
-    { to: '/dashboard/responsables', label: 'Seguimiento por cargo', icon: <Users className="h-5 w-5" /> },
     { to: '/dashboard/historial', label: 'Historial', icon: <History className="h-5 w-5" /> },
     // EL CORTE MENSUAL de un departamento para el pago del bono: venía en su
     // propia sección «Cierres» (que era un solo enlace) y se muda acá como un
@@ -81,7 +80,10 @@ const enlaces: SeccionMenu[] = [
   { seccion: 'Métricas Dev', items: [
     { to: '/helpdesk', label: 'Dashboard', end: true, icon: <BarChart3 className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] },
     { to: '/helpdesk/casos', label: 'Casos', icon: <Headset className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] }
-  ], submenu: { label: 'Métricas Dev', icon: <Headset className="h-5 w-5" /> } },
+    // El icono de la SECCIÓN es de UIcons (Flaticon, «ventana de código»):
+    // la fuente se carga en `index.html`, por eso va como <i> y no como los
+    // demás, que son iconos de lucide.
+  ], submenu: { label: 'Métricas Dev', icon: <i className="fi fi-rr-code-window text-lg leading-none" aria-hidden="true" /> } },
   // ACUERDOS COMERCIALES: el alquiler de espacios del piso de venta. Van
   // los TRES roles del módulo —el Líder sólo ve— y para los otros dos es
   // TODO lo que ven (el filtro de `seccionesDe` más abajo). Cada vista del
@@ -161,7 +163,6 @@ const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
   '/dashboard': { titulo: 'Indicadores de gestión', subtitulo: 'Desempeño de las evaluaciones 360' },
   '/dashboard/historial': { titulo: 'Historial de evaluaciones', subtitulo: 'Programación, seguimiento y cierre de evaluaciones' },
   '/dashboard/comparativas': { titulo: 'Comparativas', subtitulo: 'Analiza el desempeño por evaluador, mes o sucursal' },
-  '/dashboard/responsables': { titulo: 'Seguimiento por cargo', subtitulo: 'Nota promedio de cada responsable por sucursal' },
   '/cierres': {
     titulo: 'Cierres de indicadores',
     subtitulo: 'Corte mensual de indicadores por departamento para el pago del bono'
@@ -256,7 +257,8 @@ function ConsoleLayoutInterna() {
   // Las vistas de indicadores (panel principal y el dashboard de un módulo) se
   // llevan todo el ancho de la pantalla: su grilla de tarjetas y gráficos vive
   // en columnas y el ancho centrado de 1280px dejaba media pantalla vacía.
-  const anchoTotal = pathname === '/dashboard' || pathname.startsWith('/dashboard/modulo/')
+  const anchoTotal =
+    pathname === '/dashboard' || pathname === '/dashboard/historial' || pathname.startsWith('/dashboard/modulo/')
   const puedeEvaluar = profile?.rol === 'EVALUADOR' || profile?.rol === 'LIDER'
   const navRef = useRef<HTMLElement | null>(null)
   const cuentaRef = useRef<HTMLDivElement | null>(null)
@@ -772,9 +774,7 @@ function ConsoleLayoutInterna() {
           </div>
         ) : null}
         </div>
-        {pathname === '/dashboard' ||
-        pathname === '/dashboard/responsables' ||
-        pathname.startsWith('/dashboard/modulo/') ? (
+        {pathname === '/dashboard' || pathname.startsWith('/dashboard/modulo/') ? (
           <BarraKpis ancho={anchoTotal} />
         ) : null}
         <SyncBanner />

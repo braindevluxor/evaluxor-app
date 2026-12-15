@@ -37,7 +37,7 @@ describe('evaluaciones de departamento · el Líder las apertura desde Historial
     expect(pagina).toContain("const [modoUnidad, setModoUnidad]")
     expect(pagina).toContain("if (modo === 'sucursal') setDepartamentoSel('')")
     expect(pagina).toContain("else setSucursalSel('')")
-    expect(pagina).toContain('<th className="px-4 py-3">Unidad</th>')
+    expect(pagina).toContain('<th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-4 py-3">Unidad</th>')
     expect(pagina).toContain('{ev.departamento?.nombre ?? ev.sucursal?.nombre ?? \'Sucursal\'}')
     expect(pagina).toContain('<Badge color={0}>Departamento</Badge>')
   })

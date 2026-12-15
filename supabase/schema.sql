@@ -5272,154 +5272,6 @@ comment on column public.items.permisos_sucursal is
   'CHECKLIST: origen de la lista de opciones. NULL = manual; TODOS / VENCIDOS = generada desde los permisos activos de la sucursal evaluada.';
 
 
--- ###########################################################################
--- Archivo consolidado: alertas-cargo.sql
--- ###########################################################################
--- ============================================================================
--- ALERTAS DE SEGUIMIENTO POR CARGO (AMONESTACION Y LLAMADO DE ATENCION)
---
--- El dashboard de seguimiento muestra, por unidad, cada EVALUACION cerrada y
--- la nota que saco cada cargo EN ESA VISITA. Cuando esa nota cae por debajo
--- del umbral (80% amonestacion, 70% llamado de atencion) el LIDER registra un
--- llamado de atencion: queda PENDIENTE hasta que alguien lo atiende, y ahi
--- pasa a ATENDIDA con fecha y quien lo atendio.
---
--- No es un indicador calculado: la nota de la visita se recalcula siempre
--- desde las evaluaciones cerradas (seguimientoPorEvaluacion). Esta tabla
--- guarda lo que se decidio HACER en esa visita, con la nota que tenia el
--- cargo ese dia. Por eso la fila del panel se arma cruzando las dos cosas.
---
--- UNA ALERTA POR (CARGO, UNIDAD, EVALUACION): el llamado pertenece a una
--- visita concreta, no a la relacion historica entre el cargo y la tienda. Al
--- atenderla esa celda queda LIMPIA y no vuelve a pedir accion hasta la
--- proxima evaluacion, que trae sus propias fallas y dice cuales son
--- reincidencias.
---
--- Las alertas que no tienen evaluacion (el modelo viejo, que era por cargo y
--- unidad sobre el PROMEDIO historico) se BORRAN al aplicar este bloque: no
--- describen ninguna visita y el panel por evaluacion no sabe que hacer con
--- ellas.
---
--- Aplicar en el SQL Editor de Supabase. Es idempotente: se puede correr de
--- nuevo.
--- ============================================================================
-create table if not exists public.alertas_cargo (
-  id uuid primary key default gen_random_uuid(),
-  clave_cargo text not null,
-  cargo text not null,
-  -- La unidad de la matriz: sucursal o departamento, una sola, igual que en
-  -- `evaluaciones` e `incidencias`.
-  sucursal_id uuid references public.sucursales(id) on delete cascade,
-  departamento_id uuid references public.departamentos_centralizados(id) on delete cascade,
-  -- LA VISITA que origina el llamado. Sin ella no hay fila que armar en el
-  -- panel por evaluacion: por eso termina siendo not null.
-  evaluacion_id uuid,
-  nivel text not null check (nivel in ('AMONESTACION', 'LLAMADO')),
-  -- La nota CON la que se decidio actuar. Va de 0 a 100: es un porcentaje
-  -- redondeado que sale de `notaDe`, y un valor fuera de ese rango describe
-  -- una evaluacion que no existe.
-  nota integer not null check (nota >= 0 and nota <= 100),
-  estado text not null default 'PENDIENTE' check (estado in ('PENDIENTE', 'ATENDIDA')),
-  atendida_en timestamptz,
-  atendida_por uuid references public.profiles(id) on delete set null,
-  created_at timestamptz not null default now(),
-  constraint alertas_cargo_unidad_check check ((sucursal_id is null) <> (departamento_id is null))
-);
-
--- La columna nueva nace sin `references` y sin `not null` a propósito: el
--- bloque tiene que migrar una tabla que ya existe en producción. Se agrega,
--- se borran las filas del modelo viejo (las que no tienen evaluacion) y recien
--- ahi se cierra con la FK y el `not null`. Un `create table` nuevo no puede
--- hacer ese orden, y el bloque tiene que poder correr dos veces.
-alter table public.alertas_cargo
-  add column if not exists evaluacion_id uuid;
-
-delete from public.alertas_cargo where evaluacion_id is null;
-
-alter table public.alertas_cargo
-  alter column evaluacion_id set not null;
-
-do $$
-begin
-  if not exists (
-    select 1 from pg_constraint where conname = 'alertas_cargo_evaluacion_fkey'
-  ) then
-    alter table public.alertas_cargo
-      add constraint alertas_cargo_evaluacion_fkey
-      foreign key (evaluacion_id) references public.evaluaciones(id) on delete cascade;
-  end if;
-end $$;
-
--- El indice que sostiene la regla de "una sola pendiente POR VISITA". Va sobre
--- una EXPRESION, no sobre las dos columnas: en un indice unico dos NULL no se
--- consideran iguales y sin el `coalesce` cabrian dos pendientes con la misma
--- unidad. El `where estado = 'PENDIENTE'` deja las atendidas acumularse: son
--- el historial. El indice viejo, sin la visita, se va con su regla.
-drop index if exists public.alertas_cargo_pendiente;
-
-create unique index if not exists alertas_cargo_pendiente
-  on public.alertas_cargo (clave_cargo, coalesce(sucursal_id, departamento_id), evaluacion_id)
-  where estado = 'PENDIENTE';
-
-create index if not exists idx_alertas_cargo_unidad
-  on public.alertas_cargo (coalesce(sucursal_id, departamento_id), created_at desc);
-
-create index if not exists idx_alertas_cargo_evaluacion
-  on public.alertas_cargo (evaluacion_id, clave_cargo);
-
--- A QUIÉN SE LE NOTIFICÓ
--- El llamado o la amonestación se aplica a PERSONAS, no a un cargo abstracto:
--- el Líder elige del listado de trabajadores activos de esa sucursal con ese
--- cargo a quién se lo está aplicando, y esa elección queda acá. Va en una tabla
--- hija y no en una columna array porque el historial por persona es el dato que
--- después sirve para contar reincidencias de cada trabajador, y un array sólo
--- se puede leer completo.
-create table if not exists public.alerta_trabajadores (
-  id uuid primary key default gen_random_uuid(),
-  alerta_id uuid not null references public.alertas_cargo(id) on delete cascade,
-  -- La identidad es (nacionalidad, dni), la misma con la que viene de la API
-  -- de trabajadores: el DNI sólo no basta porque se repite entre países.
-  nacionalidad text not null default 'V',
-  dni bigint not null,
-  nombre text not null,
-  created_at timestamptz not null default now(),
-  constraint alerta_trabajadores_unico unique (alerta_id, nacionalidad, dni)
-);
-
-create index if not exists idx_alerta_trabajadores_persona
-  on public.alerta_trabajadores (nacionalidad, dni);
-
--- Mismo trato que su tabla madre: lectura con sesión, gestión sólo al LÍDER.
-alter table public.alerta_trabajadores enable row level security;
-
-drop policy if exists alerta_trabajadores_select on public.alerta_trabajadores;
-create policy alerta_trabajadores_select on public.alerta_trabajadores for select to authenticated using (true);
-drop policy if exists alerta_trabajadores_lider on public.alerta_trabajadores;
-create policy alerta_trabajadores_lider on public.alerta_trabajadores for all using (public.es_lider()) with check (public.es_lider());
-
-do $$
-begin
-  execute 'revoke select on public.alerta_trabajadores from anon';
-end $$;
-
--- ROW LEVEL SECURITY: lectura con sesion, gestion solo al LIDER, igual que el
--- resto de la configuracion. La pantalla de seguimiento es del LIDER; el
--- `select` abierto a authenticated es el mismo trato que `sucursal_permisos`.
-alter table public.alertas_cargo enable row level security;
-
-drop policy if exists alertas_cargo_select on public.alertas_cargo;
-create policy alertas_cargo_select on public.alertas_cargo for select to authenticated using (true);
-drop policy if exists alertas_cargo_lider on public.alertas_cargo;
-create policy alertas_cargo_lider on public.alertas_cargo for all using (public.es_lider()) with check (public.es_lider());
-
--- Segunda mitad de la cerradura, igual que en `parametros-sucursal.sql`: si
--- algun dia RLS queda apagado en esta tabla, el grant por defecto de Supabase
--- pasa a ser la unica puerta. Con el revoke sigue cerrada.
-do $$
-begin
-  execute 'revoke select on public.alertas_cargo from anon';
-end $$;
-
 -- Archivo consolidado: accesos-vistas.sql
 -- ###########################################################################
 -- ============================================================================
@@ -11121,19 +10973,24 @@ grant execute on function public.gastotrack_borrar_gasto(text, uuid) to anon;
 -- con el MISMO corte del usuario que el listado — si tiene departamento
 -- asignado, todas las series salen sólo de él (aquí, no en la pantalla) —
 -- y con el RANGO DE FECHAS opcional, que recorta todos los agregados.
--- La firma vieja (sin fechas) se cae antes, o `create or replace` crearía
--- una sobrecarga con DOS funciones.
+-- Las firmas viejas se caen antes, o `create or replace` crearía una
+-- sobrecarga con DOS funciones: la sin fechas, la con fechas sin
+-- departamento y la de departamento simple (hoy es lista).
 drop function if exists public.gastotrack_dashboard(text);
+drop function if exists public.gastotrack_dashboard(text, date, date);
+drop function if exists public.gastotrack_dashboard(text, date, date, text);
 create or replace function public.gastotrack_dashboard(
   p_token text,
   p_desde date default null,
-  p_hasta date default null
+  p_hasta date default null,
+  p_departamentos text[] default null
 )
 returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   v_usr public.gastotrack_usuario;
   v_vis text;
+  v_filtro text[];
   v_total bigint;
   v_monto numeric;
   v_monto_bs numeric;
@@ -11148,13 +11005,23 @@ begin
   end if;
   v_vis := nullif(v_usr.departamento, '');
 
+  -- EL FILTRO DEL TABLERO, de SELECCIÓN MÚLTIPLE: el corte de la sesión
+  -- SIEMPRE manda (con corte sólo se ve lo propio, aunque se pidan otros);
+  -- sin corte, manda el pedido — lista vacía o de blancos = todos (la
+  -- misma regla del listado: ver lo propio).
+  if v_vis is not null then
+    v_filtro := array[v_vis];
+  else
+    v_filtro := nullif(array_remove(array_remove(coalesce(p_departamentos, '{}'), null), ''), '{}');
+  end if;
+
   -- DOS monedas: `total` es el TOTAL del CSV (USD) y `monto_bs` el MONTO
   -- BS. — el tablero las muestra las dos. Con el rango puesto, las filas
   -- sin fecha quedan FUERA (no caen en ningún mes del rango).
   select count(*), coalesce(sum(total), 0), coalesce(sum(monto_bs), 0)
     into v_total, v_monto, v_monto_bs
     from public.gastotrack_gasto g
-   where (v_vis is null or g.departamento = v_vis)
+   where (v_filtro is null or g.departamento = any(v_filtro))
      and (p_desde is null or g.fecha >= p_desde)
      and (p_hasta is null or g.fecha <= p_hasta);
 
@@ -11169,7 +11036,7 @@ begin
              round(coalesce(sum(g.monto_bs), 0), 2) as monto_bs
         from public.gastotrack_gasto g
        where g.fecha is not null
-         and (v_vis is null or g.departamento = v_vis)
+         and (v_filtro is null or g.departamento = any(v_filtro))
          and (p_desde is null or g.fecha >= p_desde)
          and (p_hasta is null or g.fecha <= p_hasta)
        group by 1
@@ -11183,7 +11050,7 @@ begin
              round(coalesce(sum(g.total), 0), 2) as monto,
              round(coalesce(sum(g.monto_bs), 0), 2) as monto_bs
         from public.gastotrack_gasto g
-       where (v_vis is null or g.departamento = v_vis)
+       where (v_filtro is null or g.departamento = any(v_filtro))
          and (p_desde is null or g.fecha >= p_desde)
          and (p_hasta is null or g.fecha <= p_hasta)
        group by 1
@@ -11199,7 +11066,7 @@ begin
              round(coalesce(sum(g.total), 0), 2) as monto,
              round(coalesce(sum(g.monto_bs), 0), 2) as monto_bs
         from public.gastotrack_gasto g
-       where (v_vis is null or g.departamento = v_vis)
+       where (v_filtro is null or g.departamento = any(v_filtro))
          and (p_desde is null or g.fecha >= p_desde)
          and (p_hasta is null or g.fecha <= p_hasta)
        group by 1
@@ -11214,7 +11081,7 @@ begin
              round(coalesce(sum(g.total), 0), 2) as monto,
              round(coalesce(sum(g.monto_bs), 0), 2) as monto_bs
         from public.gastotrack_gasto g
-       where (v_vis is null or g.departamento = v_vis)
+       where (v_filtro is null or g.departamento = any(v_filtro))
          and (p_desde is null or g.fecha >= p_desde)
          and (p_hasta is null or g.fecha <= p_hasta)
        group by 1
@@ -11222,7 +11089,7 @@ begin
 
   return jsonb_build_object(
     'ok', true,
-    'departamento', coalesce(v_vis, ''),
+    'departamento', coalesce(array_to_string(v_filtro, ', '), ''),
     'total_gastos', v_total,
     'total_monto', round(v_monto, 2),
     'total_monto_bs', round(v_monto_bs, 2),
@@ -11232,8 +11099,8 @@ begin
     'por_metodo', v_por_metodo
   );
 end $$;
-revoke execute on function public.gastotrack_dashboard(text, date, date) from public, authenticated;
-grant execute on function public.gastotrack_dashboard(text, date, date) to anon;
+revoke execute on function public.gastotrack_dashboard(text, date, date, text[]) from public, authenticated;
+grant execute on function public.gastotrack_dashboard(text, date, date, text[]) to anon;
 
 -- ----------------------------------------------------------------------------
 -- LA ADMINISTRACIÓN DESDE EVALUXOR (rol LÍDER)

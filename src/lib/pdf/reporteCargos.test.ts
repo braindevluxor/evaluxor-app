@@ -784,8 +784,7 @@ describe('reporte de pendientes por cargo · el historial de reincidencias', () 
     )
 
   it('cuelga de cada punto su historia en la unidad', () => {
-    // Es la misma cuenta que usa el Seguimiento por cargo: el punto cayó en
-    // ev1 y en ev2, así que en ev2 es la segunda vez seguida.
+    // El punto cayó en ev1 y en ev2, así que en ev2 es la segunda vez seguida.
     const [p] = armar(true).cargos[0].pendientes
     expect(p.checks).toEqual(['Piso lavado'])
     expect(p.historial['Piso lavado']).toEqual({ faltas: 2, reincidencias: 1, esReincidente: true })

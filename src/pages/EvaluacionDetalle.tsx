@@ -1156,9 +1156,8 @@ export function EvaluacionDetalle() {
 
   /**
    * El histórico de la unidad —todas sus evaluaciones, abiertas y cerradas—
-   * para poder decir de cada punto si es reincidencia. Es un pedido pesado
-   * (es el mismo que hace el Seguimiento por cargo), por eso sólo lo pide
-   * quien comparte: el PDF y el Excel no lo usan.
+   * para poder decir de cada punto si es reincidencia. Es un pedido pesado,
+   * por eso sólo lo pide quien comparte: el PDF y el Excel no lo usan.
    */
   const historialDeUnidad = async () => ({
     datos: await consultarEvaluaciones({

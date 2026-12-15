@@ -672,6 +672,63 @@ describe('gastotrack.sql · el departamento del usuario corta lo que ve', () => 
     expect(gastosAna).toBe(todoEnBase.rows[0].n)
   })
 
+  it('el filtro de departamento del tablero es de a varios y sólo corre sin corte', async () => {
+    let gastosNomina = 0
+    let gastosDos = 0
+    await conAnon(async () => {
+      // Ana (sin corte) pide UNO: todos los agregados salen de ese
+      // departamento y el tablero lo devuelve como activo. Los argumentos
+      // van posicionales «en orden de firma» (ver `rpc` de arriba), por
+      // eso los dos primeros viajan en null.
+      const deNomina = await rpc('gastotrack_dashboard', {
+        p_token: tokenAna,
+        p_desde: null,
+        p_hasta: null,
+        p_departamentos: ['NOMINA'],
+      })
+      expect(deNomina.ok).toBe(true)
+      expect(deNomina.departamento).toBe('NOMINA')
+      gastosNomina = deNomina.total_gastos!
+
+      // SELECCIÓN MÚLTIPLE: la suma de los dos y la lista unida, que es
+      // lo que pinta la tarjeta del tablero.
+      const dos = await rpc('gastotrack_dashboard', {
+        p_token: tokenAna,
+        p_desde: null,
+        p_hasta: null,
+        p_departamentos: ['NOMINA', 'TRANSPORTE'],
+      })
+      expect(dos.ok).toBe(true)
+      expect(dos.departamento).toBe('NOMINA, TRANSPORTE')
+      gastosDos = dos.total_gastos!
+
+      // Quien TIENE corte pide otro departamento: manda su corte — el
+      // pedido ajeno no ensancha lo que puede ver.
+      const ajeno = await rpc('gastotrack_dashboard', {
+        p_token: tokenNomina,
+        p_desde: null,
+        p_hasta: null,
+        p_departamentos: ['TRANSPORTE'],
+      })
+      expect(ajeno.ok).toBe(true)
+      expect(ajeno.departamento).toBe('NOMINA')
+
+      // Sin pedido sigue igual: histórico completo del que no tiene corte.
+      const todos = await rpc('gastotrack_dashboard', { p_token: tokenAna })
+      expect(todos.departamento).toBe('')
+    })
+
+    // Los conteos, como DUEÑO (anon no toca la tabla).
+    const nominaEnBase = await db.query<{ n: number }>(
+      `select count(*)::int as n from public.gastotrack_gasto where departamento = 'NOMINA'`
+    )
+    expect(gastosNomina).toBe(nominaEnBase.rows[0].n)
+    const conjunto = await db.query<{ n: number }>(
+      `select count(*)::int as n from public.gastotrack_gasto where departamento in ('NOMINA', 'TRANSPORTE')`
+    )
+    expect(gastosDos).toBe(conjunto.rows[0].n)
+  })
+
   it('los departamentos del selector del alta los da sólo el Líder', async () => {
     await conLider(async () => {
       const r = await db.query<{ gastotrack_admin_departamentos: Resp }>(

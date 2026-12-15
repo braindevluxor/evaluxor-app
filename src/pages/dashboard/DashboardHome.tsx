@@ -362,8 +362,8 @@ export function DashboardHome() {
   const [datos, setDatos] = useState<ConjuntoDatos | null>(null)
   /**
    * Motivo por el que la carga falló. Sin esto, el `catch` de abajo convertía
-   * cualquier falla en «sin datos», que es un falso —mismo criterio que ya usa
-   * «Seguimiento por cargo»—: la pantalla tenía que decir qué se rompió.
+   * cualquier falla en «sin datos», que es un falso: la pantalla tenía que
+   * decir qué se rompió.
    */
   const [errorCarga, setErrorCarga] = useState<string | null>(null)
   const [cargando, setCargando] = useState(true)
@@ -395,8 +395,8 @@ export function DashboardHome() {
         }
       } catch (e) {
         // El motivo va a la consola Y a la pantalla: esconderlo era lo que
-        // dejaba el dashboard diciendo «sin datos» cuando lo que falló fue la
-        // consulta (mismo criterio que «Seguimiento por cargo»).
+        // dejaba el dashboard diciendo «sin datos» cuando lo que falló fue
+        // la consulta.
         console.error('No se pudieron cargar los indicadores:', e)
         if (activo) {
           setErrorCarga(e instanceof Error ? e.message : 'No se pudieron cargar los indicadores.')
@@ -773,7 +773,7 @@ export function DashboardHome() {
                 </span>
               }
               titulo="20 cargos con menor porcentaje de resultado"
-              descripcion="Top 20 por su porcentaje de resultado en el rango (lo logrado sobre lo que se le pudo medir, con el mismo reparto que la página de seguimiento por cargo) · el cursor muestra cuántas evaluaciones lo respaldan"
+              descripcion="Top 20 por su porcentaje de resultado en el rango (lo logrado sobre lo que se le pudo medir) · el cursor muestra cuántas evaluaciones lo respaldan"
               filas={cargosRanking.map((c) => ({ clave: c.clave, nombre: c.cargo, puntaje: c.nota, completadas: c.evaluaciones }))}
               etiqueta="cargos"
               sinDatos="Sin cargos con evaluaciones en el rango."

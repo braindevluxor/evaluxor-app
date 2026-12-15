@@ -178,12 +178,16 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(ayuda).toContain('handlePublicarComentario')
     expect(ayuda).toContain('Comentarios del caso')
     expect(ayuda).toContain('handleStatusChange(selectedTicket.id')
-    // EQUIPO DEL CASO: UNO o VARIOS Devs, desde el menú de casillas de
-    // la FILA (antes era un select de un solo responsable); el que
-    // responde se elige adentro cuando hay dos o más.
+    // EQUIPO DEL CASO: UNO o VARIOS Devs —desde el menú de casillas de la
+    // FILA o desde el alta—; en el alta ES OBLIGATORIO (sin Devs no se crea
+    // el caso) y los seleccionados son los responsables.
     expect(datos).toContain('devsAsignados?: string[]')
     expect(ayuda).toContain('handleEquipoDelCaso')
-    expect(ayuda).toContain('Devs en el caso (opcional)')
+    expect(ayuda).toContain('Devs en el caso *')
+    expect(ayuda).toContain('Elegí al menos un Dev para crear el caso.')
+    // La descripción YA NO es obligatoria: ni el asterisco en la etiqueta
+    // ni el `required` en el textarea.
+    expect(ayuda).not.toContain('Descripción detallada *')
     expect(ayuda).toContain('aria-label={`Devs de ${ticket.id}`}')
     expect(ayuda).toContain('aria-label="Estado del caso"')
     // …y la identidad con la que se guarda es el USUARIO (no hay DNI).

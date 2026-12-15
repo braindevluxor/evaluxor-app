@@ -1234,7 +1234,7 @@ describe('unidadDe · una evaluación mide una sola unidad', () => {
   })
 })
 
-/* --- Seguimiento por cargo ------------------------------------------------ */
+/* --- Seguimiento, ranking y hallazgos por cargo ---------------------------- */
 
 /**
  * `responsables` es lo que hay que configurarle al ítem para que un check
@@ -1513,7 +1513,7 @@ describe('rankingResponsables', () => {
     expect(top[1].nota).toBe(0)
   })
 
-  it('es el mismo ranking que la página de seguimiento por cargo', () => {
+  it('el ranking son las filas del seguimiento, cortadas al límite', () => {
     const datos = conjuntoSeguimiento()
 
     expect(rankingResponsables(datos, 20)).toEqual(seguimientoResponsables(datos).filas)

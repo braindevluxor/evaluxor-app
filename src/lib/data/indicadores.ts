@@ -1417,9 +1417,9 @@ export function peoresItems(datos: ConjuntoDatos): { item_id: string; texto: str
  * panel prometía "incidencias" sin decir qué tan bien o mal salió.
  *
  * Reutiliza `seguimientoResponsables`, que ya reparte los pesos con la MISMA
- * fórmula que la página de seguimiento por cargo y el «Puntaje por responsable»
- * de EvaluacionDetalle (un 87% acá es el mismo 87% de ahí) y que deja las filas
- * de menor a mayor nota, con las que nunca se midieron al final.
+ * fórmula que el «Puntaje por responsable» de EvaluacionDetalle (un 87% acá es
+ * el mismo 87% de ahí) y que deja las filas de menor a mayor nota, con las que
+ * nunca se midieron al final.
  */
 export function rankingResponsables(datos: ConjuntoDatos, limite = 20): FilaSeguimientoCargo[] {
   return seguimientoResponsables(datos).filas.slice(0, limite)

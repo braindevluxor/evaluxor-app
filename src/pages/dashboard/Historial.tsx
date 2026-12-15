@@ -325,9 +325,8 @@ export function Historial() {
 
   /**
    * El histórico de la unidad —todas sus evaluaciones, abiertas y cerradas—
-   * para poder decir de cada punto si es reincidencia. Es el mismo pedido que
-   * hace el Seguimiento por cargo, y por eso sólo lo pide quien comparte: el
-   * PDF y el Excel no lo usan.
+   * para poder decir de cada punto si es reincidencia. Es un pedido pesado,
+   * y por eso sólo lo pide quien comparte: el PDF y el Excel no lo usan.
    */
   const historialDeUnidad = async (detalle: DetalleEvaluacion) => ({
     datos: await consultarEvaluaciones({
@@ -686,15 +685,19 @@ export function Historial() {
         </Card>
       ) : (
         <Card className="overflow-hidden p-0">
-          <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
+          {/* LA TABLA ACOTA SU ALTO en escritorio (como el registro de
+              GastoTrack): el cuerpo scrollea DENTRO de la tarjeta y las
+              cabeceras quedan pegadas arriba. En el teléfono sigue
+              scrolleando la página, que es lo cómodo con una mano. */}
+          <div className="overflow-auto lg:max-h-[calc(100vh-9rem)]">
+            <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/80 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  <th className="px-4 py-3">Fecha</th>
-                  <th className="px-4 py-3">Unidad</th>
-                  <th className="px-4 py-3">Estado</th>
-                  <th className="px-4 py-3 text-right">Puntaje</th>
-                  <th className="px-4 py-3" />
+                <tr className="text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-4 py-3">Fecha</th>
+                  <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-4 py-3">Unidad</th>
+                  <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-4 py-3">Estado</th>
+                  <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-4 py-3 text-right">Puntaje</th>
+                  <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-4 py-3" />
                 </tr>
               </thead>
               <tbody>

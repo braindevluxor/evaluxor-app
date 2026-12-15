@@ -10,6 +10,7 @@ import { ICONOS_MODULO } from '../../lib/iconosModulo'
 import { useAuth } from '../../context/AuthContext'
 import { puedeConfigurar } from '../../lib/roles'
 import { avisar } from '../../lib/aviso'
+import { PortalCabecera } from '../../components/PortalCabecera'
 
 export function ModulosPage() {
   const { profile, accesos } = useAuth()
@@ -49,17 +50,21 @@ export function ModulosPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        {soloLectura ? (
-          <p className="text-sm text-slate-500">
-            {puedeEditarItems
-              ? 'Consulta los módulos de evaluación, descarga la explicación de cada uno y entra a sus ítems.'
-              : 'Consulta los módulos de evaluación y descarga la explicación de cada uno: metodología e ítems que lo componen.'}
-          </p>
-        ) : (
+      {/* LA ALTA, en la BARRA de la consola (portal `acciones-vista`,
+          como el «Aperturar» del Historial): en el cuerpo sólo queda la
+          descripción, que es sólo para consulta. */}
+      <PortalCabecera>
+        {soloLectura ? null : (
           <Button onClick={() => { setEditando(null); setModal(true) }}>+ Nuevo módulo</Button>
         )}
-      </div>
+      </PortalCabecera>
+      {soloLectura ? (
+        <p className="text-sm text-slate-500">
+          {puedeEditarItems
+            ? 'Consulta los módulos de evaluación, descarga la explicación de cada uno y entra a sus ítems.'
+            : 'Consulta los módulos de evaluación y descarga la explicación de cada uno: metodología e ítems que lo componen.'}
+        </p>
+      ) : null}
 
       {cargando ? (
         <>
@@ -80,9 +85,13 @@ export function ModulosPage() {
           {/* ESCRITORIO: una fila por módulo —tabla, que es lo que se puede
               escanear de arriba abajo—. Las columnas son las cuatro cosas que
               se miran: qué es, de qué va, cuántos ítems tiene y en qué estado. */}
-          <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white lg:block">
+          {/* LA TABLA ACOTA SU ALTO en escritorio (como Historial): el
+              cuerpo scrollea DENTRO de la tarjeta y la cabecera queda
+              pegada arriba — en `lg` mandan `block` y `overflow-auto`
+              sobre sus versiones base. */}
+          <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white lg:block lg:overflow-auto lg:max-h-[calc(100vh-11rem)]">
             <table className="w-full text-sm">
-              <thead>
+              <thead className="sticky top-0 z-10 bg-white shadow-[0_1px_0_0_theme(colors.slate.200)]">
                 <tr className="border-b border-slate-100 text-left text-xs uppercase text-slate-400">
                   <th className="px-4 py-3">Módulo</th>
                   <th className="px-4 py-3">Descripción</th>

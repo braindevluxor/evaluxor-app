@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react'
-import { CalendarRange } from 'lucide-react'
+import { CalendarRange, Check, ChevronDown } from 'lucide-react'
 import {
   Area,
   AreaChart,
@@ -15,7 +15,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { dashboardGastos, type DashboardGastos } from '../../lib/data/gastotrack'
+import { catalogosGastos, dashboardGastos, type CatalogosGastos, type DashboardGastos } from '../../lib/data/gastotrack'
 import { COLORES_MODULOS } from '../../lib/diseno'
 import { avisar } from '../../lib/aviso'
 import { EmptyState, Input, Skeleton, SkeletonTarjetas } from '../../components/ui'
@@ -38,6 +38,20 @@ function etiquetaMes(mes: string): string {
   return `${m}/${a.slice(2)}`
 }
 
+/**
+ * El rango del MES EN CURSO, con fechas LOCALES (no UTC: el corte del mes
+ * no se puede corrar por la zona). Es el por defecto del tablero —
+ * «Limpiar» lo vacía y queda el histórico completo.
+ */
+function mesEnCurso(): { desde: string; hasta: string } {
+  const hoy = new Date()
+  const anio = hoy.getFullYear()
+  const mes = String(hoy.getMonth() + 1).padStart(2, '0')
+  // Día 0 del mes siguiente = último día del actual.
+  const ultimo = new Date(anio, hoy.getMonth() + 1, 0).getDate()
+  return { desde: `${anio}-${mes}-01`, hasta: `${anio}-${mes}-${String(ultimo).padStart(2, '0')}` }
+}
+
 const estiloTooltip: CSSProperties = {
   borderRadius: 12,
   border: '1px solid #e2e8f0',
@@ -57,17 +71,61 @@ export function GastoTrackDashboard() {
   const { sesion, expirar } = useSesionGastoTrackContenido()
   const [datos, setDatos] = useState<DashboardGastos | null>(null)
   const [cargando, setCargando] = useState(true)
-  // EL RANGO DE FECHAS: vacío = histórico completo; con valor recorta
-  // TODOS los agregados (la RPC lo aplica en cada serie).
-  const [desde, setDesde] = useState('')
-  const [hasta, setHasta] = useState('')
+  // EL RANGO DE FECHAS: por defecto, el MES EN CURSO (ver `mesEnCurso`);
+  // vacío = histórico completo, que es lo que deja «Limpiar». Con valor
+  // recorta TODOS los agregados (la RPC lo aplica en cada serie).
+  const [desde, setDesde] = useState(() => mesEnCurso().desde)
+  const [hasta, setHasta] = useState(() => mesEnCurso().hasta)
+  // EL FILTRO DE DEPARTAMENTO, de SELECCIÓN MÚLTIPLE: lista vacía = todos
+  // —o sólo el corte de la sesión, si la tiene, que manda siempre (lo
+  // impone la RPC). Con valores, recorta TODOS los agregados igual que
+  // las fechas.
+  const [depFiltros, setDepFiltros] = useState<string[]>([])
+  /** El popover del filtro está abierto (se cierra con un clic afuera). */
+  const [depAbierto, setDepAbierto] = useState(false)
+  // El catálogo de departamentos del filtro: una sola llamada al montar.
+  const [catalogo, setCatalogo] = useState<CatalogosGastos | null>(null)
+
+  // EL CORTE DE LA SESIÓN: con departamento asignado, ése manda y el
+  // control queda clavado en él — la RPC no deja ensancharlo.
+  const corte = sesion?.departamento ?? ''
+
+  // El catálogo del filtro (una llamada; ya viene recortado al corte de
+  // la sesión, así que un cut sólo ofrece SU departamento).
+  useEffect(() => {
+    if (!sesion) return
+    let vivo = true
+    void catalogosGastos(sesion).then((c) => {
+      if (vivo) setCatalogo(c)
+    })
+    return () => {
+      vivo = false
+    }
+  }, [sesion])
+
+  // Clic FUERA del popover = cerrarlo (mismo criterio que los filtros de
+  // columna del Registro).
+  useEffect(() => {
+    if (!depAbierto) return
+    const cerrarSiFuera = (e: MouseEvent) => {
+      const destino = e.target as HTMLElement | null
+      if (!destino?.closest('[data-gt-dep]')) setDepAbierto(false)
+    }
+    document.addEventListener('click', cerrarSiFuera)
+    return () => document.removeEventListener('click', cerrarSiFuera)
+  }, [depAbierto])
 
   useEffect(() => {
     if (!sesion) return
     let vivo = true
     setCargando(true)
     void (async () => {
-      const r = await dashboardGastos(sesion, { desde: desde || null, hasta: hasta || null })
+      const r = await dashboardGastos(sesion, {
+        desde: desde || null,
+        hasta: hasta || null,
+        // Con corte manda el suyo; sin corte, la lista elegida.
+        departamentos: corte ? [corte] : depFiltros,
+      })
       if (!vivo) return
       if (!r.ok) {
         if (r.motivo === 'sesion') {
@@ -84,7 +142,7 @@ export function GastoTrackDashboard() {
     return () => {
       vivo = false
     }
-  }, [sesion, expirar, desde, hasta])
+  }, [sesion, expirar, desde, hasta, corte, depFiltros])
 
   const porMes = (datos?.por_mes ?? []).map((f) => ({ ...f, etiqueta: etiquetaMes(f.mes) }))
   const promedio = datos && datos.total_gastos > 0 ? datos.total_monto / datos.total_gastos : 0
@@ -123,6 +181,82 @@ export function GastoTrackDashboard() {
               className="w-[8.75rem] text-xs"
             />
           </label>
+          {/* EL FILTRO DE DEPARTAMENTO, DE A VARIOS: un popover con
+              casillas y cierre por clic afuera (mismo criterio que los
+              filtros de columna del Registro). Desde `xl` para no pelear
+              con el resto de la cabecera; con corte de sesión queda
+              clavado en SU departamento y deshabilitado. */}
+          <div className="relative hidden xl:block" data-gt-dep>
+            <button
+              type="button"
+              onClick={() => setDepAbierto((a) => !a)}
+              aria-expanded={depAbierto}
+              disabled={Boolean(corte)}
+              title={
+                corte
+                  ? 'Tu sesión está recortada a tu departamento'
+                  : depFiltros.length
+                    ? depFiltros.join(', ')
+                    : 'Filtrar por uno o varios departamentos'
+              }
+              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                corte || depFiltros.length
+                  ? 'border-primary-200 bg-primary-50 text-primary-700'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              } ${corte ? 'cursor-default opacity-80' : 'cursor-pointer'}`}
+            >
+              <span className="max-w-[9rem] truncate">
+                {corte ||
+                  (depFiltros.length === 1
+                    ? depFiltros[0]
+                    : depFiltros.length
+                      ? `${depFiltros.length} departamentos`
+                      : 'Departamento')}
+              </span>
+              {corte ? null : (
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 transition-transform ${depAbierto ? 'rotate-180' : ''}`}
+                />
+              )}
+            </button>
+            {depAbierto && !corte ? (
+              <div className="absolute left-0 top-full z-40 mt-1 w-64 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
+                <button
+                  type="button"
+                  onClick={() => setDepFiltros([])}
+                  className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs font-bold text-slate-600 hover:bg-slate-50"
+                >
+                  Todos los departamentos
+                  {depFiltros.length === 0 ? <Check className="h-3.5 w-3.5 text-primary-700" /> : null}
+                </button>
+                <div className="my-1 border-t border-slate-100" />
+                {(catalogo?.departamentos ?? []).map((d) => {
+                  const marcado = depFiltros.includes(d)
+                  return (
+                    <label
+                      key={d}
+                      className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={marcado}
+                        onChange={() =>
+                          setDepFiltros((prev) => (marcado ? prev.filter((x) => x !== d) : [...prev, d]))
+                        }
+                        className="h-4 w-4 rounded accent-primary"
+                      />
+                      <span className="truncate">{d}</span>
+                    </label>
+                  )
+                })}
+                {!catalogo ? (
+                  <p className="px-2 py-1 text-[11px] text-slate-400">Cargando departamentos…</p>
+                ) : catalogo.departamentos.length === 0 ? (
+                  <p className="px-2 py-1 text-[11px] text-slate-400">Sin departamentos todavía.</p>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
           {hayRango ? (
             <button
               type="button"
@@ -157,9 +291,9 @@ export function GastoTrackDashboard() {
             <EmptyState
               title="Sin gastos para mostrar"
               subtitle={
-                hayRango
-                  ? 'No hay gastos en el rango elegido — probá ampliar las fechas.'
-                  : 'Todavía no hay gastos registrados en tu departamento.'
+                hayRango || depFiltros.length
+                  ? 'No hay gastos con los filtros elegidos — probá ampliar las fechas o quitar el filtro.'
+                  : 'Todavía no hay gastos registrados.'
               }
             />
           </div>
@@ -181,7 +315,13 @@ export function GastoTrackDashboard() {
               <Tarjeta
                 titulo="Departamento"
                 valor={datos.departamento || 'Todos'}
-                pie={datos.departamento ? 'tu corte de visión' : 'sin recorte de departamento'}
+                pie={
+                  datos.departamento
+                    ? corte
+                      ? 'tu corte de visión'
+                      : 'filtro del tablero'
+                    : 'todos los departamentos'
+                }
                 chico
               />
             </div>

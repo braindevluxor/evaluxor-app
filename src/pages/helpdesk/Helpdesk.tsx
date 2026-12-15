@@ -347,6 +347,8 @@ export function HelpdeskPage() {
   const [newEstado, setNewEstado] = useState('Abierto');
   /** El EQUIPO del caso nuevo: puede ser UNO o VARIOS Devs. */
   const [newDevs, setNewDevs] = useState<string[]>([]);
+  /** El último intento de alta se quedó SIN Devs: muestra el aviso del campo. */
+  const [faltaDevs, setFaltaDevs] = useState(false);
   /** El menú de Devs ABIERTO en la tabla (el de UNA fila, o ninguno). */
   const [menuDev, setMenuDev] = useState<string | null>(null);
   /** El proyecto al que cuelga la solicitud (opcional, '' = sin proyecto). */
@@ -952,12 +954,20 @@ export function HelpdeskPage() {
   }, [activeView, handleBackFromDetail]);
 
 
-  // Crear un nuevo caso: el caso con su primer comentario (la
-  // descripción) y, si al crear ya se eligió responsable, con la
-  // asignación inicial — el mismo flujo de la maqueta, ahora persistido.
+  // Crear un nuevo caso: el caso con su primer comentario (la descripción,
+  // SI vino — es OPCIONAL en el alta) y, si al crear ya se eligió equipo,
+  // con la asignación inicial — el mismo flujo de la maqueta, ahora persistido.
   const handleCreateTicket = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!newTitle.trim() || !newDescription.trim()) return;
+    if (!newTitle.trim()) return;
+    // EL EQUIPO ES OBLIGATORIO en el alta: sin al menos un Dev no se crea
+    // el caso. Sólo se salta la regla si la lista de Devs está vacía (no
+    // hay a quién elegir) o si el rol no administra técnicos (ni ve el
+    // campo). El aviso va DENTRO del modal, junto al campo.
+    if (puedeAdministrarTecnicos && candidatos.length > 0 && newDevs.length === 0) {
+      setFaltaDevs(true);
+      return;
+    }
 
     // Los casos ya NO tienen sucursales: el que reporta es el del perfil.
     const reporter = newReporter.trim() || 'Encargado Equipo Dev';
@@ -1032,6 +1042,7 @@ export function HelpdeskPage() {
       setNewDescription('');
       setNewReporter('');
       setNewDevs([]);
+      setFaltaDevs(false);
       setNewProyecto('');
       // El siguiente caso vuelve a abrirse en el estado por defecto.
       setNewEstado(estadoPorDefecto(estadosCatalogo));
@@ -1918,9 +1929,12 @@ export function HelpdeskPage() {
                     </p>
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
+                  // LA TABLA ACOTA SU ALTO en escritorio (como el registro
+                  // de GastoTrack): el cuerpo scrollea DENTRO de la tarjeta
+                  // y la cabecera queda pegada arriba.
+                  <div className="overflow-auto lg:max-h-[calc(100vh-18rem)]">
                     <table className="w-full text-left border-collapse">
-                      <thead>
+                      <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_theme(colors.slate.200)]">
                         <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                           <th className="py-3.5 px-4">ID</th>
                           <th className="py-3.5 px-4">Asunto del Caso</th>
@@ -2311,6 +2325,13 @@ export function HelpdeskPage() {
                         quién y lo que dijo—, del más viejo al más reciente.
                         No son burbujas de chat: es la bitácora, igual para
                         el Dev, la sucursal y el sistema. */}
+                    {/* Sin renglones: el caso se abrió sin descripción y
+                        todavía nadie comentó (la descripción es opcional). */}
+                    {selectedTicket.messages.length === 0 ? (
+                      <p className="py-8 text-center text-xs text-slate-500">
+                        Sin comentarios todavía — el caso se abrió sin descripción. Escribí el primero abajo.
+                      </p>
+                    ) : null}
                     {selectedTicket.messages.map((msg) => {
                       if (msg.isInternal && role === 'branch') {
                         return null;
@@ -2836,10 +2857,10 @@ export function HelpdeskPage() {
               {puedeAdministrarTecnicos && (
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Devs en el caso (opcional)
+                    Devs en el caso *
                   </label>
-                  {/* Puede ser UNO o VARIOS: una casilla por Dev. Si hay
-                      dos o más, recién ahí se elige quién RESPONDE. */}
+                  {/* Puede ser UNO o VARIOS: una casilla por Dev, y en el
+                      alta ES OBLIGATORIO — sin al menos uno no se crea. */}
                   <div className="flex flex-wrap gap-2">
                     {candidatos.map((dev) => {
                       const activo = newDevs.includes(dev.id);
@@ -2885,6 +2906,13 @@ export function HelpdeskPage() {
                       </p>
                     ) : null}
                   </div>
+                  {/* El aviso del alta: el último intento se quedó sin Devs.
+                      Se esconde solo en cuanto se marca alguno. */}
+                  {faltaDevs && newDevs.length === 0 ? (
+                    <p className="mt-1.5 text-xs font-semibold text-red-700">
+                      Elegí al menos un Dev para crear el caso.
+                    </p>
+                  ) : null}
                 </div>
               )}
 
@@ -2904,10 +2932,9 @@ export function HelpdeskPage() {
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Descripción detallada *
+                  Descripción detallada (opcional)
                 </label>
                 <textarea
-                  required
                   rows={3}
                   value={newDescription}
                   onChange={(e) => setNewDescription(e.target.value)}

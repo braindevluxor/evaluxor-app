@@ -265,6 +265,9 @@ export async function crearTicketHelpdesk(datos: {
     .single()
   if (error) throw error
   const ticket = aTicket(data as FilaTicket)
+  // SIN DESCRIPCIÓN no hay primer mensaje: la descripción es OPCIONAL en el
+  // alta, y el registro no debe abrir con un renglón en blanco.
+  if (!datos.descripcion.trim()) return { ...ticket, messages: [] }
   const primerMensaje: MensajeHelpdesk = {
     id: `local-${Date.now()}`,
     // Los casos NO tienen sucursales: el que abre escribe desde el

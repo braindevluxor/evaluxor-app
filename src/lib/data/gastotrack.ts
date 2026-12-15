@@ -328,7 +328,8 @@ export interface SerieGrupo {
 }
 
 export interface DashboardGastos {
-  /** El departamento del usuario, si tiene: todas las series ya vienen recortadas. */
+  /** El departamento ACTIVO del tablero —el del filtro, o el corte de la
+   *  sesión—: todas las series vienen recortadas a él. */
   departamento: string
   total_gastos: number
   /** Suma del `TOTAL` del CSV: USD. */
@@ -349,12 +350,15 @@ export type ResultadoDashboard =
  *  rango de fechas opcional que recorta todo (vacío = histórico completo). */
 export async function dashboardGastos(
   sesion: SesionGastoTrack,
-  rango: { desde?: string | null; hasta?: string | null } = {}
+  rango: { desde?: string | null; hasta?: string | null; departamentos?: string[] | null } = {}
 ): Promise<ResultadoDashboard> {
   const { data, error } = await cliente.rpc('gastotrack_dashboard', {
     p_token: sesion.token,
     p_desde: rango.desde ?? null,
     p_hasta: rango.hasta ?? null,
+    // El FILTRO DEL TABLERO, de a varios: la RPC lo recorta a lo que la
+    // sesión puede ver (con corte, manda el corte — ver schema.sql).
+    p_departamentos: rango.departamentos?.length ? rango.departamentos : null,
   })
   if (error || !data) return { ok: false, motivo: 'red' }
   const r = data as {
