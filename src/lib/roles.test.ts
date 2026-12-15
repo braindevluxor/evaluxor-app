@@ -84,17 +84,17 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(consola).toContain(
       "if (rol === 'DEVELOPER') return visibles.filter((s) => s.seccion === 'Métricas Dev')"
     )
-    // LAS TRES vistas del menú: Dashboard, Proyectos y Casos. Proyectos
-    // VOLVIÓ —seguía vivo sólo por su URL (`/helpdesk/proyectos`), o sea
-    // que no había forma de llegar a la pantalla donde se editan—.
+    // LAS DOS vistas del menú: Dashboard y Casos. Proyectos SE QUITÓ —
+    // el nombre del proyecto se edita desde el DETALLE del caso—, así que
+    // ni el enlace del menú ni la ruta existen.
     expect(consola).toContain("submenu: { label: 'Métricas Dev'")
     expect(consola).toContain("to: '/helpdesk/casos'")
-    expect(consola).toContain("to: '/helpdesk/proyectos'")
+    expect(consola).not.toContain("to: '/helpdesk/proyectos'")
     const seccionDev =
       consola.match(/seccion: 'Métricas Dev'[\s\S]*?submenu: \{ label: 'Métricas Dev'/)?.[0] ?? '';
     expect(seccionDev).toContain("label: 'Dashboard'");
-    expect(seccionDev).toContain("label: 'Proyectos'");
     expect(seccionDev).toContain("label: 'Casos'");
+    expect(seccionDev).not.toContain("label: 'Proyectos'");
     // El JUEZ ya NO la ve: su filtro sólo conserva Gran Cosecha.
     expect(consola).toContain("if (rol === 'JUEZ') return visibles.filter((s) => s.seccion === 'Gran Cosecha')")
 
@@ -124,7 +124,7 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(sqlDebe).toContain('drop constraint if exists helpdesk_ticket_estado_check')
     const app = fuente('../App.tsx')
     expect(app).toContain("roles={['LIDER', 'DEVELOPER']}")
-    expect(app).toContain('path="/helpdesk/proyectos"')
+    expect(app).not.toContain('path="/helpdesk/proyectos"')
   })
 
   it('los casos NO tienen sucursales: ni alta, ni filtro, ni gráfico', () => {
@@ -207,18 +207,19 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(sqlDebe).toContain('drop function if exists public.es_equipo_ti();')
   })
 
-  it('los proyectos NO tienen responsable: ni en la pantalla ni en la capa de datos', () => {
-    const pantalla = fuente('../pages/helpdesk/Proyectos.tsx')
+  it('los proyectos NO tienen responsable: ni en el detalle del caso ni en la capa de datos', () => {
+    // La pantalla de Proyectos se quitó: el nombre del proyecto se edita
+    // desde el DETALLE del caso, y ahí tampoco aparece «responsable».
     const datos = fuente('../lib/data/devproyectos.ts')
     const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
 
-    expect(pantalla).not.toContain('responsable')
-    expect(pantalla).not.toContain('Responsable')
     expect(datos).not.toContain('responsable')
-    // …y la pestaña Proyectos ya no pide la lista de candidatos a nadie.
     expect(ayuda).not.toContain('responsablesDev')
     expect(ayuda).not.toContain('responsables={')
     expect(ayuda).not.toContain('setResponsables')
+    // El detalle trae el PROYECTO con su edición en línea.
+    expect(ayuda).toContain('renombrarProyecto')
+    expect(ayuda).toContain('proyectoDelCaso')
   })
 
   it('el Dashboard tiene rango de fechas y ya no la curva por subcategoría', () => {

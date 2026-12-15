@@ -27,14 +27,9 @@ import {
   crearEstadoHelpdesk
 } from '../../lib/data/helpdesk';
 import { Modal, Confirmar } from '../../components/ui';
-import { Proyectos } from './Proyectos';
 import { enRango } from '../../lib/helpdeskFechas';
 import { COLORES_MODULOS, HEX_CUMPLE, HEX_NO_CUMPLE, HEX_RIESGO } from '../../lib/diseno';
 import {
-  agregarHito,
-  alternarHito,
-  borrarHito,
-  borrarProyecto,
   crearProyecto,
   editarProyecto,
   listarProyectos,
@@ -104,13 +99,12 @@ import {
 const PRIORITIES = ['Baja', 'Media', 'Alta', 'Crítica'];
 
 /**
- * La vista que corresponde a la RUTA: las tres vistas de Métricas Dev son
- * el submenú del lateral (Dashboard, Proyectos y Casos), así que manda la
- * dirección y no un botón interno. El DETALLE del caso es estado propio de
- * la vista de Casos (se abre con un clic y vuelve con «Atrás»).
+ * La vista que corresponde a la RUTA: las DOS vistas de Métricas Dev son
+ * el submenú del lateral (Dashboard y Casos), así que manda la dirección
+ * y no un botón interno. El DETALLE del caso es estado propio de la vista
+ * de Casos (se abre con un clic y vuelve con «Atrás»).
  */
-function vistaDeRutaAyuda(ruta: string): 'dashboard' | 'proyectos' | 'tickets' {
-  if (ruta.endsWith('/proyectos')) return 'proyectos';
+function vistaDeRutaAyuda(ruta: string): 'dashboard' | 'tickets' {
   if (ruta.endsWith('/casos')) return 'tickets';
   return 'dashboard';
 }
@@ -289,11 +283,11 @@ export function HelpdeskPage() {
   const puedeAdministrarTecnicos = gestionaMetricasDev(rol);
 
   // Vista activa: 'dashboard' | 'tickets' | 'detail'
-  const [activeView, setActiveView] = useState<'dashboard' | 'proyectos' | 'tickets' | 'detail'>(() =>
+  const [activeView, setActiveView] = useState<'dashboard' | 'tickets' | 'detail'>(() =>
     vistaDeRutaAyuda(window.location.pathname)
   );
-  const [previousView, setPreviousView] = useState<'dashboard' | 'proyectos' | 'tickets'>('tickets');
-  // LA RUTA manda las tres vistas (el submenú «Métricas Dev»): al cambiar
+  const [previousView, setPreviousView] = useState<'dashboard' | 'tickets'>('tickets');
+  // LA RUTA manda las dos vistas (el submenú «Métricas Dev»): al cambiar
   // de sección se sale del detalle si estaba abierto.
   const ubicacion = useLocation();
   useEffect(() => {
@@ -359,8 +353,12 @@ export function HelpdeskPage() {
   const [newProyecto, setNewProyecto] = useState('');
   /** El texto del atajo «…o crear un proyecto nuevo» del alta. */
   const [proyectoNuevo, setProyectoNuevo] = useState('');
-  /** Los PROYECTOS del tablero (pestaña Proyectos). */
+  /** Los PROYECTOS que cuelgan de los casos (select del alta y detalle). */
   const [proyectos, setProyectos] = useState<Proyecto[]>([]);
+  /** El código del proyecto que se está renombrando desde el detalle. */
+  const [renombrandoProyecto, setRenombrandoProyecto] = useState<string | null>(null);
+  /** El nuevo nombre mientras se renombra. */
+  const [nombreProyecto, setNombreProyecto] = useState('');
 
   // Estado del COMENTARIO en el detalle del caso
   const [comentarioInput, setComentarioInput] = useState('');
@@ -554,7 +552,7 @@ export function HelpdeskPage() {
       }
     })();
 
-    // 5) Los PROYECTOS (submenú Proyectos).
+    // 5) Los PROYECTOS (para el select del alta y el detalle del caso).
     void (async () => {
       try {
         const proy = await listarProyectos();
@@ -854,8 +852,8 @@ export function HelpdeskPage() {
    * EL ATAJO DEL ALTA: crear un proyecto nuevo SIN salir del formulario
    * —el mismo flujo que el de los conceptos—. Se crea con lo mínimo
    * (nombre, planificado, prioridad media, sin fechas ni hitos), queda
-   * SELECCIONADO y el campo se limpia. Los hitos se agregan después,
-   * desde la vista de Proyectos.
+   * SELECCIONADO y el campo se limpia. El nombre se edita después desde
+   * el DETALLE del caso.
    */
   const crearProyectoRapido = async () => {
     const nombre = proyectoNuevo.trim();
@@ -883,24 +881,35 @@ export function HelpdeskPage() {
     await recargarProyectos();
   };
 
-  const onBorrarProyecto = async (codigo: string) => {
-    await borrarProyecto(codigo);
-    await recargarProyectos();
-  };
-
-  const onAgregarHito = async (proyecto: string, nombre: string, orden: number) => {
-    await agregarHito(proyecto, nombre, orden);
-    await recargarProyectos();
-  };
-
-  const onAlternarHito = async (id: string, listo: boolean) => {
-    await alternarHito(id, listo);
-    await recargarProyectos();
-  };
-
-  const onBorrarHito = async (id: string) => {
-    await borrarHito(id);
-    await recargarProyectos();
+  /**
+   * RENOMBRAR EL PROYECTO DESDE EL CASO: el apartado Proyectos se quitó,
+   * así que el nombre se edita en el DETALLE del caso. Van TODOS los datos
+   * actuales con el nombre nuevo —la función reemplaza la fila entera— y
+   * el recargado refresca el select del alta y el propio detalle.
+   */
+  const renombrarProyecto = async () => {
+    const codigo = renombrandoProyecto;
+    const proyecto = proyectos.find((p) => p.codigo === codigo);
+    const nombre = nombreProyecto.trim();
+    if (!codigo || !proyecto) return;
+    if (!nombre) {
+      showToast('El proyecto necesita un nombre.');
+      return;
+    }
+    try {
+      await onEditarProyecto(codigo, {
+        nombre,
+        descripcion: proyecto.descripcion,
+        estado: proyecto.estado,
+        prioridad: proyecto.prioridad,
+        fechaInicio: proyecto.fechaInicio,
+        fechaFin: proyecto.fechaFin,
+      });
+      setRenombrandoProyecto(null);
+      showToast(`Proyecto renombrado a «${nombre}».`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'No se pudo renombrar el proyecto.');
+    }
   };
 
   // Abrir el caso: primero los comentarios (lo que más tarda), después
@@ -1298,6 +1307,12 @@ export function HelpdeskPage() {
     ? atendedores.find((t) => t.id === selectedTicket.assignedTo)
     : null;
 
+  /** El proyecto que cuelga del caso abierto: se muestra en el detalle
+   *  y su nombre se edita desde ahí (ya no hay apartado de Proyectos). */
+  const proyectoDelCaso = selectedTicket?.proyectoId
+    ? proyectos.find((p) => p.codigo === selectedTicket.proyectoId)
+    : undefined;
+
   return (
     <div className="space-y-6 text-slate-800 font-sans antialiased">
       {/* NOTIFICACIÓN TOAST FLOTANTE */}
@@ -1309,10 +1324,10 @@ export function HelpdeskPage() {
       )}
 
       {/* Las acciones de la vista viven en la BARRA de la consola
-          (PortalCabecera): la navegación entre las tres vistas es el
-          SUBMENÚ «Métricas Dev» del lateral (Dashboard, Proyectos y
-          Casos) —una ruta para cada vista—, y acá quedan el RANGO DE
-          FECHAS del dashboard y el alta. */}
+          (PortalCabecera): la navegación entre las DOS vistas es el
+          SUBMENÚ «Métricas Dev» del lateral (Dashboard y Casos) —una
+          ruta para cada vista—, y acá quedan el RANGO DE FECHAS del
+          dashboard y el alta. */}
       <PortalCabecera>
         {/* El rango mide TODO el tablero (KPIs, categorías, carga,
             urgencias y curvas), así que vive en la barra — pero sólo
@@ -1382,22 +1397,6 @@ export function HelpdeskPage() {
         {/* ===================================================================== */}
         {/* VISTA 1: DASHBOARD EJECUTIVO DE MÉTRICAS Y ANALÍTICA                  */}
         {/* ===================================================================== */}
-        {/* PESTAÑA PROYECTOS: el tablero de proyectos con sus hitos y sus
-            casos vinculados —presentación aparte, en `Proyectos.tsx`. */}
-        {activeView === 'proyectos' && (
-          <Proyectos
-            proyectos={proyectos}
-            casos={tickets}
-            onVerCaso={(codigo) => void handleOpenTicketDetail(codigo)}
-            onCrear={onCrearProyecto}
-            onEditar={onEditarProyecto}
-            onBorrar={onBorrarProyecto}
-            onAgregarHito={onAgregarHito}
-            onAlternarHito={onAlternarHito}
-            onBorrarHito={onBorrarHito}
-            avisar={showToast}
-          />
-        )}
         {activeView === 'dashboard' && (
           <main>
             {/* EL TABLERO ENTERO EN PANTALLA, SIN SCROLL: en `lg` el alto del
@@ -2231,6 +2230,68 @@ export function HelpdeskPage() {
                     <p className="text-xs sm:text-sm text-slate-700 mt-2 leading-relaxed bg-white p-3 rounded-xl border border-slate-200/80">
                       {selectedTicket.description}
                     </p>
+
+                    {/* EL PROYECTO DEL CASO: se ve SIEMPRE (ya no existe el
+                        apartado de Proyectos) y su NOMBRE se edita acá, en
+                        línea, para quien gestiona el tablero. */}
+                    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-bold uppercase tracking-wider text-slate-400">
+                        Proyecto
+                      </span>
+                      {renombrandoProyecto &&
+                      proyectoDelCaso &&
+                      renombrandoProyecto === proyectoDelCaso.codigo ? (
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            value={nombreProyecto}
+                            onChange={(e) => setNombreProyecto(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void renombrarProyecto();
+                              if (e.key === 'Escape') setRenombrandoProyecto(null);
+                            }}
+                            aria-label="Nombre del proyecto"
+                            autoFocus
+                            className="w-60 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void renombrarProyecto()}
+                            className="rounded-lg bg-primary px-3 py-1.5 text-[11px] font-bold text-white hover:bg-primary-700"
+                          >
+                            Guardar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRenombrandoProyecto(null)}
+                            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-slate-500 hover:bg-slate-50"
+                          >
+                            Cancelar
+                          </button>
+                        </span>
+                      ) : proyectoDelCaso ? (
+                        <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
+                          <span className="font-mono text-[11px] text-slate-400">
+                            {proyectoDelCaso.codigo}
+                          </span>
+                          <span className="line-clamp-1">{proyectoDelCaso.nombre}</span>
+                          {puedeAdministrarTecnicos ? (
+                            <button
+                              type="button"
+                              aria-label={`Editar el nombre de ${proyectoDelCaso.nombre}`}
+                              onClick={() => {
+                                setRenombrandoProyecto(proyectoDelCaso.codigo);
+                                setNombreProyecto(proyectoDelCaso.nombre);
+                              }}
+                              className="rounded p-0.5 text-slate-400 hover:bg-white hover:text-primary-700"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                          ) : null}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">Sin proyecto</span>
+                      )}
+                    </div>
                   </div>
 
                   {/* Comentarios del caso, del más viejo al más reciente */}

@@ -428,17 +428,9 @@ function Rutas() {
                           </RequireRol>
                         }
                       />
-                      {/* Las otras DOS vistas de Métricas Dev: cada una es su
-                          ruta (el submenú del lateral enlaza a las tres) y la
-                          misma cerradura. */}
-                      <Route
-                        path="/helpdesk/proyectos"
-                        element={
-                          <RequireRol roles={['LIDER', 'DEVELOPER']}>
-                            <HelpdeskPage />
-                          </RequireRol>
-                        }
-                      />
+                      {/* La otra vista de Métricas Dev: su propia ruta (el
+                          submenú del lateral enlaza a las dos) y la misma
+                          cerradura. */}
                       <Route
                         path="/helpdesk/casos"
                         element={

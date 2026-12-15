@@ -1,4 +1,4 @@
-import { Star, Sprout, Gauge, Globe, FolderOpen, FolderKanban, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2, ChevronDown, BarChart3, Trophy, Wallet, ListChecks, Scale } from 'lucide-react'
+import { Star, Sprout, Gauge, Globe, FolderOpen, History, Headset, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, Store, Users, X, ClipboardCheck, BookOpen, Table2, ChevronDown, BarChart3, Trophy, Wallet, ListChecks, Scale } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
@@ -73,18 +73,13 @@ const enlaces: SeccionMenu[] = [
     { to: '/gran-cosecha/pagina', label: 'Página', icon: <Globe className="h-5 w-5" />, soloLider: true }
   ], submenu: { label: 'Gran Cosecha', icon: <Trophy className="h-5 w-5" /> } },
   // MÉTRICAS DEV (antes «Mesa de Ayuda»): el tablero de proyectos y
-  // solicitudes del equipo Dev, con sus TRES vistas como SUBMENÚ —el mismo
+  // solicitudes del equipo Dev, con sus DOS vistas como SUBMENÚ —el mismo
   // patrón que Acuerdos Comerciales—. Van SÓLO el Líder —que lo vigila— y
   // el DEVELOPER: las sucursales ya no reportan casos ni ven el módulo
   // (`RequireRol` en cada ruta y la RLS `es_equipo_dev()` piden lo mismo),
   // y así tampoco le llegan solicitudes a nadie más.
   { seccion: 'Métricas Dev', items: [
     { to: '/helpdesk', label: 'Dashboard', end: true, icon: <BarChart3 className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] },
-    // PROYECTOS VOLVIÓ AL MENÚ: la vista seguía VIVA sólo por su URL
-    // (`/helpdesk/proyectos`), o sea que no había forma de llegar a ella
-    // desde la app para editar un proyecto. La ruta y la RLS no cambian
-    // (`RequireRol` + `es_equipo_dev()` piden lo mismo que éste).
-    { to: '/helpdesk/proyectos', label: 'Proyectos', icon: <FolderKanban className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] },
     { to: '/helpdesk/casos', label: 'Casos', icon: <Headset className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] }
   ], submenu: { label: 'Métricas Dev', icon: <Headset className="h-5 w-5" /> } },
   // ACUERDOS COMERCIALES: el alquiler de espacios del piso de venta. Van
@@ -190,10 +185,6 @@ const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
   '/helpdesk': {
     titulo: 'Métricas Dev',
     subtitulo: 'Tablero de seguimiento: proyectos y solicitudes del equipo Dev'
-  },
-  '/helpdesk/proyectos': {
-    titulo: 'Métricas Dev · Proyectos',
-    subtitulo: 'Avance de cada proyecto con sus hitos y sus casos vinculados'
   },
   '/helpdesk/casos': {
     titulo: 'Métricas Dev · Casos',
