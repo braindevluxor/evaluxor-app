@@ -8410,6 +8410,21 @@ grant execute on function public.puede_gran_cosecha() to authenticated;
 -- vez de tirarla entera al navegador. Y cada persona aparece UNA sola vez:
 -- `distinct on (nacionalidad, dni)` gana del registro más reciente, para que
 -- quien se cambió de sucursal no figure dos veces.
+--
+-- DOS MANERAS DE BUSCAR (la segunda es la que pidió Legales):
+--
+--  1. La frase entera contra UN campo, como siempre: «maria», «perez»,
+--     «norte» o «V-1234».
+--  2. VARIAS PALABRAS, que TODAS tengan que caer en la misma persona:
+--     «maria perez» encuentra a «María Eugenia Pérez González», que la
+--     primera manera NO alcanza —cada condición mira un campo con el texto
+--     completo, y ahí «maria perez» no está en `name` ni en `lastname`.
+--
+-- Además manda el CARGO (`role_name`): lo usa el formulario de Legales
+-- para cargarlo solo al elegir al trabajador. No es un dato nuevo del que
+-- no se expusiera antes — `role_name` ya se pinta en las evaluaciones y en
+-- Bonos—; lo que NO baja sigue sin bajar (sueldos, fechas, el resto de
+-- `datos`).
 create or replace function public.listar_trabajadores_equipo(p_texto text)
 returns jsonb
 language sql stable security definer
@@ -8423,6 +8438,7 @@ as $$
         'name', n.datos -> 'name',
         'lastname', n.datos -> 'lastname',
         'sucursal', n.datos -> 'branch_name',
+        'cargo', n.datos -> 'role_name',
         'status', n.datos -> 'status',
         'estado', n.datos -> 'estado',
         'status_display', n.datos -> 'status_display',
@@ -8439,10 +8455,29 @@ as $$
       from public.trabajadores_nomina
      where p_texto <> ''
        and (
+             -- (1) La frase entera, como siempre.
              datos ->> 'name' ilike '%' || p_texto || '%'
           or datos ->> 'lastname' ilike '%' || p_texto || '%'
           or datos ->> 'branch_name' ilike '%' || p_texto || '%'
           or (nacionalidad || '-' || dni) ilike '%' || p_texto || '%'
+          -- (2) Varias palabras: que NINGUNA quede fuera de la persona —
+          --     «not exists … not» leído al revés es «todas aparecen».
+          --     `unnest(…)(palabra)` nombra la columna para que no se
+          --     confunda con el alias de la tabla.
+          or (
+            array_length(regexp_split_to_array(trim(p_texto), '\s+'), 1) > 1
+            and not exists (
+              select 1
+                from unnest(regexp_split_to_array(trim(p_texto), '\s+')) as palabras(palabra)
+               where palabra <> ''
+                 and not (
+                      datos ->> 'name' ilike '%' || palabra || '%'
+                   or datos ->> 'lastname' ilike '%' || palabra || '%'
+                   or datos ->> 'branch_name' ilike '%' || palabra || '%'
+                   or (nacionalidad || '-' || dni) ilike '%' || palabra || '%'
+                 )
+            )
+          )
        )
      order by nacionalidad, dni, actualizado_en desc
      limit 300
@@ -10299,6 +10334,11 @@ create table if not exists public.legales_caso (
   -- 'LEG-1', 'LEG-2'… sale de la secuencia y es la clave: todo lo demás lo
   -- referencia con ella.
   codigo text primary key default ('LEG-' || nextval('legales_numero')),
+  -- El NÚMERO DE EXPEDIENTE EXTERNO (el del juzgado, el tribunal o el
+  -- despacho): el `codigo` de arriba es el NUESTRO (LEG-1, LEG-2…) y éste
+  -- es el con el que se tramita AFUERA. Vacío mientras el caso no tenga
+  -- expediente propio — no es obligatorio ni lo exige ningún check.
+  expediente text not null default '',
   -- El trabajador con la identidad canónica de la nómina (nacionalidad +
   -- dni) más el nombre y el cargo denormalizados: la lista los pinta sin
   -- joinar, y si mañana el trabajador se va de la empresa el caso no se
@@ -10333,6 +10373,11 @@ create table if not exists public.legales_caso (
   constraint legales_fechas check (proxima_audiencia is null or proxima_audiencia >= fecha_inicio),
   constraint legales_cerrado_con_resultado check (estado <> 'Cerrado' or resultado is not null)
 );
+
+-- La columna NUEVA va TAMBIÉN como `alter`: en producción la tabla ya
+-- existe y el `create table if not exists` de arriba no agrega columnas.
+-- Idempotente, se puede pegar las veces que haga falta.
+alter table public.legales_caso add column if not exists expediente text not null default '';
 
 create index if not exists idx_legales_caso_estado
   on public.legales_caso (estado, proxima_audiencia);

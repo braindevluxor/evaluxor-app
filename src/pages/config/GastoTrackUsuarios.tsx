@@ -24,12 +24,14 @@ import {
 } from '../../components/ui'
 
 /**
- * GASTOTRACK · USUARIOS — la administración de las cuentas de GastoTrack
- * DESDE EVALUXOR, para el LÍDER (ruta `/config/gastotrack`, `SoloLider`).
+ * GASTOTRACK · USUARIOS — la administración de las cuentas de GastoTrack,
+ * para el LÍDER. Vive DENTRO del mini-app (ruta `/gastotrack/usuarios`,
+ * con su pestaña en la barra de GastoTrack que sólo se pinta si la sesión
+ * de EvaLuxor es de LÍDER) y la ruta se queda con `SoloLider`.
  *
- * Es lo que pidió el usuario: «administrat los usuarios donde mismo de
- * evaluxor». El Líder no necesita cuenta de GastoTrack para esto: la tabla
- * tiene la política `es_lider()` y el alta pasa por la RPC
+ * Entra quien tenga CUENTA de GastoTrack y rol LÍDER en EvaLuxor: el ADMIN
+ * del mini-app no administra usuarios. Y el permiso no está sólo en la UI —
+ * la tabla tiene la política `es_lider()` y el alta pasa por la RPC
  * (`gastotrack_admin_crear_usuario`), que adentro hace `crypt()` y vuelve a
  * exigir `es_lider()`. El hash de la contraseña nunca llega acá.
  */

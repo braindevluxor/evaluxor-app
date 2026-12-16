@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { FolderOpen, Download, Pencil, Plus, Search, Scale, Trash2 } from 'lucide-react'
+import { FolderOpen, Download, Pencil, Plus, Search, Scale, Trash2, ChevronDown } from 'lucide-react'
 import {
   ESTADOS_CASO_LEGAL,
   TIPOS_CASO_LEGAL,
   agregarNotaLegales,
   borrarArchivoLegales,
+  borrarCasoLegales,
   buscarTrabajadoresLegales,
   errorDeArchivo,
   errorDeCaso,
@@ -15,7 +16,7 @@ import {
   listarArchivosLegales,
   listarCasosLegales,
   listarNotasLegales,
-  resumenDeCasos,
+  datosParaEditar,
   diasEntre,
   subirArchivoLegales,
   urlDeArchivoLegales,
@@ -41,7 +42,8 @@ import {
   Modal,
   Select,
   SkeletonFilas,
-  Textarea
+  Textarea,
+  cn
 } from '../../components/ui'
 import { PortalCabecera } from '../../components/PortalCabecera'
 
@@ -68,6 +70,15 @@ const COLOR_ESTADO: Record<EstadoCasoLegal, number> = {
   Cerrado: 2
 }
 
+/** El MISMO matiz, pero como clases: el `Badge` recibe un NÚMERO de
+ *  `COLORES_BADGE` y el `<select>` de la fila necesita borde, fondo y
+ *  tinta (van por la escala, que `.dark` reescribe). */
+const CLASE_ESTADO: Record<EstadoCasoLegal, string> = {
+  Abierto: 'border-sky-200 bg-sky-50 text-sky-700',
+  'En trámite': 'border-amber-200 bg-amber-50 text-amber-700',
+  Cerrado: 'border-green-200 bg-green-50 text-green-700'
+}
+
 /** 'YYYY-MM-DD' → '05/12/2026' (sin zona: es una fecha, no un instante). */
 function fechaCorta(iso: string | null): string {
   if (!iso) return '—'
@@ -92,6 +103,7 @@ export function LegalesPage() {
   const [modal, setModal] = useState(false)
   const [editando, setEditando] = useState<CasoLegal | null>(null)
   const [expediente, setExpediente] = useState<CasoLegal | null>(null)
+  const [aBorrarCaso, setABorrarCaso] = useState<CasoLegal | null>(null)
   const hoy = hoyIso()
 
   const cargar = useCallback(async () => {
@@ -126,45 +138,80 @@ export function LegalesPage() {
     setModal(true)
   }
 
+  /**
+   * ELIMINA el caso para siempre: su bitácora cae en cascada y sus
+   * documentos se sacan a mano desde Storage (ver `borrarCasoLegales`).
+   * Van DOS toques —el botón de la fila y el diálogo— para no borrar por
+   * accidente, como en Helpdesk.
+   *
+   * El diálogo se cierra ANTES de mandar: si la base rechaza, el aviso lo
+   * dice y el caso sigue en la lista (no se filtra nada hasta que el
+   * DELETE volvió con filas).
+   */
+  const borrarCaso = async () => {
+    const caso = aBorrarCaso
+    if (!caso) return
+    setABorrarCaso(null)
+    try {
+      await borrarCasoLegales(caso.codigo)
+      setCasos((prev) => prev.filter((c) => c.codigo !== caso.codigo))
+      // El expediente y la ficha apuntan a una fila que ya no existe:
+      // si estaban sobre ÉSTE caso, se cierran.
+      setExpediente((e) => (e?.codigo === caso.codigo ? null : e))
+      setEditando((e) => (e?.codigo === caso.codigo ? null : e))
+      avisar(`Caso ${caso.codigo} eliminado.`)
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo eliminar el caso.', 'error')
+    }
+  }
+
+  /**
+   * EL ESTADO, DIRECTO DE LA FILA: el selector cambia el caso sin abrir
+   * la ficha, por el MISMO camino que «Editar» (`datosParaEditar` →
+   * `guardarCasoLegales`), así que corre la misma validación que la base
+   * — no se abre una segunda puerta de escritura.
+   *
+   * La única que no se puede hacer así es CERRAR: el check
+   * `legales_cerrado_con_resultado` exige el `resultado`, así que si no
+   * está escrito se abre la ficha para contarlo. Nunca se cierra a medias.
+   */
+  const cambiarEstado = async (caso: CasoLegal, estado: EstadoCasoLegal) => {
+    if (estado === caso.estado) return
+    if (estado === 'Cerrado' && !caso.resultado?.trim()) {
+      avisar('Para cerrar el caso, contá cómo terminó en su ficha.', 'error')
+      abrir(caso)
+      return
+    }
+    try {
+      await guardarCasoLegales(datosParaEditar(caso, { estado }))
+      // Sólo si el UPDATE volvió: el selector es CONTROLADO, así que si
+      // la base rechazó, la fila sigue pintando el estado anterior.
+      setCasos((prev) => prev.map((c) => (c.codigo === caso.codigo ? { ...c, estado } : c)))
+      avisar(`Caso ${caso.codigo}: ${estado}.`)
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo cambiar el estado.', 'error')
+    }
+  }
+
   const visibles = filtrarCasos(casos, { estado: estadoFiltro, texto })
-  const resumen = resumenDeCasos(casos, hoy)
-  const tarjetas = [
-    { rotulo: 'Abiertos', valor: resumen.abiertos, clase: 'text-primary-700' },
-    { rotulo: 'En trámite', valor: resumen.enTramite, clase: 'text-amber-700' },
-    { rotulo: 'Cerrados', valor: resumen.cerrados, clase: 'text-green-700' },
-    {
-      rotulo: 'Audiencias vencidas',
-      valor: resumen.audienciasVencidas,
-      clase: resumen.audienciasVencidas > 0 ? 'text-red-600' : 'text-slate-700'
-    },
-    { rotulo: 'Próximas audiencias', valor: resumen.audienciasPendientes, clase: 'text-slate-700' }
-  ]
 
   return (
     <div className="space-y-4">
+      {/* LOS TRES CONTROLES DE LA VISTA VIVEN EN LA BARRA: el buscador y
+          el filtro de estado, que antes ocupaban dos renglones acá abajo,
+          más el botón de alta. `acciones-vista` es flex-wrap, así que en
+          pantallas angostas se acomoda en varias líneas en vez de
+          desbordar.
+
+          Los CONTADORES ya no están en esta pantalla: los pinta el
+          dashboard (`/legales/dashboard`), con sus gráficos encima. */}
       <PortalCabecera>
-        <Button onClick={() => abrir(null)} title="Nuevo caso legal" aria-label="Nuevo caso legal">
-          + Nuevo caso
-        </Button>
-      </PortalCabecera>
-
-      {/* Los contadores del módulo: con ellos se ve de un vistazo si hay
-          algo por mover (audiencias vencidas) antes de abrir la lista. */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        {tarjetas.map((t) => (
-          <div key={t.rotulo} className="rounded-2xl border border-slate-200 bg-white p-4">
-            <p className="text-xs font-semibold uppercase text-slate-400">{t.rotulo}</p>
-            <p className={`mt-1 text-2xl font-extrabold ${t.clase}`}>{t.valor}</p>
-          </div>
-        ))}
-      </div>
-
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-5 w-5 -translate-y-1/2 text-slate-400" />
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <Input
-            className="pl-10"
-            placeholder="Buscar por trabajador, cédula, código o tipo…"
+            className="w-52 pl-8"
+            placeholder="Buscar caso…"
+            title="Busca por trabajador, cédula, código o tipo"
             value={texto}
             onChange={(e) => setTexto(e.target.value)}
             aria-label="Buscar caso"
@@ -174,7 +221,7 @@ export function LegalesPage() {
           value={estadoFiltro}
           onChange={(e) => setEstadoFiltro(e.target.value as EstadoCasoLegal | 'Todos')}
           aria-label="Filtrar por estado"
-          className="sm:w-48"
+          className="w-40"
         >
           <option value="Todos">Todos los estados</option>
           {ESTADOS_CASO_LEGAL.map((e) => (
@@ -183,7 +230,10 @@ export function LegalesPage() {
             </option>
           ))}
         </Select>
-      </div>
+        <Button onClick={() => abrir(null)} title="Nuevo caso legal" aria-label="Nuevo caso legal">
+          + Nuevo caso
+        </Button>
+      </PortalCabecera>
 
       {cargando ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-4">
@@ -218,7 +268,13 @@ export function LegalesPage() {
             <tbody>
               {visibles.map((c) => (
                 <tr key={c.codigo} className="border-t border-slate-100">
-                  <td className="px-4 py-3 font-semibold text-primary-800">{c.codigo}</td>
+                  <td className="px-4 py-3">
+                    <p className="font-semibold text-primary-800">{c.codigo}</p>
+                    {/* El expediente EXTERNO, debajo del código nuestro. */}
+                    {c.expediente ? (
+                      <p className="text-xs text-slate-400">Exp. {c.expediente}</p>
+                    ) : null}
+                  </td>
                   <td className="px-4 py-3">
                     <p className="font-semibold text-slate-700">{c.trabajadorNombre}</p>
                     <p className="text-xs text-slate-400">
@@ -229,7 +285,33 @@ export function LegalesPage() {
                   </td>
                   <td className="px-4 py-3 text-slate-600">{c.tipo}</td>
                   <td className="px-4 py-3">
-                    <Badge color={COLOR_ESTADO[c.estado]}>{c.estado}</Badge>
+                    {/* EL ESTADO ES UN SELECTOR en la fila: cambia sin
+                        abrir la ficha. Va como CHIP —mismo matiz que el
+                        `Badge` de antes— con la flecha nativa tapada y la
+                        suya al costado, para que la columna siga
+                        leyéndose de un vistazo. */}
+                    <div className="relative inline-block">
+                      <select
+                        value={c.estado}
+                        onChange={(e) => void cambiarEstado(c, e.target.value as EstadoCasoLegal)}
+                        aria-label={`Estado de ${c.codigo}`}
+                        className={cn(
+                          'cursor-pointer appearance-none rounded-full border py-1 pl-3 pr-7 text-xs font-bold',
+                          'focus:outline-none focus:ring-2 focus:ring-primary/30',
+                          CLASE_ESTADO[c.estado]
+                        )}
+                      >
+                        {ESTADOS_CASO_LEGAL.map((e) => (
+                          <option key={e} value={e}>
+                            {e}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 opacity-60"
+                        aria-hidden="true"
+                      />
+                    </div>
                   </td>
                   <td className="px-4 py-3 text-slate-600">{fechaCorta(c.fechaInicio)}</td>
                   <td className={`px-4 py-3 ${claseAudiencia(c, hoy)}`}>{fechaCorta(c.proximaAudiencia)}</td>
@@ -262,6 +344,16 @@ export function LegalesPage() {
                         aria-label={`Editar ${c.codigo}`}
                       >
                         <Pencil className="h-5 w-5" />
+                      </ButtonIcon>
+                      {/* ELIMINAR: el último de la fila y en rojo, con su
+                          diálogo — borrar un caso legal no es un click. */}
+                      <ButtonIcon
+                        variant="danger"
+                        onClick={() => setABorrarCaso(c)}
+                        title={`Eliminar ${c.codigo}`}
+                        aria-label={`Eliminar ${c.codigo}`}
+                      >
+                        <Trash2 className="h-5 w-5" />
                       </ButtonIcon>
                     </div>
                   </td>
@@ -296,6 +388,20 @@ export function LegalesPage() {
       >
         {expediente ? <PanelExpediente caso={expediente} /> : null}
       </Modal>
+
+      {/* ELIMINAR EL CASO: los DOS toques (fila → diálogo) y el texto
+          dice TODAS las piezas que se van, no sólo la ficha. */}
+      <Confirmar
+        open={!!aBorrarCaso}
+        texto={
+          aBorrarCaso
+            ? `¿Eliminar el caso ${aBorrarCaso.codigo} (${aBorrarCaso.trabajadorNombre})? Se borra para siempre, junto con sus notas del expediente y sus documentos adjuntos. Esta acción no se puede deshacer.`
+            : ''
+        }
+        textoConfirmar="Eliminar caso"
+        onConfirm={() => void borrarCaso()}
+        onCancel={() => setABorrarCaso(null)}
+      />
     </div>
   )
 }
@@ -313,11 +419,13 @@ function FormCasoLegal({
           nacionalidad: inicial.trabajadorNacionalidad,
           dni: inicial.trabajadorDni,
           nombre: inicial.trabajadorNombre,
-          sucursal: inicial.sucursalNombre || null
+          sucursal: inicial.sucursalNombre || null,
+          cargo: inicial.cargo
         }
       : null
   )
   const [cargo, setCargo] = useState(inicial?.cargo ?? '')
+  const [expediente, setExpediente] = useState(inicial?.expediente ?? '')
   const [tipo, setTipo] = useState<TipoCasoLegal>(inicial?.tipo ?? 'Demanda laboral')
   const [estado, setEstado] = useState<EstadoCasoLegal>(inicial?.estado ?? 'Abierto')
   const [fechaInicio, setFechaInicio] = useState(inicial?.fechaInicio ?? hoyIso())
@@ -366,6 +474,7 @@ function FormCasoLegal({
     e.preventDefault()
     const datos: CasoLegalDatos = {
       codigo: inicial?.codigo,
+      expediente,
       trabajadorNacionalidad: trabajador?.nacionalidad ?? 'V',
       trabajadorDni: trabajador?.dni ?? 0,
       trabajadorNombre: trabajador?.nombre ?? '',
@@ -392,7 +501,9 @@ function FormCasoLegal({
   return (
     <form id="form-caso-legal" className="space-y-4" onSubmit={guardar}>
       {/* El trabajador del caso. Elegido = su identidad completa (la que la
-          base guarda); a mano queda el cargo, que la nómina no expone. */}
+          base guarda) y su CARGO actual, que el formulario deja puesto solo.
+          El campo sigue a mano: el cargo de la nómina es el de HOY y el
+          caso puede ser de hace dos años. */}
       {trabajador ? (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-primary-100 bg-primary-50 px-3 py-2">
           <div className="min-w-0">
@@ -414,7 +525,10 @@ function FormCasoLegal({
           </button>
         </div>
       ) : (
-        <Field label="Trabajador" hint="Buscá por nombre, apellido o cédula (desde dos letras).">
+        <Field
+          label="Trabajador"
+          hint="Escribí el nombre y el apellido, o la cédula (desde dos letras)."
+        >
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-5 w-5 -translate-y-1/2 text-slate-400" />
             <Input
@@ -436,14 +550,20 @@ function FormCasoLegal({
                     className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-slate-50"
                     onClick={() => {
                       setTrabajador(o)
+                      // EL CARGO SE CARGA SOLO, con el de la nómina. Si la
+                      // API no lo trae, queda vacío y se escribe a mano.
+                      setCargo(o.cargo)
                       setBusqueda('')
                       setOpciones([])
                     }}
                   >
                     <span className="font-semibold text-slate-700">{o.nombre}</span>
-                    <span className="text-xs text-slate-400">
+                    {/* El cargo en la lista: para confirmar que se elige a
+                        la persona CORRECTA antes de que llene el campo. */}
+                    <span className="truncate text-xs text-slate-400">
                       {o.nacionalidad}-{o.dni}
                       {o.sucursal ? ` · ${o.sucursal}` : ''}
+                      {o.cargo ? ` · ${o.cargo}` : ''}
                     </span>
                   </button>
                 </li>
@@ -456,6 +576,19 @@ function FormCasoLegal({
       )}
 
       <div className="grid gap-4 sm:grid-cols-2">
+        {/* EL NÚMERO DE EXPEDIENTE: el EXTERNO (el del juzgado o del
+            despacho). El `codigo` del caso (LEG-1…) es el nuestro y va en
+            la lista, éste es el con el que se tramita afuera. */}
+        <Field
+          label="Nº de expediente"
+          hint="El del juzgado o el despacho; vacío si todavía no tiene."
+        >
+          <Input
+            value={expediente}
+            onChange={(e) => setExpediente(e.target.value)}
+            placeholder="Ej. 2026-00123"
+          />
+        </Field>
         <Field label="Cargo al momento del caso">
           <Input
             value={cargo}
@@ -484,14 +617,21 @@ function FormCasoLegal({
         <Field label="Fecha de inicio">
           <Input type="date" value={fechaInicio} onChange={(e) => setFechaInicio(e.target.value)} required />
         </Field>
-        <Field label="Próximo paso" hint="Audiencia, contestación o plazo que vence.">
-          <Input
-            type="date"
-            value={proximaAudiencia}
-            onChange={(e) => setProximaAudiencia(e.target.value)}
-            min={fechaInicio}
-          />
-        </Field>
+        {/* EL PRÓXIMO PASO NO APARECE EN EL ALTA: al registrar un caso se
+            cargan los DATOS del caso, no su calendario — que se agenda
+            después, desde Editar. En la edición sí está, por eso va con
+            `inicial`. Sin él la base no se queja: el check es
+            `proxima_audiencia >= fecha_inicio` y NULL pasa. */}
+        {inicial ? (
+          <Field label="Próximo paso" hint="Audiencia, contestación o plazo que vence.">
+            <Input
+              type="date"
+              value={proximaAudiencia}
+              onChange={(e) => setProximaAudiencia(e.target.value)}
+              min={fechaInicio}
+            />
+          </Field>
+        ) : null}
         <Field label="Abogado / abogada">
           <Input value={abogado} onChange={(e) => setAbogado(e.target.value)} placeholder="Quién lo lleva" />
         </Field>
@@ -650,6 +790,7 @@ function PanelExpediente({ caso }: { caso: CasoLegal }) {
         <span className="text-sm font-semibold text-slate-700">{caso.trabajadorNombre}</span>
         <span className="text-xs text-slate-400">
           {caso.trabajadorNacionalidad}-{caso.trabajadorDni} · {caso.tipo}
+          {caso.expediente ? ` · Exp. ${caso.expediente}` : ''}
         </span>
       </div>
 

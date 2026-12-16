@@ -80,6 +80,15 @@ const Cierres = lazy(() => import('./pages/Cierres').then((m) => ({ default: m.C
 // trabajadores. Los MISMOS dos roles que su RLS (`puede_legales`): el Líder
 // y el Gerente de Talento Humano (la casa de los casos legales es RRHH).
 const LegalesPage = lazy(() => import('./pages/legales/Legales').then((m) => ({ default: m.LegalesPage })))
+// Las OTRAS dos vistas del módulo: el tablero y el calendario de
+// audiencias. Mismos dos roles que la lista —la cerradura es del módulo
+// entero (`puede_legales()`), no de cada pantalla.
+const DashboardLegalesPage = lazy(() =>
+  import('./pages/legales/DashboardLegales').then((m) => ({ default: m.DashboardLegales }))
+)
+const CalendarioLegalesPage = lazy(() =>
+  import('./pages/legales/CalendarioLegales').then((m) => ({ default: m.CalendarioLegales }))
+)
 // La página pública (/gran-cosecha.html) vista desde la consola: sólo el
 // Líder la abre —la misma cerradura que su item de menú y su RLS—.
 const GranCosechaPagina = lazy(() =>
@@ -193,6 +202,17 @@ function Rutas() {
                     <Route element={<GastoTrackLayout />}>
                       <Route path="/gastotrack/app" element={<GastoTrackApp />} />
                       <Route path="/gastotrack/dashboard" element={<GastoTrackDashboard />} />
+                      {/* GASTOTRACK · USUARIOS: el alta y la gestión de las
+                          cuentas del registro de gastos. Vive DENTRO del
+                          mini-app —con su pestaña, que sólo pinta el Líder—
+                          y la ruta se queda con `SoloLider`: el ADMIN de
+                          GastoTrack NO administra usuarios, los administra
+                          el LÍDER de EvaLuxor, que es lo mismo que exigen
+                          las RPC por servidor (`es_lider()`). */}
+                      <Route
+                        path="/gastotrack/usuarios"
+                        element={<SoloLider><GastoTrackUsuariosPage /></SoloLider>}
+                      />
                     </Route>
                     <Route
                       path="/evaluaciones/:evaluacionId"
@@ -374,9 +394,12 @@ function Rutas() {
                       />
                       <Route path="/config/items" element={<SoloLider><ItemsPage /></SoloLider>} />
                       <Route path="/config/usuarios" element={<SoloLider><UsuariosPage /></SoloLider>} />
-                    {/* GASTOTRACK · USUARIOS: el alta y la gestión de las
-                        cuentas del registro de gastos, desde EvaLuxor. */}
-                    <Route path="/config/gastotrack" element={<SoloLider><GastoTrackUsuariosPage /></SoloLider>} />
+                    {/* GASTOTRACK · USUARIOS se mudó al mini-app: esta URL
+                        vieja redirige, como la de Acuerdos de arriba. */}
+                    <Route
+                      path="/config/gastotrack"
+                      element={<Navigate to="/gastotrack/usuarios" replace />}
+                    />
                       {/* Bonos por desempeño: es manejo de plata de RRHH, así
                           que entran los DOS roles que lo gestionan —LÍDER y
                           GERENTE TH— y el RLS (`puede_bonos`) vuelve a pedir
@@ -470,6 +493,27 @@ function Rutas() {
                         element={
                           <RequireRol roles={['LIDER', 'GERENTE_TH']}>
                             <LegalesPage />
+                          </RequireRol>
+                        }
+                      />
+                      {/* Las OTRAS dos vistas del módulo —tablero y
+                          calendario— con la MISMA terna: el candado es de
+                          Legales entero (`puede_legales()`), no de cada
+                          pantalla, y la clave de veto sigue siendo
+                          `legales` (`vistaDeRuta` manda por prefijo). */}
+                      <Route
+                        path="/legales/dashboard"
+                        element={
+                          <RequireRol roles={['LIDER', 'GERENTE_TH']}>
+                            <DashboardLegalesPage />
+                          </RequireRol>
+                        }
+                      />
+                      <Route
+                        path="/legales/calendario"
+                        element={
+                          <RequireRol roles={['LIDER', 'GERENTE_TH']}>
+                            <CalendarioLegalesPage />
                           </RequireRol>
                         }
                       />

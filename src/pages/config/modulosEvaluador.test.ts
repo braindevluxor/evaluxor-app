@@ -37,6 +37,12 @@ describe('módulos · el evaluador entra a consultar y a descargar la explicaci�
     const consola = fuente('../../components/layouts/ConsoleLayout.tsx')
     // Para el Líder sigue donde estaba, dentro de «Gestión».
     expect(consola).toContain("{ to: '/config/modulos', label: 'Módulos'")
+    // El icono es el cubo de Flaticon en peso REGULAR: `fi-rs-` (regular
+    // square) NO existe —el CDN sólo sirve estilos redondos—, así que va
+    // en `rr`, el mismo peso con la esquina redonda, y en las DOS
+    // secciones (Gestión del Líder y Consulta del evaluador).
+    expect(consola).toContain('fi fi-rr-model-cube-space')
+    expect((consola.match(/fi-rr-model-cube-space/g) ?? []).length).toBe(2)
     // Para el evaluador, una sección de sólo consulta: «Gestión» diría lo
     // contrario de lo que la pantalla le permite hacer.
     expect(consola).toContain("seccion: 'Consulta'")

@@ -1,7 +1,8 @@
 import { Suspense } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
-import { LayoutDashboard, List, LogOut } from 'lucide-react'
+import { LayoutDashboard, List, LogOut, Users } from 'lucide-react'
 import { Badge, Button, cn } from '../../components/ui'
+import { useAuth } from '../../context/AuthContext'
 import { SesionGastoTrackCtx, useSesionGastoTrack } from './sesionGastoTrack'
 
 /**
@@ -16,13 +17,25 @@ import { SesionGastoTrackCtx, useSesionGastoTrack } from './sesionGastoTrack'
  * barra, los accesos son ICONOS y el activo DESPLIEGA su texto a la
  * derecha con una transición. El contenido corre a ANCHO COMPLETO.
  */
-const SECCIONES = [
+/** Registro y Dashboard: para todo el que entre con cuenta de GastoTrack. */
+const SECCIONES_BASE = [
   { to: '/gastotrack/app', label: 'Registro', icon: List, fin: true },
   { to: '/gastotrack/dashboard', label: 'Dashboard', icon: LayoutDashboard, fin: false },
 ]
 
 export function GastoTrackLayout() {
   const { sesion, verificando, expirar, salir } = useSesionGastoTrack()
+  const { profile } = useAuth()
+
+  // USUARIOS se suma SÓLO para el LÍDER de EvaLuxor: administrar las
+  // cuentas de GastoTrack es SUYO — las RPC lo exigen por servidor
+  // (`es_lider()`)—, no del ADMIN del mini-app, que ni siquiera ve la
+  // pestaña. `profile` viene de la sesión de EvaLuxor, que es donde
+  // está el rol; la de GastoTrack sólo tiene ADMIN/COORTH.
+  const secciones =
+    profile?.rol === 'LIDER'
+      ? [...SECCIONES_BASE, { to: '/gastotrack/usuarios', label: 'Usuarios', icon: Users, fin: false }]
+      : SECCIONES_BASE
 
   // La sesión todavía se está validando: pantalla de espera (una sola vez,
   // al entrar al mini-app).
@@ -51,7 +64,7 @@ export function GastoTrackLayout() {
                 texto a la derecha con transición de ancho y opacidad — la
                 pestaña abierta se despliega y la cerrada se pliega. */}
             <nav className="ml-2 flex shrink-0 items-center border-l border-slate-200 pl-3">
-              {SECCIONES.map(({ to, label, icon: Icono, fin }) => (
+              {secciones.map(({ to, label, icon: Icono, fin }) => (
                 <NavLink
                   key={to}
                   end={fin}

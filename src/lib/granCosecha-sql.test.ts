@@ -975,10 +975,20 @@ describe('gran-cosecha.sql · los candidatos sin cuenta', () => {
       // También por cédula, como la escribe la gente.
       expect(await buscar('V-1234')).toHaveLength(1)
 
-      // Sólo lo mínimo para el picker: ni el resto de `datos` (sueldos,
-      // fechas, cargo) ni basura.
+      // VARIAS PALABRAS: «maria perez» tiene que encontrar a «Maria
+      // Perez» aunque el nombre y el apellido estén en CAMPOS DISTINTOS
+      // —ninguna de las condiciones de un solo campo lo alcanza, porque
+      // cada una mira el texto entero dentro de un campo.
+      expect(await buscar('maria perez')).toHaveLength(1)
+      // Y una palabra que no está en la persona no la hace aparecer: las
+      // DOS tienen que caer en la misma fila.
+      expect(await buscar('maria gomez')).toHaveLength(0)
+
+      // Sólo lo mínimo para el picker: el resto de `datos` (sueldos,
+      // fechas) ni basura. El CARGO (`role_name`) SÍ baja, para que el
+      // formulario de Legales lo cargue solo al elegir a la persona.
       expect(Object.keys(porApellido[0]).sort()).toEqual(
-        ['active', 'estado', 'estado_display', 'is_active', 'lastname', 'name',
+        ['active', 'cargo', 'estado', 'estado_display', 'is_active', 'lastname', 'name',
          'nacionalidad', 'status', 'status_display', 'sucursal', 'dni'].sort()
       )
 

@@ -10,9 +10,13 @@ import { supabase } from '../supabase'
  *
  * El selector de trabajadores va contra la RPC `listar_trabajadores_equipo`
  * (la misma que el picker de Gran Cosecha y la inspección de vehículo): busca
- * por nombre, apellido, sucursal o cédula en la nómina espejo y baja lo
- * mínimo. Esa RPC NO trae el cargo a propósito, así que el cargo del
- * trabajador al momento del caso se escribe a mano.
+ * por nombre, apellido, sucursal o cédula en la nómina espejo —aceptando
+ * VARIAS PALABRAS, para que «maria perez» encuentre a «María Eugenia Pérez
+ * González»— y baja lo mínimo, **con el cargo** (`role_name`) para que el
+ * formulario lo cargue solo al elegir a la persona.
+ *
+ * El campo sigue siendo EDITABLE: el cargo de la nómina es el de HOY y el
+ * caso puede ser de hace dos años.
  *
  * Las fechas viajan como `YYYY-MM-DD` (lo que entiende un `<input type="date">`
  * y lo que devuelve Postgres de una columna `date`), y los CÁLCULOS de días
@@ -35,6 +39,8 @@ export type TipoCasoLegal =
 export interface CasoLegal {
   /** 'LEG-1' (primary key). */
   codigo: string
+  /** El número de expediente EXTERNO (juzgado/despacho); vacío si no tiene. */
+  expediente: string
   trabajadorNacionalidad: string
   trabajadorDni: number
   trabajadorNombre: string
@@ -60,6 +66,8 @@ export interface CasoLegal {
 export interface CasoLegalDatos {
   /** Presente = editar el caso con ese código. */
   codigo?: string
+  /** El número de expediente externo; vacío si el caso no tiene. */
+  expediente: string
   trabajadorNacionalidad: string
   trabajadorDni: number
   trabajadorNombre: string
@@ -81,6 +89,8 @@ export interface TrabajadorOpcion {
   dni: number
   nombre: string
   sucursal: string | null
+  /** El cargo ACTUAL en la nómina (`role_name`); vacío si la API no lo trae. */
+  cargo: string
 }
 
 export const TIPOS_CASO_LEGAL: TipoCasoLegal[] = [
@@ -175,11 +185,86 @@ export function resumenDeCasos(casos: CasoLegal[], hoy: string): ResumenCasos {
   return r
 }
 
+/* --- EL DASHBOARD Y EL CALENDARIO ----------------------------------------
+   Los MISMOS casos de la lista, REAGRUPADOS para las dos vistas nuevas:
+   no se guarda nada distinto, todo se deriva de la tabla que ya existe
+   (por eso no hay RPC ni SQL nuevo). Los cálculos son puros y están
+   probados en `legales.test.ts`. */
+
+/** Los casos por TIPO, de mayor a menor — la dona del dashboard. */
+export function casosPorTipo(casos: CasoLegal[]): { tipo: TipoCasoLegal; cantidad: number }[] {
+  const mapa = new Map<TipoCasoLegal, number>()
+  for (const c of casos) mapa.set(c.tipo, (mapa.get(c.tipo) ?? 0) + 1)
+  return [...mapa.entries()]
+    .map(([tipo, cantidad]) => ({ tipo, cantidad }))
+    .sort((a, b) => b.cantidad - a.cantidad || a.tipo.localeCompare(b.tipo))
+}
+
+/**
+ * Los casos iniciados en cada MES (`YYYY-MM`), del MÁS RECIENTE al más
+ * viejo: las barras del dashboard (la pantalla lo da vuelta para que el
+ * eje X lea de izquierda a derecha).
+ */
+export function casosPorMes(casos: CasoLegal[]): { mes: string; cantidad: number }[] {
+  const mapa = new Map<string, number>()
+  for (const c of casos) {
+    const mes = c.fechaInicio.slice(0, 7)
+    if (!/^\d{4}-\d{2}$/.test(mes)) continue
+    mapa.set(mes, (mapa.get(mes) ?? 0) + 1)
+  }
+  return [...mapa.entries()]
+    .map(([mes, cantidad]) => ({ mes, cantidad }))
+    .sort((a, b) => b.mes.localeCompare(a.mes))
+}
+
+/**
+ * Las audiencias en orden de MARCHA, que es como se miran: primero las
+ * VENCIDAS (de la más vieja a la más nueva — éas hay que mover) y después
+ * las futuras (de la más cercana a la más lejana).
+ *
+ * Los casos CERRADOS quedan afuera: ya no tienen próximo paso que seguir
+ * (la misma regla que usa `resumenDeCasos` para contarlas).
+ */
+export function audienciasOrdenadas(casos: CasoLegal[], hoy: string): CasoLegal[] {
+  const conFecha = casos.filter((c) => c.estado !== 'Cerrado' && !!c.proximaAudiencia)
+  const cmp = (a: CasoLegal, b: CasoLegal) =>
+    (a.proximaAudiencia ?? '').localeCompare(b.proximaAudiencia ?? '')
+  const vencidas = conFecha.filter((c) => (c.proximaAudiencia ?? '') < hoy)
+  const futuras = conFecha.filter((c) => (c.proximaAudiencia ?? '') >= hoy)
+  return [...vencidas.sort(cmp), ...futuras.sort(cmp)]
+}
+
+/**
+ * Las audiencias de UN mes (`mes` 0-11, como `Date#getMonth`) agrupadas
+ * por día `YYYY-MM-DD`: el mapa que pinta la grilla del calendario. Las
+ * filas de cada día quedan ordenadas por trabajador.
+ */
+export function audienciasPorDia(
+  casos: CasoLegal[],
+  anio: number,
+  mes: number
+): Map<string, CasoLegal[]> {
+  const prefijo = `${anio}-${String(mes + 1).padStart(2, '0')}-`
+  const mapa = new Map<string, CasoLegal[]>()
+  for (const c of casos) {
+    if (c.estado === 'Cerrado' || !c.proximaAudiencia) continue
+    if (!c.proximaAudiencia.startsWith(prefijo)) continue
+    const lista = mapa.get(c.proximaAudiencia) ?? []
+    lista.push(c)
+    mapa.set(c.proximaAudiencia, lista)
+  }
+  for (const lista of mapa.values()) {
+    lista.sort((a, b) => a.trabajadorNombre.localeCompare(b.trabajadorNombre))
+  }
+  return mapa
+}
+
 const COLS =
-  'codigo, trabajador_nacionalidad, trabajador_dni, trabajador_nombre, sucursal_nombre, cargo, tipo, estado, fecha_inicio, proxima_audiencia, abogado, entidad, descripcion, resultado, created_at, updated_at'
+  'codigo, expediente, trabajador_nacionalidad, trabajador_dni, trabajador_nombre, sucursal_nombre, cargo, tipo, estado, fecha_inicio, proxima_audiencia, abogado, entidad, descripcion, resultado, created_at, updated_at'
 
 type FilaCaso = {
   codigo: string
+  expediente: string
   trabajador_nacionalidad: string
   trabajador_dni: number
   trabajador_nombre: string
@@ -200,6 +285,7 @@ type FilaCaso = {
 function aCaso(f: FilaCaso): CasoLegal {
   return {
     codigo: f.codigo,
+    expediente: f.expediente,
     trabajadorNacionalidad: f.trabajador_nacionalidad,
     trabajadorDni: f.trabajador_dni,
     trabajadorNombre: f.trabajador_nombre,
@@ -230,6 +316,34 @@ export async function listarCasosLegales(): Promise<CasoLegal[]> {
 }
 
 /**
+ * Lo que la lista manda para tocar UNA cosa de un caso ya cargado: la
+ * FICHA ENTERA con el cambio encima. Es el mismo camino que «Editar»
+ * (`guardarCasoLegales` con `codigo`), así que corre la MISMA validación
+ * que hace la base —incluida la de cerrar con resultado— y no se abre una
+ * segunda puerta de escritura para el selector de la fila.
+ */
+export function datosParaEditar(caso: CasoLegal, cambio: Partial<CasoLegalDatos> = {}): CasoLegalDatos {
+  return {
+    codigo: caso.codigo,
+    expediente: caso.expediente,
+    trabajadorNacionalidad: caso.trabajadorNacionalidad,
+    trabajadorDni: caso.trabajadorDni,
+    trabajadorNombre: caso.trabajadorNombre,
+    sucursalNombre: caso.sucursalNombre,
+    cargo: caso.cargo,
+    tipo: caso.tipo,
+    estado: caso.estado,
+    fechaInicio: caso.fechaInicio,
+    proximaAudiencia: caso.proximaAudiencia,
+    abogado: caso.abogado,
+    entidad: caso.entidad,
+    descripcion: caso.descripcion,
+    resultado: caso.resultado,
+    ...cambio
+  }
+}
+
+/**
  * Crea o edita. La validación es la MISMA que hace la base (`errorDeCaso`)
  * y el sello de `updated_at` lo pone el trigger `legales_sella`.
  */
@@ -237,6 +351,7 @@ export async function guardarCasoLegales(datos: CasoLegalDatos): Promise<void> {
   const invalido = errorDeCaso(datos)
   if (invalido) throw new Error(invalido)
   const fila = {
+    expediente: datos.expediente.trim(),
     trabajador_nacionalidad: datos.trabajadorNacionalidad,
     trabajador_dni: datos.trabajadorDni,
     trabajador_nombre: datos.trabajadorNombre.trim(),
@@ -264,6 +379,51 @@ export async function guardarCasoLegales(datos: CasoLegalDatos): Promise<void> {
 }
 
 /**
+ * ELIMINA un caso para siempre.
+ *
+ * Cada pieza se borra a su manera, y ése es el punto:
+ *
+ *  - La BITÁCORA se va sola: `legales_nota.codigo_caso … on delete cascade`
+ *    (ya probado en `legales-sql.test`).
+ *  - Los DOCUMENTOS no: Storage no sabe nada de la base, así que la carpeta
+ *    `LEG-…/` se vacía a mano DESPUÉS de borrar la fila.
+ *  - El `delete` lleva `select('codigo')` por la razón de siempre: RLS que
+ *    no deja borrar NO da error, devuelve CERO filas, y sin ese select el
+ *    aviso mentiría («eliminado» cuando no se tocó nada).
+ *
+ * Lo permite la RLS `for all` (`puede_legales()`), la MISMA que creó el
+ * caso: quien lo edita, lo borra.
+ */
+export async function borrarCasoLegales(codigo: string): Promise<void> {
+  const { data, error } = await supabase
+    .from('legales_caso')
+    .delete()
+    .eq('codigo', codigo)
+    .select('codigo')
+  if (error) throw error
+  if (!data?.length) {
+    throw new Error(
+      'No se pudo eliminar el caso: o este caso no te corresponde borrarlo, o todavía no existe la política de borrado en la base.'
+    )
+  }
+
+  // Los adjuntos van DESPUÉS y su fallo no deshace nada: la fila ya no
+  // está, y una carpeta huérfana no la ve nadie (la lista sólo se abre
+  // desde la fila del caso). Mismo criterio que en Gran Cosecha.
+  try {
+    const lista = await supabase.storage.from('legales').list(codigo, {
+      sortBy: { column: 'created_at', order: 'desc' }
+    })
+    const rutas = (lista.data ?? [])
+      .filter((f) => f.id) // con `id` = archivo; sin él = subcarpeta (no hay)
+      .map((f) => `${codigo}/${f.name}`)
+    if (rutas.length) await supabase.storage.from('legales').remove(rutas)
+  } catch {
+    // El caso YA se borró: no se deshace el borrado por un adjunto.
+  }
+}
+
+/**
  * El selector de trabajadores: la RPC de la nómina (busca desde el primer
  * carácter, con límite del lado del servidor). El texto vacío no manda nada
  * — así el picker pide escribir antes de buscar, en vez de tirar la nómina
@@ -280,12 +440,14 @@ export async function buscarTrabajadoresLegales(texto: string): Promise<Trabajad
     name: string | null
     lastname: string | null
     sucursal: string | null
+    cargo: string | null
   }[]
   return filas.map((f) => ({
     nacionalidad: f.nacionalidad,
     dni: f.dni,
     nombre: [f.name, f.lastname].filter(Boolean).join(' ').trim() || String(f.dni),
-    sucursal: f.sucursal
+    sucursal: f.sucursal,
+    cargo: f.cargo ?? ''
   }))
 }
 

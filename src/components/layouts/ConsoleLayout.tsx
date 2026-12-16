@@ -111,8 +111,12 @@ const enlaces: SeccionMenu[] = [
   // del módulo —el mismo par que los bonos, porque la casa de los casos
   // legales es RRHH— con la misma cerradura en la ruta (`RequireRol`) y en
   // la RLS (`puede_legales()`), y la vista se puede vetar por persona.
+  // La lista lleva `end` porque sus DOS hermanas cuelgan debajo: sin él,
+  // pararse en el dashboard iluminaría también «Casos legales».
   { seccion: 'Legales', items: [
-    { to: '/legales', label: 'Casos legales', icon: <FaScaleBalanced className="h-5 w-5" />, roles: ['LIDER', 'GERENTE_TH'] }
+    { to: '/legales', label: 'Casos legales', end: true, icon: <FaScaleBalanced className="h-5 w-5" />, roles: ['LIDER', 'GERENTE_TH'] },
+    { to: '/legales/dashboard', label: 'Dashboard', icon: <Gauge className="h-5 w-5" />, roles: ['LIDER', 'GERENTE_TH'] },
+    { to: '/legales/calendario', label: 'Calendario', icon: <i className="fi fi-br-calendar-check text-lg leading-none" aria-hidden="true" />, roles: ['LIDER', 'GERENTE_TH'] }
   ] }
 ]
 
@@ -174,10 +178,6 @@ const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
     subtitulo: 'Corte mensual de indicadores por departamento para el pago del bono'
   },
   '/config/usuarios': { titulo: 'Usuarios', subtitulo: 'Gestión de roles y accesos' },
-  '/config/gastotrack': {
-    titulo: 'GastoTrack · Usuarios',
-    subtitulo: 'Cuentas con acceso propio al registro de gastos por departamento'
-  },
   '/config/unidades': { titulo: 'Unidades', subtitulo: 'Registro de sucursales y departamentos' },
   '/config/modulos': { titulo: 'Módulos', subtitulo: 'Configuración y explicación de cada módulo' },
   '/config/bonos': { titulo: 'Bonos por desempeño', subtitulo: 'Cargos que gozan de bono y pago de los mismos' },
@@ -235,6 +235,14 @@ const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
   '/legales': {
     titulo: 'Legales',
     subtitulo: 'Casos legales de la empresa con sus trabajadores'
+  },
+  '/legales/dashboard': {
+    titulo: 'Dashboard de Legales',
+    subtitulo: 'Contadores, reparto por tipo y estado de las audiencias'
+  },
+  '/legales/calendario': {
+    titulo: 'Calendario de audiencias',
+    subtitulo: 'Las próximas audiencias de cada caso, día por día'
   }
 }
 
@@ -280,13 +288,12 @@ function ConsoleLayoutInterna() {
       seccion: 'Gestión',
       items: [
         { to: '/config/unidades', label: 'Unidades', icon: <FaStore className="h-5 w-5" /> },
-        { to: '/config/modulos', label: 'Módulos', icon: <FaFolderOpen className="h-5 w-5" /> },
+        { to: '/config/modulos', label: 'Módulos', icon: <i className="fi fi-rr-model-cube-space text-lg leading-none" aria-hidden="true" /> },
         { to: '/config/usuarios', label: 'Usuarios', icon: <FaUsers className="h-5 w-5" /> },
-        // GASTOTRACK: las CUENTAS del registro de gastos con login propio.
-        // Sólo el Líder las administra (`SoloLider` en la ruta y
-        // `es_lider()` en la RLS); el registro en sí se abre en
-        // /gastotrack con SU login, al margen de la consola.
-        { to: '/config/gastotrack', label: 'GastoTrack', icon: <FaWallet className="h-5 w-5" />, soloLider: true },
+        // GASTOTRACK: las CUENTAS del registro de gastos con login propio
+        // ya NO se administran desde acá — la pantalla se mudó al mini-app
+        // (`/gastotrack/usuarios`), con su pestaña sólo para el Líder.
+        // El registro en sí sigue abriéndose en /gastotrack con SU login.
         // El menú público de las sucursales: el Líder lo edita desde
         // cualquier tienda y es el ÚNICO que escribe (RLS
         // `menu_productos_gestion`); el Gerente de Sucursal lo mira.
@@ -335,7 +342,7 @@ function ConsoleLayoutInterna() {
     {
       seccion: 'Consulta',
       items: [
-        { to: '/config/modulos', label: 'Módulos', icon: <FaFolderOpen className="h-5 w-5" /> }
+        { to: '/config/modulos', label: 'Módulos', icon: <i className="fi fi-rr-model-cube-space text-lg leading-none" aria-hidden="true" /> }
       ]
     }
   ] : profile && profile.rol === 'GERENTE_S' ? [
@@ -390,6 +397,32 @@ function ConsoleLayoutInterna() {
   const secciones: SeccionMenu[] = [...seccionesDe(profile?.rol), ...config, ...seccionItems]
     .map((s) => ({ ...s, items: s.items.filter((i) => !estaVetado(i.to)) }))
     .filter((s) => s.items.length > 0)
+
+  // LAS HABILITADAS POR EXCEPCIÓN.
+  //
+  // Hasta acá la excepción sólo podía QUITAR: `seccionesDe` filtra por rol
+  // ANTES (un Desarrollador queda sólo con Métricas Dev, un Juez sólo con
+  // Gran Cosecha…) y `estaVetado` devuelve `false` únicamente ante un «No»
+  // explícito. Un «Sí» del editor de accesos quedaba SIN EFECTO en el menú
+  // —aunque la ruta (`RequireRol`) y la RLS (`puede_ver_vista`) sí lo
+  // respetaban—: el enlace no se pintaba y había que llegar por URL.
+  //
+  // Este pase lo SUMA, con el mismo coalesce que la base y la guarda. Van
+  // agrupados por SECCION para que no salga dos veces el mismo título
+  // (p. ej. «Resultados» que el rol ya tiene, con el «Cierre de KPI» que
+  // le habilitaron aparte).
+  for (const s of enlaces) {
+    for (const i of s.items) {
+      if (accesos[vistaDeRuta(i.to)] !== true) continue
+      const yaEsta = secciones.some(
+        (x) => x.seccion === s.seccion && x.items.some((y) => y.to === i.to)
+      )
+      if (yaEsta) continue
+      const grupo = secciones.find((x) => x.seccion === s.seccion)
+      if (grupo) grupo.items.push(i)
+      else secciones.push({ ...s, items: [i] })
+    }
+  }
 
   // Submenú desplegable de cada sección que lo pide (`submenu`), por nombre
   // de sección. Vacío = decidir con la ruta: si el menú está parado en una

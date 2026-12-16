@@ -98,6 +98,23 @@ describe('accesos · dónde se aplica', () => {
     expect(consola).toContain('.filter((s) => s.items.length > 0)')
   })
 
+  it('«Sí» SUMA el enlace, no sólo «No» lo quita', () => {
+    // El editor de accesos promete que lo que se cambia acá MANDA EN EL
+    // MENÚ. Hasta ahora la excepción sólo podía VETAR: `seccionesDe`
+    // filtraba por rol ANTES (un Desarrollador queda sólo con Métricas
+    // Dev, un Juez sólo con Gran Cosecha) y un «Sí» sobre una sección que
+    // el rol no daba quedaba sin pintar — aunque la ruta (`RequireRol`) y
+    // la RLS (`puede_ver_vista`) sí lo respetaran, así que el enlace se
+    // abría sólo por URL.
+    expect(consola).toContain('if (accesos[vistaDeRuta(i.to)] !== true) continue')
+    // Y va agrupado por SECCION: si el rol ya tiene «Resultados» y le
+    // habilitan «Cierre de KPI», no puede salir dos veces el título.
+    expect(consola).toContain('const grupo = secciones.find((x) => x.seccion === s.seccion)')
+    expect(consola).toContain('secciones.push({ ...s, items: [i] })')
+    // Ningún enlace se pinta DOS veces.
+    expect(consola).toContain('const yaEsta = secciones.some(')
+  })
+
   it('la ruta se cierra en el layout, que es por donde pasan TODAS', () => {
     expect(consola).toContain('const vistaVetada = accesos[vistaDeRuta(pathname)] === false')
     expect(consola).toContain('<Navigate to={accesos[vistaDeRuta(casa)] === false ? \'/perfil\' : casa} replace />')
