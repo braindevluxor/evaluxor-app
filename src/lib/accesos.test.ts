@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { accesoDe, vistaDeRuta, VISTAS_MENU } from './data/accesos'
+import { puedeConfigurar } from './roles'
 
 function fuente(rel: string): string {
   return readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8')
@@ -107,12 +108,42 @@ describe('accesos · dónde se aplica', () => {
     // la RLS (`puede_ver_vista`) sí lo respetaran, así que el enlace se
     // abría sólo por URL.
     expect(consola).toContain('if (accesos[vistaDeRuta(i.to)] !== true) continue')
+    // El catálogo es `enlaces` MÁS las ramas del Líder: así también
+    // cuelga lo que sólo pinta `config` —`gestion`, `compensacion` y
+    // `menu_sucursal`, que es la que se le habilitó a dev1— sin escribir
+    // los ítems dos veces (los tests cuentan cada `to:`).
+    expect(consola).toContain('[...enlaces, ...ramasGestion]')
+    expect(consola).toContain('const ramasGestion: SeccionMenu[] = [')
     // Y va agrupado por SECCION: si el rol ya tiene «Resultados» y le
     // habilitan «Cierre de KPI», no puede salir dos veces el título.
     expect(consola).toContain('const grupo = secciones.find((x) => x.seccion === s.seccion)')
     expect(consola).toContain('secciones.push({ ...s, items: [i] })')
-    // Ningún enlace se pinta DOS veces.
-    expect(consola).toContain('const yaEsta = secciones.some(')
+    // Ningún enlace se pinta DOS veces en NINGUNA sección («Módulos»
+    // vive en «Consulta» y en «Gestión»: habilitar `gestion` no lo
+    // puede duplicar).
+    expect(
+      consola
+    ).toContain('if (secciones.some((x) => x.items.some((y) => y.to === i.to))) continue')
+  })
+
+  it('el caso dev1: un Desarrollador con «Sí» en menu_sucursal ve el enlace', () => {
+    // `config` sólo se arma para el LÍDER (`puedeConfigurar`), así que
+    // para un Desarrollador queda VACÍO: si el catálogo del pase no
+    // incluyera las ramas del Líder, el «Sí» no tendría dónde colgar el
+    // ítem —que era exactamente lo que le pasaba a dev1.
+    expect(puedeConfigurar('DEVELOPER')).toBe(false)
+    expect(vistaDeRuta('/menu-editor')).toBe('menu_sucursal')
+    expect(consola).toContain('[...enlaces, ...ramasGestion]')
+    expect(consola).toContain('const ramasGestion: SeccionMenu[] = [')
+    expect(consola).toContain("to: '/menu-editor'")
+
+    // Las TRES capas se responden igual con la excepción puesta: el menú
+    // (arriba), la ruta (`RequireRol` acepta `excepcion === true`) y la
+    // RLS —`es_encargado_menu` envuelve `puede_ver_vista('menu_sucursal')`.
+    const guards = fuente('../components/guards.tsx')
+    expect(guards).toContain('excepcion === true || (excepcion === undefined && porRol)')
+    const sql = fuente('../../supabase/schema.sql')
+    expect(sql).toContain("select public.puede_ver_vista('menu_sucursal', public.es_lider() or exists (")
   })
 
   it('la ruta se cierra en el layout, que es por donde pasan TODAS', () => {

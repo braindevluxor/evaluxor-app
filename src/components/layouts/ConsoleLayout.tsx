@@ -283,7 +283,12 @@ function ConsoleLayoutInterna() {
   const [colapsado, setColapsado] = useState<boolean>(() => localStorage.getItem('evaluxor:menu_lateral_cerrado') !== '0')
   const [tip, setTip] = useState<{ label: string; top: number } | null>(null)
 
-  const config: SeccionMenu[] = puedeConfigurar(profile?.rol ?? 'SIN_ROL') && profile ? [
+  // Las DOS secciones del Líder, sacadas UNA sola vez: `config` las pinta
+  // para quien pueda configurar, y el pase de excepciones de más abajo
+  // las usa como CATÁLOGO para colgar el «Sí» del editor sin duplicar
+  // ítems —los tests cuentan cada `to:` del archivo, así que no pueden
+  // estar escritas dos veces.
+  const ramasGestion: SeccionMenu[] = [
     {
       seccion: 'Gestión',
       items: [
@@ -321,7 +326,11 @@ function ConsoleLayoutInterna() {
       // leyendo el bloque de Compensación).
       submenu: { label: 'Compensación', icon: <FaWallet className="h-5 w-5" /> }
     }
-  ] : profile && profile.rol === 'GERENTE_TH' ? [
+  ]
+
+  const config: SeccionMenu[] = puedeConfigurar(profile?.rol ?? 'SIN_ROL') && profile
+    ? ramasGestion
+    : profile && profile.rol === 'GERENTE_TH' ? [
     // El Gerente de Talento Humano no configura evaluaciones —por eso no ve
     // «Gestión» completa— pero su área es la dueña de los bonos: su menú es
     // ese módulo y nada más.
@@ -407,17 +416,17 @@ function ConsoleLayoutInterna() {
   // —aunque la ruta (`RequireRol`) y la RLS (`puede_ver_vista`) sí lo
   // respetaban—: el enlace no se pintaba y había que llegar por URL.
   //
-  // Este pase lo SUMA, con el mismo coalesce que la base y la guarda. Van
-  // agrupados por SECCION para que no salga dos veces el mismo título
-  // (p. ej. «Resultados» que el rol ya tiene, con el «Cierre de KPI» que
-  // le habilitaron aparte).
-  for (const s of enlaces) {
+  // El CATÁLOGO es `enlaces` MÁS las dos ramas del Líder (`ramasGestion`),
+  // así el «Sí» también cuelga lo que sólo pinta `config` —`gestion`,
+  // `compensacion` y `menu_sucursal`, que es la que se le habilitó a
+  // dev1— sin tener que escribir los ítems dos veces.
+  for (const s of [...enlaces, ...ramasGestion]) {
     for (const i of s.items) {
       if (accesos[vistaDeRuta(i.to)] !== true) continue
-      const yaEsta = secciones.some(
-        (x) => x.seccion === s.seccion && x.items.some((y) => y.to === i.to)
-      )
-      if (yaEsta) continue
+      // Un enlace NO puede repetirse en NINGUNA sección: «Módulos» vive
+      // en «Consulta» (Evaluador) y también en «Gestión», y habilitar
+      // `gestion` no lo puede pintar dos veces.
+      if (secciones.some((x) => x.items.some((y) => y.to === i.to))) continue
       const grupo = secciones.find((x) => x.seccion === s.seccion)
       if (grupo) grupo.items.push(i)
       else secciones.push({ ...s, items: [i] })

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowDown, ArrowUp, Download, ExternalLink, FileSpreadsheet, Plus, Search, Trash2, Upload } from 'lucide-react'
 import { avisar } from '../lib/aviso'
 import { useAuth } from '../context/AuthContext'
+import { accesoDe } from '../lib/data/accesos'
 import {
   agregarProducto,
   cargarMenu,
@@ -59,13 +60,27 @@ function contar(n: number, uno: string, varios: string): string {
  * controles para que no haya un botón que falle.
  */
 export function MenuEditorPage() {
-  const { profile } = useAuth()
+  const { profile, accesos } = useAuth()
   const esLider = profile?.rol === 'LIDER'
   /** El analista de costos: entra a MIRAR cualquier tienda, en sólo lectura. */
   const esAnalista = profile?.rol === 'ANALITICS_COST'
   /** El Gerente de Sucursal sólo mira: no agrega, no edita, no borra. */
   const soloLectura = !esLider
   const sucursalPropia = profile?.rol === 'GERENTE_S' ? (profile.sucursal_id ?? null) : null
+  /**
+   * Quién LLEGA POR EXCEPCIÓN: el Líder le habilitó «Menú de la sucursal»
+   * en Usuarios aunque su rol no lo dé (un Desarrollador, un Evaluador…).
+   *
+   * La RLS ya lo deja LEER cualquier tienda —`es_encargado_menu` envuelve
+   * `puede_ver_vista('menu_sucursal')`, que con la excepción puesta da
+   * true sin mirar el rol—, así que no depende de una sucursal propia:
+   * elige en la barra como el Líder y el analista. ESCRIBIR sigue siendo
+   * sólo del Líder (`menu_productos_gestion`), así que entra en sólo
+   * lectura, igual que el Gerente.
+   */
+  const porExcepcion = accesoDe(accesos, 'menu_sucursal', false)
+  /** ¿Elige la tienda en la barra, o se para en la suya? */
+  const puedeElegir = esLider || esAnalista || porExcepcion
 
   const [sucursales, setSucursales] = useState<SucursalMenu[] | null>(null)
   const [sucursalId, setSucursalId] = useState<string | null>(sucursalPropia)
@@ -107,13 +122,13 @@ export function MenuEditorPage() {
         const lista = await sucursalesActivas()
         if (!vivo) return
         setSucursales(lista)
-        setSucursalId(
-          (actual) =>
-            actual ??
-            (esLider || esAnalista
-              ? (lista[0]?.id ?? null)
-              : (lista.find((s) => s.id === sucursalPropia)?.id ?? null))
-        )
+        // Quien tiene tienda propia se para en la suya; quien ELIGE (Líder,
+        // analista o el que llegó por excepción) arranca en la primera.
+        setSucursalId((actual) => {
+          if (actual) return actual
+          if (sucursalPropia) return lista.find((s) => s.id === sucursalPropia)?.id ?? null
+          return puedeElegir ? (lista[0]?.id ?? null) : null
+        })
       } catch (e) {
         if (!vivo) return
         setSucursales([])
@@ -123,7 +138,7 @@ export function MenuEditorPage() {
     return () => {
       vivo = false
     }
-  }, [esLider, esAnalista, sucursalPropia])
+  }, [sucursalPropia, puedeElegir])
 
   // El menú de la sucursal elegida.
   useEffect(() => {
@@ -371,10 +386,11 @@ export function MenuEditorPage() {
     )
   }
 
-  // Un Gerente de Sucursal sin sucursal en el perfil no tiene dónde pararse.
-  // El analista pasa igual: él ELIGE la tienda (como el Líder), no depende
-  // de una propia.
-  if (!esLider && !esAnalista && !sucursalPropia) {
+  // Un Gerente de Sucursal sin sucursal en el perfil no tiene dónde
+  // pararse. Quien ELIGE la tienda pasa igual —Líder, analista y el que
+  // llegó con la sección habilitada por excepción—: no dependen de una
+  // propia, la RLS les deja leer cualquier tienda.
+  if (!puedeElegir && !sucursalPropia) {
     return (
       <div className="mx-auto max-w-3xl rounded-2xl border border-slate-200 bg-white p-8 text-center">
         <p className="text-sm font-bold text-slate-700">
@@ -394,7 +410,7 @@ export function MenuEditorPage() {
             Líder cambia de tienda sin bajar de la pantalla, y el encargado
             ve la suya como etiqueta —no la puede cambiar—. El porqué está
             en el `title`, que era el hint del campo viejo. */}
-        {esLider || esAnalista ? (
+        {puedeElegir ? (
           <select
             value={sucursalId ?? ''}
             onChange={(e) => {
@@ -406,7 +422,7 @@ export function MenuEditorPage() {
             // renglones van a la sucursal con la que arrancó.
             disabled={importando}
             aria-label="Sucursal de la carta"
-            title="El encargado siempre ve la suya; el Líder elige cuál editar y el analista de costos cuál mirar."
+            title="El encargado siempre ve la suya; el Líder elige cuál editar, y el analista y quien llegó habilitado, cuál mirar."
             className="h-[34px] max-w-[7rem] cursor-pointer rounded-full border border-primary-200 bg-primary-50 px-2.5 text-xs font-semibold text-primary-700 focus:border-[#dc2626] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:max-w-[13rem] sm:px-3"
           >
             {sucursales.map((s) => (

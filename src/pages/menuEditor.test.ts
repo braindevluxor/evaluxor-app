@@ -69,6 +69,21 @@ describe('editor del menú · la pantalla', () => {
     expect(pagina).toContain('shop ID) configurado')
   })
 
+  it('quien llegó con «Menú de la sucursal» habilitado elige tienda, sin tener una propia', () => {
+    // La RLS (`es_encargado_menu` envuelve `puede_ver_vista('menu_sucursal')`)
+    // le deja LEER cualquier tienda a quien tiene la excepción, así que la
+    // pantalla no puede frenarlo por no tener sucursal en el perfil: elige
+    // en la barra como el Líder y el analista. Pasaba con un Desarrollador
+    // al que el Líder habilitó la sección: llegaba hasta acá y se topaba
+    // con «Tu perfil no tiene una sucursal asignada».
+    expect(pagina).toContain("accesoDe(accesos, 'menu_sucursal', false)")
+    expect(pagina).toContain('const puedeElegir = esLider || esAnalista || porExcepcion')
+    expect(pagina).toContain('if (!puedeElegir && !sucursalPropia)')
+    expect(pagina).toContain('{puedeElegir ? (')
+    // Y sigue en SÓLO LECTURA: escribir en la carta es sólo del Líder.
+    expect(pagina).toContain('const soloLectura = !esLider')
+  })
+
   it('el Gerente de Sucursal entra en SÓLO LECTURA', () => {
     // La pantalla sabe quién es: el que no es Líder no altera nada.
     expect(pagina).toContain('const soloLectura = !esLider')
