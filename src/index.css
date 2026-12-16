@@ -122,6 +122,19 @@
   font-family: 'Poppins', ui-sans-serif, system-ui, sans-serif;
 }
 
+/* Retícula de cruces de public/fondo.svg — la MISMA de la landing de
+   Cosecha (`gran-cosecha.html`, clase `.textura-cruces`), pintada SOBRE
+   el navy de la carta. Va con `fixed` como allá: la trama se queda quieta
+   mientras la página scrollea. Se aplica como capa absoluta propia, NO
+   como background del contenedor, para que el degradado no la tape. */
+.textura-cruces {
+  background-image: url('/fondo.svg');
+  background-size: cover;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+  background-position: center;
+}
+
 /* --- Archivo: la tipografía de la landing pública Gran Cosecha (/concurso) --
    Familia medida sobre el comp aprobado (font-match la eligió por huella:
    Archivo 900 para el display, 96px de tamaño para la altura de mayúscula

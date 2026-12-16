@@ -13,6 +13,7 @@ function fuente(rel: string): string {
 const pagina = fuente('./MenuPublico.tsx')
 const app = fuente('../../App.tsx')
 const datos = fuente('../../lib/data/menuSucursal.ts')
+const css = fuente('../../index.css')
 
 describe('menú público · la ruta', () => {
   it('está fuera de RequireAuth: es el QR que escanea el cliente', () => {
@@ -42,8 +43,10 @@ describe('menú público · la pantalla', () => {
 
   it('usa la identidad corporativa de Supermercados Luxor', () => {
     expect(pagina).toContain('/supermercados-luxor.png')
-    // Navy, amarillo y rojo de la marca.
-    expect(pagina).toContain('#222E5B')
+    // Navy, amarillo y rojo de la marca. El navy NO es el de la
+    // referencia (#222E5B) sino el de la landing de Cosecha
+    // (`luxor-navy`), que pidió el usuario para la carta.
+    expect(pagina).toContain('#182348')
     expect(pagina).toContain('#F8C400')
     expect(pagina).toContain('#C8162E')
   })
@@ -101,6 +104,17 @@ describe('menú público · la pantalla', () => {
     expect(pagina).toContain('Seleccionar sucursal')
     expect(pagina).toContain('sucursalesPublicas')
     expect(datos).toContain("supabase.rpc('ver_sucursales_menu'")
+    // Y el panel NO queda recortado: cae por debajo de la cabecera
+    // (top-full), así que la cabecera no puede tener overflow-hidden —
+    // con él, el selector «no funcionaba» (el panel salía invisible).
+    expect(pagina).not.toContain('overflow-hidden bg-[#182348]')
+    // El panel se ancla a la FILA del selector (relative), no a la
+    // cabecera entera: con la cabecera alta, el top-full de la cabecera
+    // dejaba la lista lejos del botón.
+    expect(pagina).toContain('relative mb-6 flex flex-wrap items-center justify-between')
+    // Y el logo no se estira en móvil: `self-start` (con `sm:self-center`
+    // en escritorio) evita el stretch del flex-col.
+    expect(pagina).toContain('self-start select-none')
     // …la tapa vieja (antetillo, nombre grande y rombo) se fue…
     expect(pagina).not.toContain('function Rombo')
     // …y el h1 ahora es VISIBLE: la referencia lo muestra en la cabecera.
@@ -125,8 +139,11 @@ describe('menú público · la cabecera y la grilla', () => {
     // El estado con el punto verde y el turno, en la barra superior.
     expect(pagina).toContain('>Abierto</span>')
     expect(pagina).toContain('{infoTurno.nombre} · {infoTurno.horario}')
-    // La línea de acento y el patrón de puntos de la cabecera.
-    expect(pagina).toContain('radial-gradient(#F8C400_1px,transparent_1px)')
+    // La línea de acento y la retícula de cruces de fondo.svg — la MISMA
+    // de la landing de Cosecha, que el usuario pidió para la carta (va
+    // como capa absoluta para que el degradado no la tape).
+    expect(pagina).toContain('textura-cruces')
+    expect(css).toContain("url('/fondo.svg')")
   })
 
   it('la carta se abre en tres columnas en escritorio', () => {

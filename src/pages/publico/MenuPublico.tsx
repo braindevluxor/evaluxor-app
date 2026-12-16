@@ -57,13 +57,13 @@ function Aviso({
 }) {
   return (
     <div className="mx-auto mt-14 max-w-md rounded-2xl border border-[#E5E9F2] border-t-4 border-t-[#F8C400] bg-white p-8 text-center shadow-sm">
-      <h2 className="text-lg font-extrabold text-[#222E5B]">{titulo}</h2>
+      <h2 className="text-lg font-extrabold text-[#182348]">{titulo}</h2>
       <p className="mt-2 text-sm leading-relaxed text-slate-500">{detalle}</p>
       {onReintentar ? (
         <button
           type="button"
           onClick={onReintentar}
-          className="mt-5 inline-flex items-center gap-2 rounded-full bg-[#222E5B] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#172042]"
+          className="mt-5 inline-flex items-center gap-2 rounded-full bg-[#182348] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#101833]"
         >
           <RefreshCw className="h-4 w-4" />
           Reintentar
@@ -194,23 +194,28 @@ export function MenuPublico() {
   )
 
   return (
-    <div className="font-carta flex min-h-screen flex-col bg-[#F8F9FC] text-[#222E5B]">
+    <div className="font-carta flex min-h-screen flex-col bg-[#F8F9FC] text-[#182348]">
       {/* TAPA: la banda navy con la marca y el nombre de la sucursal —
           el mismo bookend arriba y abajo que se ve en las cartas de
           restaurante. */}
       {/* Cabecera mínima: sólo el logo y el botón para elegir sucursal
           (cambia de tienda sin un QR nuevo). El nombre de la tienda vive
           en el botón y, para el lector de pantalla, en un h1 invisible. */}
-      <header className="relative z-30 overflow-hidden bg-[#222E5B] text-white shadow-md">
-        {/* La cabecera de la referencia: patrón de puntos de la marca (al
-            10%), degradado encima y la línea de acento rojo→amarilla que
-            la corona. */}
+      {/* OJO: SIN overflow-hidden — el panel del selector cae por debajo
+          (top-full) y con el recorte quedaba invisible: el «selector que
+          no funciona». El patrón y el degradado son inset-0, no se desbordan. */}
+      <header className="relative z-30 bg-[#182348] text-white shadow-md">
+        {/* El navy es el de la landing de Cosecha (`luxor-navy`) y, sobre
+            él, SU retícula de cruces (public/fondo.svg) — el usuario la
+            pidió «como la página de Cosecha». El degradado va primero y
+            la trama encima, para que el degradado no la tape. La línea de
+            acento rojo→amarilla corona la cabecera. */}
         <div
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(#F8C400_1px,transparent_1px)] opacity-10 [background-size:22px_22px]"
+          className="absolute inset-0 bg-gradient-to-br from-[#101833]/60 via-[#182348] to-[#101833]/90"
           aria-hidden="true"
         />
         <div
-          className="absolute inset-0 bg-gradient-to-br from-[#172042]/60 via-[#222E5B] to-[#172042]/90"
+          className="textura-cruces pointer-events-none absolute inset-0"
           aria-hidden="true"
         />
         <div
@@ -223,7 +228,10 @@ export function MenuPublico() {
               está abierta en SU turno; a la derecha, el selector de
               sucursal (la referencia es de una sola tienda — nosotros
               cambiamos de carta sin cambiar de enlace). */}
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-2 border-b border-white/15 pb-4 text-xs text-white/85 sm:text-sm">
+          {/* `relative` en la fila: el panel del selector se ancla AQUÍ
+              (bajo su botón) y no a la cabecera entera — que es alta y
+              dejaba la lista lejos del botón. */}
+          <div className="relative mb-6 flex flex-wrap items-center justify-between gap-2 border-b border-white/15 pb-4 text-xs text-white/85 sm:text-sm">
             <div className="flex items-center gap-2">
               <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
@@ -246,7 +254,7 @@ export function MenuPublico() {
               onClick={() => setSelectorAbierto((a) => !a)}
               aria-expanded={selectorAbierto}
               aria-label="Seleccionar sucursal"
-              className="flex max-w-[62%] items-center gap-2 rounded-full bg-[#F8C400] px-3.5 py-2 text-[#222E5B] shadow-sm transition-colors hover:bg-yellow-300"
+              className="flex max-w-[62%] items-center gap-2 rounded-full bg-[#F8C400] px-3.5 py-2 text-[#182348] shadow-sm transition-colors hover:bg-yellow-300"
             >
               <Store className="h-4 w-4 shrink-0 text-[#C8162E]" aria-hidden="true" />
               <span className="truncate text-sm font-black">
@@ -257,6 +265,37 @@ export function MenuPublico() {
                 aria-hidden="true"
               />
             </button>
+            {selectorAbierto ? (
+              <div
+                className="absolute right-0 top-full z-30 mt-2 w-64 overflow-y-auto rounded-2xl border border-[#E5E9F2] bg-white p-1.5 shadow-xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {sucursales.length === 0 ? (
+                  <p className="px-3 py-2.5 text-xs text-slate-500">
+                    No se pudieron cargar las sucursales.
+                  </p>
+                ) : (
+                  sucursales.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectorAbierto(false)
+                        if (s.id !== sucursalId) navegar(`/menu/${s.id}`)
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-bold transition-colors hover:bg-slate-50 ${
+                        s.id === sucursalId ? 'text-[#182348]' : 'text-slate-600'
+                      }`}
+                    >
+                      <span className="truncate">{s.nombre}</span>
+                      {s.id === sucursalId ? (
+                        <Check className="h-4 w-4 shrink-0 text-[#C8162E]" aria-hidden="true" />
+                      ) : null}
+                    </button>
+                  ))
+                )}
+              </div>
+            ) : null}
           </div>
 
           {/* IDENTIDAD: logo + divisor + chip de la tienda, título y
@@ -266,7 +305,7 @@ export function MenuPublico() {
               <img
                 src="/supermercados-luxor.png"
                 alt="Supermercados Luxor"
-                className="h-14 w-auto shrink-0 select-none rounded-lg bg-white px-2 py-1 shadow-sm"
+                className="h-14 w-auto shrink-0 self-start select-none rounded-lg bg-white px-2 py-1 shadow-sm sm:self-center"
               />
               <div className="sm:border-l sm:border-white/20 sm:pl-6">
                 <span className="mb-1.5 inline-block rounded-md bg-[#C8162E] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-widest text-white">
@@ -284,7 +323,7 @@ export function MenuPublico() {
 
             {/* LA TARJETA DE CONSULTA (la de la referencia, adaptada): qué
                 es esta página y qué hacer en ella. */}
-            <div className="w-full max-w-xs rounded-2xl border border-white/15 bg-[#172042]/80 p-4 md:ml-auto">
+            <div className="w-full max-w-xs rounded-2xl border border-white/15 bg-[#101833]/80 p-4 md:ml-auto">
               <div className="flex items-start gap-3">
                 <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F8C400]/20 text-[#F8C400]">
                   <Info className="h-4 w-4" aria-hidden="true" />
@@ -303,45 +342,14 @@ export function MenuPublico() {
           </div>
         </div>
 
+        {/* El fondo cierra con cualquier clic; el panel vive ahora en la
+            fila del selector (arriba), anclado bajo su botón. */}
         {selectorAbierto ? (
-          <>
-            {/* El fondo cierra con cualquier clic; el panel va aparte para
-                que sus propios clicks no burbujeen al cierre. */}
-            <div
-              className="fixed inset-0 z-20 bg-black/40"
-              onClick={() => setSelectorAbierto(false)}
-              aria-hidden="true"
-            />
-            <div
-              className="absolute right-4 top-full z-30 mt-2 w-64 overflow-y-auto rounded-2xl border border-[#E5E9F2] bg-white p-1.5 shadow-xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {sucursales.length === 0 ? (
-                <p className="px-3 py-2.5 text-xs text-slate-500">
-                  No se pudieron cargar las sucursales.
-                </p>
-              ) : (
-                sucursales.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectorAbierto(false)
-                      if (s.id !== sucursalId) navegar(`/menu/${s.id}`)
-                    }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-bold transition-colors hover:bg-slate-50 ${
-                      s.id === sucursalId ? 'text-[#222E5B]' : 'text-slate-600'
-                    }`}
-                  >
-                    <span className="truncate">{s.nombre}</span>
-                    {s.id === sucursalId ? (
-                      <Check className="h-4 w-4 shrink-0 text-[#C8162E]" aria-hidden="true" />
-                    ) : null}
-                  </button>
-                ))
-              )}
-            </div>
-          </>
+          <div
+            className="fixed inset-0 z-20 bg-black/40"
+            onClick={() => setSelectorAbierto(false)}
+            aria-hidden="true"
+          />
         ) : null}
       </header>
 
@@ -396,7 +404,7 @@ export function MenuPublico() {
                 <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                   <div className="relative w-full sm:max-w-[19rem]">
                     <Search
-                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#222E5B]/40"
+                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#182348]/40"
                       aria-hidden="true"
                     />
                     <input
@@ -405,7 +413,7 @@ export function MenuPublico() {
                       onChange={(e) => setBusqueda(e.target.value)}
                       placeholder="Buscar en la carta…"
                       aria-label="Buscar en la carta"
-                      className="w-full rounded-xl border border-[#E5E9F2] bg-white py-2.5 pl-9 pr-9 text-sm text-slate-800 placeholder:text-slate-400 focus:border-[#222E5B] focus:outline-none focus:ring-2 focus:ring-[#222E5B]/15"
+                      className="w-full rounded-xl border border-[#E5E9F2] bg-white py-2.5 pl-9 pr-9 text-sm text-slate-800 placeholder:text-slate-400 focus:border-[#182348] focus:outline-none focus:ring-2 focus:ring-[#182348]/15"
                     />
                     {busqueda ? (
                       <button
@@ -429,8 +437,8 @@ export function MenuPublico() {
                           aria-pressed={c === pestana}
                           className={`shrink-0 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-semibold transition-all sm:text-sm ${
                             c === pestana
-                              ? 'bg-[#222E5B] text-white shadow-sm ring-2 ring-[#F8C400]/70'
-                              : 'border border-[#E5E9F2] bg-[#F8F9FC] text-[#222E5B]/75 hover:text-[#222E5B]'
+                              ? 'bg-[#182348] text-white shadow-sm ring-2 ring-[#F8C400]/70'
+                              : 'border border-[#E5E9F2] bg-[#F8F9FC] text-[#182348]/75 hover:text-[#182348]'
                           }`}
                         >
                           {c}
@@ -445,14 +453,14 @@ export function MenuPublico() {
                   (el par título + contador de la referencia). */}
               <div className="flex flex-wrap items-center justify-between gap-2 pb-1 pt-5">
                 <div>
-                  <h2 className="text-xl font-bold tracking-tight text-[#222E5B] sm:text-2xl">
+                  <h2 className="text-xl font-bold tracking-tight text-[#182348] sm:text-2xl">
                     {pestana === 'Todos' ? 'Toda Nuestra Carta' : pestana}
                   </h2>
                   <p className="mt-0.5 text-xs text-[#1E2438]/60">
                     Precios expresados en dólares (USD) • IVA incluido
                   </p>
                 </div>
-                <span className="rounded-full border border-[#E5E9F2] bg-white px-3.5 py-1.5 text-xs font-semibold tabular-nums text-[#222E5B] shadow-xs">
+                <span className="rounded-full border border-[#E5E9F2] bg-white px-3.5 py-1.5 text-xs font-semibold tabular-nums text-[#182348] shadow-xs">
                   {filtrados.length} {filtrados.length === 1 ? 'producto' : 'productos'}
                 </span>
               </div>
@@ -464,7 +472,7 @@ export function MenuPublico() {
                   <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full border border-[#E5E9F2] bg-[#F8F9FC] text-[#C8162E]">
                     <Utensils className="h-7 w-7" aria-hidden="true" />
                   </div>
-                  <h3 className="text-lg font-bold text-[#222E5B]">No encontramos productos</h3>
+                  <h3 className="text-lg font-bold text-[#182348]">No encontramos productos</h3>
                   <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
                     Probá con otra palabra o volvé a la carta completa.
                   </p>
@@ -474,7 +482,7 @@ export function MenuPublico() {
                       setBusqueda('')
                       setCategoriaActiva(null)
                     }}
-                    className="mt-5 rounded-xl bg-[#222E5B] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#172042]"
+                    className="mt-5 rounded-xl bg-[#182348] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#101833]"
                   >
                     Ver toda la carta
                   </button>
@@ -501,7 +509,7 @@ export function MenuPublico() {
                               className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                             />
                           ) : (
-                            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#222E5B] to-[#C8162E]">
+                            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#182348] to-[#C8162E]">
                               <span className="text-5xl font-black text-[#F8C400]" aria-hidden="true">
                                 {(p.nombre.trim().charAt(0) || '·').toUpperCase()}
                               </span>
@@ -513,7 +521,7 @@ export function MenuPublico() {
                           <span className="text-[11px] font-bold uppercase tracking-wider text-[#C8162E]">
                             {p.categoria?.trim() || SIN_CATEGORIA}
                           </span>
-                          <h3 className="mt-1 text-[15px] font-bold leading-snug text-[#222E5B] transition-colors group-hover:text-[#C8162E]">
+                          <h3 className="mt-1 text-[15px] font-bold leading-snug text-[#182348] transition-colors group-hover:text-[#C8162E]">
                             {p.nombre}
                           </h3>
                           {p.descripcion ? (
@@ -529,7 +537,7 @@ export function MenuPublico() {
                               Precio al público
                             </span>
                             {p.precio != null ? (
-                              <span className="text-2xl font-extrabold tracking-tight tabular-nums text-[#222E5B]">
+                              <span className="text-2xl font-extrabold tracking-tight tabular-nums text-[#182348]">
                                 {formatearPrecioBase(p.precio)}
                               </span>
                             ) : (
@@ -542,7 +550,7 @@ export function MenuPublico() {
                               e.stopPropagation()
                               setDetalle(p)
                             }}
-                            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#E5E9F2] bg-white px-3.5 py-2 text-xs font-semibold text-[#222E5B] transition-colors group-hover:border-[#222E5B] group-hover:bg-[#222E5B] group-hover:text-white"
+                            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#E5E9F2] bg-white px-3.5 py-2 text-xs font-semibold text-[#182348] transition-colors group-hover:border-[#182348] group-hover:bg-[#182348] group-hover:text-white"
                           >
                             Detalles
                             <ChevronDown className="h-3 w-3 -rotate-90" aria-hidden="true" />
@@ -563,7 +571,7 @@ export function MenuPublico() {
           cierran; sigue siendo consulta, sin campos de edición. */}
       {detalle ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#222E5B]/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#182348]/75 p-4 backdrop-blur-sm"
           onClick={() => setDetalle(null)}
           role="dialog"
           aria-modal="true"
@@ -573,7 +581,7 @@ export function MenuPublico() {
             className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-[#E5E9F2] bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="relative h-52 w-full overflow-hidden bg-gradient-to-br from-[#222E5B] to-[#C8162E] sm:h-60">
+            <div className="relative h-52 w-full overflow-hidden bg-gradient-to-br from-[#182348] to-[#C8162E] sm:h-60">
               {detalle.foto ? (
                 <img
                   src={detalle.foto}
@@ -591,7 +599,7 @@ export function MenuPublico() {
                 type="button"
                 onClick={() => setDetalle(null)}
                 aria-label="Cerrar el detalle"
-                className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-[#222E5B]/80 text-white transition-colors hover:bg-[#C8162E]"
+                className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-[#182348]/80 text-white transition-colors hover:bg-[#C8162E]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -603,7 +611,7 @@ export function MenuPublico() {
                   <span className="text-xs font-bold uppercase tracking-wider text-[#C8162E]">
                     {detalle.categoria?.trim() || SIN_CATEGORIA}
                   </span>
-                  <h3 className="mt-1 text-xl font-bold leading-snug text-[#222E5B]">
+                  <h3 className="mt-1 text-xl font-bold leading-snug text-[#182348]">
                     {detalle.nombre}
                   </h3>
                   {detalle.departamento ? (
@@ -615,7 +623,7 @@ export function MenuPublico() {
                     <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                       Precio
                     </span>
-                    <span className="text-2xl font-extrabold tabular-nums text-[#222E5B]">
+                    <span className="text-2xl font-extrabold tabular-nums text-[#182348]">
                       {formatearPrecioBase(detalle.precio)}
                     </span>
                   </div>
@@ -630,14 +638,14 @@ export function MenuPublico() {
             </div>
 
             <div className="flex items-center justify-between gap-3 border-t border-[#E5E9F2] bg-[#F8F9FC] p-4">
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-[#222E5B]">
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-[#182348]">
                 <Store className="h-4 w-4 shrink-0" aria-hidden="true" />
                 Disponible en {sucursalActual || 'esta sucursal'}
               </span>
               <button
                 type="button"
                 onClick={() => setDetalle(null)}
-                className="shrink-0 rounded-xl bg-[#222E5B] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#172042]"
+                className="shrink-0 rounded-xl bg-[#182348] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#101833]"
               >
                 Cerrar
               </button>
@@ -646,10 +654,15 @@ export function MenuPublico() {
         </div>
       ) : null}
 
-      <footer className="mt-auto border-t border-white/10 bg-[#222E5B] text-white">
+      <footer className="relative mt-auto border-t border-white/10 bg-[#182348] text-white">
+        {/* La misma retícula de cruces sobre el navy, que en la cabecera. */}
+        <div
+          className="textura-cruces pointer-events-none absolute inset-0"
+          aria-hidden="true"
+        />
         {/* El pie de la referencia: logo + nombre de la tienda a la
             izquierda y el horario a la derecha. */}
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-6 px-4 py-8 sm:flex-row sm:px-6">
+        <div className="relative mx-auto flex max-w-6xl flex-col items-center justify-between gap-6 px-4 py-8 sm:flex-row sm:px-6">
           <div className="flex flex-col items-center gap-4 text-center sm:flex-row sm:text-left">
             <img
               src="/supermercados-luxor.png"
