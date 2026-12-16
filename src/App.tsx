@@ -68,6 +68,11 @@ const GranCosechaPage = lazy(() => import('./pages/GranCosecha').then((m) => ({ 
 const HelpdeskPage = lazy(() =>
   import('./pages/helpdesk/Helpdesk').then((m) => ({ default: m.HelpdeskPage }))
 )
+// La BITÁCORA de actividad: todo lo que se fue registrando en el módulo,
+// agrupado por día. Mismos dos roles que el resto de Métricas Dev.
+const BitacoraHelpdeskPage = lazy(() =>
+  import('./pages/helpdesk/BitacoraHelpdesk').then((m) => ({ default: m.BitacoraHelpdesk }))
+)
 // Acuerdos Comerciales: alquiler de espacios del piso de venta. Sólo lo
 // entran sus TRES roles (el Líder, que sólo ve).
 const AcuerdosPage = lazy(() =>
@@ -450,6 +455,17 @@ function Rutas() {
                         element={
                           <RequireRol roles={['LIDER', 'DEVELOPER']}>
                             <HelpdeskPage />
+                          </RequireRol>
+                        }
+                      />
+                      {/* La BITÁCORA: la tercera vista de Métricas Dev, con
+                          la MISMA terna — el candado es del módulo entero
+                          (`es_equipo_dev()`), no de cada pantalla. */}
+                      <Route
+                        path="/helpdesk/bitacora"
+                        element={
+                          <RequireRol roles={['LIDER', 'DEVELOPER']}>
+                            <BitacoraHelpdeskPage />
                           </RequireRol>
                         }
                       />

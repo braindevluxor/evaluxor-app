@@ -139,6 +139,15 @@ describe('tema · dónde vive el efecto', () => {
     expect(css).toContain('.dark .bg-white\\/95')
     expect(css).toContain('.dark .bg-white\\/60')
     expect(css).toContain('.dark .logo-invitado')
+    // Las variantes con ALFA de `slate-900` —los velos de los MODALES y
+    // del menú móvil, y los círculos `text-white` sobre foto—: en oscuro
+    // el token está aclarado por `.dark`, así que sin regla propia TODO
+    // fondo oscuro salía CLARO (el desenfoque de «Nuevo caso» se veía
+    // blanco sobre la página oscura). Mismo tono que la versión sólida.
+    expect(css).toContain('.dark .bg-slate-900\\/50 { background-color: rgb(2 6 23 / 0.5); }')
+    for (const alfa of ['40', '60', '70', '90']) {
+      expect(css, alfa).toContain(`.dark .bg-slate-900\\/${alfa}`)
+    }
     // El color por defecto del documento: si va escrito a mano, en oscuro
     // hereda casi negro todo lo que no pinta su propio texto —las columnas
     // Nº tienda / ID trabajadores / Gerente de Unidades desaparecían.

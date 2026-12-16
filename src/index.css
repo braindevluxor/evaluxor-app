@@ -626,6 +626,19 @@ input[type='date'] {
    pantallas distintas, y acá manda el relleno (el texto se restaura abajo). */
 .dark .bg-white { background-color: #101a2e; }
 .dark .bg-slate-900 { background-color: #020617; }
+/* Lo mismo con las VARIANTES CON ALFA: `bg-slate-900/50` es OTRA clase
+   (`bg-slate-900\/50`), así que la regla de arriba no le pega y el
+   relleno salía con el token YA ACLARADO por `.dark` —en modo oscuro todo
+   fondo oscuro se volvía claro: el DESENFOQUE de los modales salía
+   BLANCO, el velo del menú móvil también, y los círculos `text-white`
+   (avatars y globos sobre foto) quedaban claros con tinta clara.
+   Mismo tono que la versión sólida, con el alfa conservado; son los cinco
+   que se usan en el código. */
+.dark .bg-slate-900\/40 { background-color: rgb(2 6 23 / 0.4); }
+.dark .bg-slate-900\/50 { background-color: rgb(2 6 23 / 0.5); }
+.dark .bg-slate-900\/60 { background-color: rgb(2 6 23 / 0.6); }
+.dark .bg-slate-900\/70 { background-color: rgb(2 6 23 / 0.7); }
+.dark .bg-slate-900\/90 { background-color: rgb(2 6 23 / 0.9); }
 /* Mismo problema, otra cara: `focus:bg-white` y `hover:bg-white` llevan OTRO
    nombre de clase (`focus:bg-white`, no `bg-white`), así que ninguna regla de
    ésta ni de más abajo les pega y el campo se encendía BLANCO al empezar a

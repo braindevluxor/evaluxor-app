@@ -1824,7 +1824,13 @@ export function HelpdeskPage() {
         {/* ===================================================================== */}
         {activeView === 'tickets' && (
           <main className="space-y-6">
-            <div className="max-w-[1500px] w-full mx-auto space-y-5">
+            {/* SIN tope de ancho: son OCHO columnas (~1640px con su
+                contenido), y el `max-w-[1500px]` que traía —junto al
+                `max-w-7xl` de la consola— cortaba la tabla y forzaba un
+                scroll horizontal mientras sobraba media pantalla a los
+                lados. El ancho lo pone el `<main>` de la consola (que
+                `anchoTotal` abre para /helpdesk). */}
+            <div className="space-y-5">
               {/* BARRA SUPERIOR DE BÚSQUEDA Y FILTROS */}
               <section className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
                 <div className="relative flex-1 min-w-[220px]">

@@ -1,4 +1,4 @@
-import { Gauge, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, X, ChevronDown } from 'lucide-react'
+import { Gavel, Gauge, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, X, ChevronDown } from 'lucide-react'
 import { FaBookOpen, FaChartColumn, FaClipboardCheck, FaClockRotateLeft, FaFolderOpen, FaGear, FaGlobe, FaHeadset, FaListCheck, FaScaleBalanced, FaSeedling, FaStore, FaStar, FaTable, FaTrophy, FaUsers, FaWallet } from 'react-icons/fa6'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
@@ -80,7 +80,14 @@ const enlaces: SeccionMenu[] = [
   // y así tampoco le llegan solicitudes a nadie más.
   { seccion: 'Métricas Dev', items: [
     { to: '/helpdesk', label: 'Dashboard', end: true, icon: <FaChartColumn className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] },
-    { to: '/helpdesk/casos', label: 'Casos', icon: <FaHeadset className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] }
+    { to: '/helpdesk/casos', label: 'Casos', icon: <FaHeadset className="h-5 w-5" />, roles: ['LIDER', 'DEVELOPER'] },
+    // LA BITÁCORA: todo lo que se fue registrando en el módulo, día por
+    // día —los casos, lo que se escribió en su chat y los proyectos. El
+    // icono va en UIcons SÓLIDO (`fi-sr-`): el pedido era «daily calendar»
+    // y el prefijo `ss` (square) no existe en el CDN —sólo sirve estilos
+    // redondos—, así que va en `sr`, que es el mismo peso con la esquina
+    // redonda. Su hoja ya está en `index.html`.
+    { to: '/helpdesk/bitacora', label: 'Bitácora', icon: <i className="fi fi-sr-daily-calendar text-lg leading-none" aria-hidden="true" />, roles: ['LIDER', 'DEVELOPER'] }
     // El icono de la SECCIÓN es de UIcons (Flaticon, «ventana de código» en
     // su peso SOLIDO): la fuente se carga en `index.html`, por eso va como
     // <i> y no como los demás, que son de react-icons (FA6 sólido) o de
@@ -113,11 +120,14 @@ const enlaces: SeccionMenu[] = [
   // la RLS (`puede_legales()`), y la vista se puede vetar por persona.
   // La lista lleva `end` porque sus DOS hermanas cuelgan debajo: sin él,
   // pararse en el dashboard iluminaría también «Casos legales».
+  // Es GRUPO como las demás (`submenu` DESPUÉS de `items`, que es como lo
+  // leen los tests del bloque): con tres vistas seguidas, un título chico
+  // siempre desplegado dejaría dos secciones abiertas a la vez.
   { seccion: 'Legales', items: [
     { to: '/legales', label: 'Casos legales', end: true, icon: <FaScaleBalanced className="h-5 w-5" />, roles: ['LIDER', 'GERENTE_TH'] },
     { to: '/legales/dashboard', label: 'Dashboard', icon: <Gauge className="h-5 w-5" />, roles: ['LIDER', 'GERENTE_TH'] },
     { to: '/legales/calendario', label: 'Calendario', icon: <i className="fi fi-br-calendar-check text-lg leading-none" aria-hidden="true" />, roles: ['LIDER', 'GERENTE_TH'] }
-  ] }
+  ], submenu: { label: 'Legales', icon: <Gavel className="h-5 w-5" /> } }
 ]
 
 /**
@@ -197,6 +207,10 @@ const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
     titulo: 'Métricas Dev · Casos',
     subtitulo: 'Solicitudes del tablero: crear, asignar y dar seguimiento'
   },
+  '/helpdesk/bitacora': {
+    titulo: 'Métricas Dev · Bitácora',
+    subtitulo: 'Todo lo que se registró en el módulo, día por día'
+  },
   '/acuerdos': {
     titulo: 'Acuerdos comerciales',
     subtitulo: 'Espacios del piso de venta alquilados a proveedores'
@@ -268,11 +282,17 @@ function ConsoleLayoutInterna() {
         ? { titulo: 'Detalle del proveedor', subtitulo: 'Todo lo negociado con este proveedor: montos, cobros y morosidad' }
         : undefined)
   const esDashboard = pathname.startsWith('/dashboard')
-  // Las vistas de indicadores (panel principal y el dashboard de un módulo) se
-  // llevan todo el ancho de la pantalla: su grilla de tarjetas y gráficos vive
-  // en columnas y el ancho centrado de 1280px dejaba media pantalla vacía.
+  // Las vistas de indicadores (panel principal y el dashboard de un módulo)
+  // Y MÉTRICAS DEV se llevan todo el ancho de la pantalla: su grilla de
+  // tarjetas, gráficos y TABLAS vive en columnas, y el ancho centrado de
+  // 1280px dejaba media pantalla vacía —y forzaba un scroll horizontal
+  // injustificado en la lista de casos, que necesita más de 1280 para
+  // mostrar todas sus columnas.
   const anchoTotal =
-    pathname === '/dashboard' || pathname === '/dashboard/historial' || pathname.startsWith('/dashboard/modulo/')
+    pathname === '/dashboard' ||
+    pathname === '/dashboard/historial' ||
+    pathname.startsWith('/dashboard/modulo/') ||
+    pathname.startsWith('/helpdesk')
   const puedeEvaluar = profile?.rol === 'EVALUADOR' || profile?.rol === 'LIDER'
   const navRef = useRef<HTMLElement | null>(null)
   const cuentaRef = useRef<HTMLDivElement | null>(null)
@@ -433,10 +453,23 @@ function ConsoleLayoutInterna() {
     }
   }
 
-  // Submenú desplegable de cada sección que lo pide (`submenu`), por nombre
-  // de sección. Vacío = decidir con la ruta: si el menú está parado en una
-  // vista del submenú, nace abierto; el toque del usuario después manda.
-  const [submenus, setSubmenus] = useState<Record<string, boolean>>({})
+  // ACORDEÓN: SÓLO UNA sección desplegada a la vez. Guarda el NOMBRE de
+  // la que se abrió a mano:
+  //
+  //   null       → nadie eligió todavía: manda la RUTA (nace abierta la
+  //                sección de la página en la que se está)…
+  //   'ninguno'  → se cerró toda a mano. Sin ese estado no se podría
+  //                colapsar la sección activa: al soltarla volvería a
+  //                abrir la que manda la ruta.
+  //   <nombre>   → ésta abierta y TODAS las demás cerradas.
+  const [submenuAbierto, setSubmenuAbierto] = useState<string | null | 'ninguno'>(null)
+
+  // Al CAMBIAR DE PÁGINA vuelve a mandar la ruta: si no, entrar a una
+  // sección que se había colapsado la dejaría cerrada con la página
+  // adentro (p. ej. llegando por un enlace o por el redirect del inicio).
+  useEffect(() => {
+    setSubmenuAbierto(null)
+  }, [pathname])
 
   useEffect(() => {
     // Cerrar el panel lateral móvil con Escape.
@@ -574,7 +607,13 @@ function ConsoleLayoutInterna() {
               // se deduce de la ruta.
               const submenu = s.submenu
               const activa = s.items.some((i) => rutaActiva(i.to, i.end, pathname))
-              const abierto = submenu ? (submenus[s.seccion] ?? activa) : true
+              // ACORDEÓN: sólo UNA sección abierta. Si nadie eligió a mano,
+              // manda la ruta (nace abierta la de la página actual).
+              const abierto = submenu
+                ? submenuAbierto === 'ninguno'
+                  ? false
+                  : submenuAbierto === s.seccion || (submenuAbierto === null && activa)
+                : true
               return (
             <div key={s.seccion}>
               {submenu ? (
@@ -582,7 +621,7 @@ function ConsoleLayoutInterna() {
                   type="button"
                   aria-expanded={abierto}
                   aria-controls={`submenu-${s.seccion}`}
-                  onClick={() => setSubmenus((m) => ({ ...m, [s.seccion]: !abierto }))}
+                  onClick={() => setSubmenuAbierto(abierto ? 'ninguno' : s.seccion)}
                   onMouseEnter={(e) => mostrarTip(submenu.label, e.currentTarget)}
                   onMouseLeave={() => setTip(null)}
                   onFocus={(e) => mostrarTip(submenu.label, e.currentTarget)}
@@ -604,19 +643,35 @@ function ConsoleLayoutInterna() {
               ) : (
                 <p className={cn('px-3 pb-2 text-[11px] font-bold uppercase tracking-wide text-slate-400', colapsado && 'lg:hidden')}>{s.seccion}</p>
               )}
-              {/* `hidden` y no render condicional: el `aria-controls` de la
-                  fila padre apunta a esta lista aunque esté cerrada. En la
-                  barra de sólo iconos se cae la guía y la sangría para que los
-                  iconos sigan centrados en los 64px. */}
-              <ul
-                id={submenu ? `submenu-${s.seccion}` : undefined}
-                hidden={submenu ? !abierto : undefined}
+              {/* EL DESPLIEGUE ANIMADO.
+                  `hidden` es `display:none`, que NO se puede transicionar:
+                  el grupo aparecía y desaparecía de golpe. Se va por
+                  GRID-ROWS (0fr → 1fr), el mismo truco que el panel de
+                  filtros del dashboard: el alto crece suave y el
+                  contenido sale recortado desde arriba, con un fundido
+                  de opacidad encima.
+                  La lista sigue MONTADA siempre —que es lo que pide el
+                  `aria-controls` de la fila padre— y `invisible` la saca
+                  del tabulador mientras está cerrada: sin ésto, con el
+                  alto a 0 los enlaces seguirían siendo enfocables con la
+                  tecla Tab y entrarías a un grupo cerrado.
+                  En la barra de sólo iconos se cae la guía y la sangría
+                  para que los iconos sigan centrados en los 64px. */}
+              <div
                 className={cn(
-                  'space-y-1',
-                  submenu && 'ml-2 border-l border-slate-200 py-1 pl-3',
-                  submenu && colapsado && 'lg:ml-0 lg:border-l-0 lg:pl-0'
+                  'grid transition-[grid-template-rows] duration-200 ease-out',
+                  abierto ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
                 )}
               >
+                <ul
+                  id={submenu ? `submenu-${s.seccion}` : undefined}
+                  className={cn(
+                    'min-h-0 overflow-hidden space-y-1 transition-[visibility,opacity] duration-200',
+                    abierto ? 'visible opacity-100' : 'invisible opacity-0',
+                    submenu && 'ml-2 border-l border-slate-200 py-1 pl-3',
+                    submenu && colapsado && 'lg:ml-0 lg:border-l-0 lg:pl-0'
+                  )}
+                >
                 {s.items.map((i) => (
                   <li key={i.to}>
                     <NavLink
@@ -645,7 +700,8 @@ function ConsoleLayoutInterna() {
                     </NavLink>
                   </li>
                 ))}
-              </ul>
+                </ul>
+              </div>
             </div>
               )
             }) : null}
