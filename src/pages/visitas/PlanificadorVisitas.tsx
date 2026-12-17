@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, Clock, Trash2 } from 'lucide-react'
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, Clock, FileDown, Trash2 } from 'lucide-react'
 import {
   MOTIVOS_VISITA,
   borrarPlanVisita,
@@ -10,15 +10,23 @@ import {
   hoyIso,
   lineasDeLaCelda,
   listarEvaluacionesDia,
+  listarEvaluadores,
   listarPlanVisitas,
   type EstadoDia,
   type EvaluacionDia,
+  type Evaluador,
   type MotivoVisita,
+  type PlanSucursal,
   type PlanVisita
 } from '../../lib/data/visitas'
 import { sucursalesActivas, type SucursalMenu } from '../../lib/data/menuSucursal'
 import { avisar } from '../../lib/aviso'
-import { Button, Field, Select, SkeletonFilas, Textarea } from '../../components/ui'
+import { Button, Field, Input, Select, SkeletonFilas, Textarea } from '../../components/ui'
+import { PortalCabecera } from '../../components/PortalCabecera'
+import {
+  descargarPlanificacionVisitas,
+  filasPlanificacion
+} from '../../lib/pdf/planificacionVisitas'
 
 const MESES = [
   'Enero',
@@ -107,6 +115,7 @@ export function PlanificadorVisitas() {
   const [planes, setPlanes] = useState<PlanVisita[]>([])
   const [evaluaciones, setEvaluaciones] = useState<EvaluacionDia[]>([])
   const [sucursales, setSucursales] = useState<SucursalMenu[]>([])
+  const [evaluadores, setEvaluadores] = useState<Evaluador[]>([])
   const [cargando, setCargando] = useState(true)
   const [mes, setMes] = useState(() => {
     const d = new Date()
@@ -158,10 +167,16 @@ export function PlanificadorVisitas() {
     let vivo = true
     void (async () => {
       try {
-        const lista = await sucursalesActivas()
-        if (vivo) setSucursales(lista)
+        // Las sucursales (para elegir) y los EVALUADORES (para asignar a
+        // cada una): se piden juntas, que es lo mismo que tarda una.
+        const [lista, gente] = await Promise.all([sucursalesActivas(), listarEvaluadores()])
+        if (!vivo) return
+        setSucursales(lista)
+        setEvaluadores(gente)
       } catch {
-        if (vivo) setSucursales([])
+        if (!vivo) return
+        setSucursales([])
+        setEvaluadores([])
       }
     })()
     return () => {
@@ -176,8 +191,9 @@ export function PlanificadorVisitas() {
   const nombres = useMemo(() => new Map(sucursales.map((s) => [s.id, s.nombre])), [sucursales])
   const planDelDia = porFecha.get(dia) ?? {
     fecha: dia,
-    sucursalId: null,
-    sucursalNombre: '',
+    horaSalida: null,
+    horaRetorno: null,
+    sucursales: [],
     motivo: null,
     detalle: ''
   }
@@ -193,12 +209,14 @@ export function PlanificadorVisitas() {
   // todavía ni pasó.
   const llegados = delMes.filter((p) => p.fecha <= hoy)
   const porVenir = delMes.length - llegados.length
-  const coinciden = delMes.filter((p) => coincideConHistorial(p, evaluaciones)).length
+  const coinciden = delMes.filter((p) =>
+    coincideConHistorial(p.fecha, p.sucursales, evaluaciones)
+  ).length
   const justificados = llegados.filter(
-    (p) => !coincideConHistorial(p, evaluaciones) && !!p.motivo
+    (p) => !coincideConHistorial(p.fecha, p.sucursales, evaluaciones) && !!p.motivo
   ).length
   const sinJustificar = llegados.filter(
-    (p) => !coincideConHistorial(p, evaluaciones) && !p.motivo
+    (p) => !coincideConHistorial(p.fecha, p.sucursales, evaluaciones) && !p.motivo
   ).length
 
   // LA AGENDA DEL MES, al costado: los días con ALGO (plan o evaluación),
@@ -211,6 +229,19 @@ export function PlanificadorVisitas() {
     .filter((f) => f.startsWith(prefijo))
     .sort()
     .map((fecha) => ({ fecha, plan: porFecha.get(fecha) }))
+
+  /** El PDF del mes visible: una fila por sucursal, con su evaluador. */
+  const descargar = async () => {
+    try {
+      await descargarPlanificacionVisitas({
+        mes: `${MESES[mes.mes]} ${mes.anio}`,
+        generado: hoy,
+        filas: filasPlanificacion(delMes)
+      })
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo generar el PDF.', 'error')
+    }
+  }
 
   const cambiarMes = (paso: number) => {
     const destino = new Date(mes.anio, mes.mes + paso, 1)
@@ -227,6 +258,19 @@ export function PlanificadorVisitas() {
 
   return (
     <div className="space-y-4">
+      {/* DESCARGA: el PDF del mes visible, para mandarlo por correo
+          (los analistas, Gerencia de Talento Humano y Coordinación de
+          Transporte). Va en la barra, como las demás acciones. */}
+      <PortalCabecera>
+        <Button
+          onClick={() => void descargar()}
+          title="Descargar la planificación de este mes en PDF"
+        >
+          <FileDown className="h-4 w-4" />
+          <span className="hidden sm:inline">Descargar</span>
+        </Button>
+      </PortalCabecera>
+
       {/* EL RESUMEN DEL MES: cuántos días hay, cuántos calzan con el
           historial y cuántos siguen SIN justificar — que es lo que hay
           que mover. */}
@@ -307,10 +351,9 @@ export function PlanificadorVisitas() {
               const estado = estadoDelDia(fecha, plan, evaluaciones, hoy)
               const seleccionado = fecha === dia
               const esHoy = fecha === hoy
-              // En una misma fecha pueden evaluarse VARIAS sucursales: la
-              // capa de datos devuelve la planificada y las evaluadas como
-              // LÍNEAS SEPARADAS, una debajo de la otra.
-              const { principal, evaluadas } = lineasDeLaCelda(
+              // Pueden ser VARIAS las sucursales del día: la capa de datos
+              // devuelve el plan como RENGLONES y las evaluadas aparte.
+              const { planificadas, evaluadas } = lineasDeLaCelda(
                 fecha,
                 plan,
                 evaluaciones,
@@ -334,15 +377,18 @@ export function PlanificadorVisitas() {
                   >
                     {Number(fecha.slice(8))}
                   </span>
-                  {principal || evaluadas.length || estado !== 'vacio' ? (
+                  {planificadas.length || evaluadas.length || estado !== 'vacio' ? (
                     <>
-                      {principal ? (
-                        <span className="mt-0.5 flex items-center gap-1 text-[10px] font-semibold text-slate-600">
-                          <span className="truncate" title={principal}>
-                            {principal}
+                      {planificadas.map((n, i) => (
+                        <span
+                          key={`p-${n}-${i}`}
+                          className="mt-0.5 flex items-center gap-1 text-[10px] font-semibold text-slate-600"
+                        >
+                          <span className="truncate" title={n}>
+                            {n}
                           </span>
                         </span>
-                      ) : null}
+                      ))}
                       {/* Lo evaluado, UNA SUCURSAL DEBAJO DE LA OTRA: en un
                           mismo día pueden ser varias («Euromaxx Villas de
                           Aragua» y «Círculo Militar»). Si hay plan, sólo
@@ -405,6 +451,7 @@ export function PlanificadorVisitas() {
             hoy={hoy}
             evaluaciones={evaluaciones}
             sucursales={sucursales}
+            evaluadores={evaluadores}
             onGuardar={async (p) => {
               try {
                 await guardarPlanVisita(p)
@@ -443,14 +490,14 @@ export function PlanificadorVisitas() {
                   // planificada arriba y, debajo, CADA evaluada — un mismo
                   // día pueden traer varias («IPSFA, Santa Rita y La
                   // Mora»), que antes no entraban acá.
-                  const { principal, evaluadas } = lineasDeLaCelda(
+                  const { planificadas, evaluadas } = lineasDeLaCelda(
                     fecha,
                     plan,
                     evaluaciones,
                     nombres
                   )
                   const lineas = [
-                    ...(principal ? [{ texto: principal, celeste: false }] : []),
+                    ...planificadas.map((n) => ({ texto: n, celeste: false })),
                     ...evaluadas.map((n) => ({ texto: n, celeste: true }))
                   ]
                   return (
@@ -510,6 +557,7 @@ function DiaEditor({
   hoy,
   evaluaciones,
   sucursales,
+  evaluadores,
   onGuardar,
   onBorrar
 }: {
@@ -517,33 +565,72 @@ function DiaEditor({
   hoy: string
   evaluaciones: EvaluacionDia[]
   sucursales: SucursalMenu[]
+  evaluadores: Evaluador[]
   onGuardar: (p: PlanVisita) => Promise<void>
   onBorrar: (fecha: string) => Promise<void>
 }) {
-  const [sucursalId, setSucursalId] = useState<string | null>(plan.sucursalId)
+  // LAS SUCURSALES DEL DÍA: pueden ser VARIAS y cada una con SU
+  // evaluador. Se editan como una lista, no como un campo.
+  const [elegidas, setElegidas] = useState<PlanSucursal[]>(plan.sucursales)
+  const [horaSalida, setHoraSalida] = useState(plan.horaSalida ?? '')
+  const [horaRetorno, setHoraRetorno] = useState(plan.horaRetorno ?? '')
   const [motivo, setMotivo] = useState<MotivoVisita | null>(plan.motivo)
   const [detalle, setDetalle] = useState(plan.detalle)
   const [guardando, setGuardando] = useState(false)
   const [borrando, setBorrando] = useState(false)
+  /** La sucursal que se está por AGREGAR (se vacía al agregarla). */
+  const [nueva, setNueva] = useState('')
 
-  const sucursal = sucursales.find((s) => s.id === sucursalId) ?? null
   const armado: PlanVisita = {
     ...plan,
-    sucursalId,
-    sucursalNombre: sucursal?.nombre ?? plan.sucursalNombre,
+    // `HH:MM` (lo del input) o null si quedó vacío.
+    horaSalida: horaSalida || null,
+    horaRetorno: horaRetorno || null,
+    sucursales: elegidas,
     motivo,
     detalle
   }
-  // Se recalcula con lo que está SELECCIONADO ahora: si cambiás la
-  // sucursal, cambia la respuesta del historial.
-  const coincide = coincideConHistorial({ fecha: plan.fecha, sucursalId }, evaluaciones)
+  // Se recalcula con lo que está SELECCIONADO ahora: si cambiás las
+  // sucursales, cambia la respuesta del historial.
+  const coincide = coincideConHistorial(plan.fecha, elegidas, evaluaciones)
   // EL DÍA AÚN NO LLEGÓ: todavía no se cruza nada y NO se le puede pedir
   // justificación al mañana —marcar «Túcases para mañana» es
   // exactamente lo que hace falta—. Se pasa como si calzara para que
   // `errorDePlan` no pida motivo ni detalle.
   const esFuturo = plan.fecha > hoy
   const error = errorDePlan(armado, coincide || esFuturo)
-  const yaGuardado = !!plan.sucursalId
+  const yaGuardado = plan.sucursales.length > 0
+
+  // Las que todavía no están en el día: de ahí sale el selector de «Agregar».
+  const disponibles = sucursales.filter((s) => !elegidas.some((e) => e.sucursalId === s.id))
+
+  const agregar = () => {
+    const s = sucursales.find((x) => x.id === nueva)
+    if (!s) return
+    setElegidas((lista) => [
+      ...lista,
+      { sucursalId: s.id, sucursalNombre: s.nombre, evaluadores: [] }
+    ])
+    setNueva('')
+  }
+
+  const quitar = (sucursalId: string) =>
+    setElegidas((lista) => lista.filter((e) => e.sucursalId !== sucursalId))
+
+  /** Suma o saca un evaluador de ESA sucursal: pueden ir VARIOS. */
+  const alternarEvaluador = (sucursalId: string, id: string, nombre: string) =>
+    setElegidas((lista) =>
+      lista.map((e) => {
+        if (e.sucursalId !== sucursalId) return e
+        const activo = e.evaluadores.some((x) => x.id === id)
+        return {
+          ...e,
+          evaluadores: activo
+            ? e.evaluadores.filter((x) => x.id !== id)
+            : [...e.evaluadores, { id, nombre }]
+        }
+      })
+    )
 
   // Qué registró el historial ESE día (para que la justificación se apoye
   // en el dato y no en la memoria).
@@ -591,23 +678,119 @@ function DiaEditor({
         </p>
       )}
 
-      <Field label="Sucursal del día">
-        <Select
-          value={sucursalId ?? ''}
-          onChange={(e) => setSucursalId(e.target.value || null)}
-          aria-label="Sucursal del día"
-        >
-          <option value="">— Sin planificar —</option>
-          {sucursales.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.nombre}
-            </option>
-          ))}
-        </Select>
-      </Field>
+      {/* LAS SUCURSALES DEL DÍA: pueden ser VARIAS —un mismo día se
+          recorren dos o tres tiendas— y cada una va con SU evaluador. */}
+      <div>
+        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+          Sucursales del día
+        </p>
+        {elegidas.length === 0 ? (
+          <p className="mt-1 text-xs text-slate-500">
+            Todavía no agregaste ninguna: usá el selector de abajo.
+          </p>
+        ) : (
+          <ul className="mt-1 space-y-1.5">
+            {elegidas.map((e) => (
+              <li key={e.sucursalId} className="rounded-xl border border-slate-200 p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 truncate text-xs font-bold text-slate-800">
+                    {e.sucursalNombre}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => quitar(e.sucursalId)}
+                    aria-label={`Quitar ${e.sucursalNombre}`}
+                    className="shrink-0 rounded p-1 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                {/* LOS EVALUADORES DE ESA SUCURSAL: pueden ser VARIOS —
+                    se marcan como CHIPS (clic = entra, clic = sale). Un
+                    `<select>` sólo dejaba elegir UNO, y un mismo día van
+                    varios a la misma tienda. */}
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {evaluadores.length === 0 ? (
+                    <p className="text-[11px] text-slate-400">
+                      No hay evaluadores cargados en el sistema.
+                    </p>
+                  ) : (
+                    evaluadores.map((v) => {
+                      const activo = e.evaluadores.some((x) => x.id === v.id)
+                      return (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onClick={() => alternarEvaluador(e.sucursalId, v.id, v.nombre)}
+                          aria-pressed={activo}
+                          title={activo ? `Quitar a ${v.nombre}` : `Sumar a ${v.nombre}`}
+                          className={`rounded-full px-2 py-1 text-[11px] font-bold transition-colors ${
+                            activo
+                              ? 'bg-primary text-white'
+                              : 'border border-slate-200 text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          {v.nombre}
+                        </button>
+                      )
+                    })
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {/* AGREGAR OTRA: sólo las que todavía no están en el día. */}
+      {disponibles.length ? (
+        <div className="flex gap-2">
+          <Select
+            value={nueva}
+            onChange={(ev) => setNueva(ev.target.value)}
+            aria-label="Sucursal para agregar"
+            className="flex-1"
+          >
+            <option value="">— Elegí una sucursal —</option>
+            {disponibles.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.nombre}
+              </option>
+            ))}
+          </Select>
+          <Button onClick={agregar} disabled={!nueva}>
+            Agregar
+          </Button>
+        </div>
+      ) : null}
+
+      {/* LAS HORAS DEL DÍA: cuándo se salió a recorrer y cuándo se
+          volvió a la sucursal. Son del DÍA, no de cada sucursal — van
+          juntas en una fila, con el «Hasta» cruzado para que no se
+          pueda poner un retorno antes de la salida (y la base lo
+          valida igual, con el check `visita_plan_horas`). */}
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Hora de salida">
+          <Input
+            type="time"
+            value={horaSalida}
+            onChange={(e) => setHoraSalida(e.target.value)}
+            aria-label="Hora de salida"
+          />
+        </Field>
+        <Field label="Hora de retorno">
+          <Input
+            type="time"
+            value={horaRetorno}
+            onChange={(e) => setHoraRetorno(e.target.value)}
+            min={horaSalida || undefined}
+            aria-label="Hora de retorno"
+          />
+        </Field>
+      </div>
 
       {/* EL VEREDICTO contra lo que dice el recuadro de arriba. */}
-      {sucursalId ? (
+      {elegidas.length ? (
         esFuturo ? (
           <p className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
             <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -616,19 +799,23 @@ function DiaEditor({
         ) : coincide ? (
           <p className="flex items-start gap-2 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs font-semibold text-green-800">
             <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            {`Coincide: ${sucursal?.nombre ?? 'La sucursal elegida'} figura en el historial de ese día.`}
+            {`Coincide: ${elegidas.map((s) => s.sucursalNombre).join(', ')} ${
+              elegidas.length === 1 ? 'figura' : 'figuran'
+            } en el historial de ese día.`}
           </p>
         ) : (
           <p className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            No coincide con el historial de ese día.
+            {`No coincide con el historial de ese día${
+              elegidas.length > 1 ? ` (falta al menos una de las ${elegidas.length})` : ''
+            }.`}
           </p>
         )
       ) : null}
 
       {/* LA JUSTIFICACIÓN: sólo cuando el día LLEGÓ y no calza —al
           futuro no se le pide nada todavía—, y es OBLIGATORIA. */}
-      {sucursalId && !coincide && !esFuturo ? (
+      {elegidas.length && !coincide && !esFuturo ? (
         <>
           <Field label="Motivo" hint="Obligatorio: sin motivo no se guarda el día.">
             <Select
@@ -669,7 +856,10 @@ function DiaEditor({
           </Button>
         ) : null}
       </div>
-      {!coincide && sucursalId && error && error !== 'Elegí la sucursal del día.' ? (
+      {!coincide &&
+      elegidas.length &&
+      error &&
+      error !== 'Elegí al menos una sucursal del día.' ? (
         <p className="text-[11px] text-slate-400">{error}</p>
       ) : null}
     </div>

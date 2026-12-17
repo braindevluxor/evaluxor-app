@@ -65,3 +65,53 @@ describe('usuarios · contraseñas del alta', () => {
     expect(pagina).toContain('onClick={() => setVerPassword((v) => !v)}')
   })
 })
+
+/**
+ * EL VÍNCULO CON LA NÓMINA: casar un usuario con un trabajador para
+ * tener sus datos COMPLETOS (cédula, cargo y sucursal).
+ */
+describe('usuarios · el vínculo con la nómina', () => {
+  const pagina = fuente('./Usuarios.tsx')
+  const datos = fuente('../../lib/data/usuarios.ts')
+  const sql = fuente('../../../supabase/schema.sql')
+
+  it('la pantalla busca, casa y muestra los datos completos', () => {
+    // El picker vive en el modal de Editar, APARTE del formulario de la
+    // cuenta (no es un campo de la cuenta, es con quién se casa).
+    expect(pagina).toContain('VincularTrabajador')
+    expect(pagina).toContain('Trabajador de la nómina')
+    expect(pagina).toContain('Buscar por nombre, apellido o cédula (desde dos letras)…')
+    expect(pagina).toContain('Desvincular')
+    // Y en la FILA se ven los datos del vinculado: cédula, cargo y sucursal.
+    expect(pagina).toContain("{u.trabajador.cargo ? ` · ${u.trabajador.cargo}` : ''}")
+    expect(pagina).toContain("{u.trabajador.sucursal ? ` · ${u.trabajador.sucursal}` : ''}")
+  })
+
+  it('la capa escribe SÓLO la identidad y lee los datos de la nómina', () => {
+    // Escribe (nacionalidad, dni) y nada más: si la persona cambia de
+    // cargo o se muda de sucursal, el vínculo no se desactualiza.
+    expect(datos).toContain('export async function vincularTrabajador')
+    expect(datos).toContain('trabajador_dni: trabajador?.dni ?? null')
+    // Los datos completos se LEEN de la nómina en el momento, con el cargo
+    // que baja la RPC de búsqueda.
+    expect(datos).toContain(".from('trabajadores_nomina')")
+    expect(datos).toContain(".rpc('listar_trabajadores_equipo'")
+    expect(datos).toContain("cargo: f.cargo ?? ''")
+    // La lista trae el trabajador de CADA usuario en UNA consulta extra
+    // (no una por fila), tomando el registro más reciente.
+    expect(datos).toContain(".in('dni', dnis)")
+    expect(datos).toContain('if (!porDni.has(f.dni)) porDni.set(f.dni, f)')
+  })
+
+  it('las columnas del vínculo están en profiles', () => {
+    // La identidad canónica (nacionalidad, dni) — la misma que usa
+    // `legales_caso` —, y no un id de la nómina, que cambia si la persona
+    // se muda de sucursal.
+    expect(sql).toContain(
+      "alter table public.profiles add column if not exists trabajador_nacionalidad text not null default 'V'"
+    )
+    expect(sql).toContain(
+      'alter table public.profiles add column if not exists trabajador_dni bigint'
+    )
+  })
+})

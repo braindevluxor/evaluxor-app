@@ -1,16 +1,127 @@
 import { supabase, crearClienteAislado } from '../supabase'
 import type { Profile, Asignacion, AsignacionModulo, Rol } from '../types'
 
-export type ProfileVista = Profile & {
-  sucursal?: { id: string; nombre: string } | null
+/** Los datos COMPLETOS del trabajador con el que está «casado» el usuario. */
+export interface TrabajadorVinculado {
+  nacionalidad: string
+  dni: number
+  /** Nombre completo (name + lastname de la nómina). */
+  nombre: string
+  /** `role_name` de la nómina. */
+  cargo: string
+  /** `branch_name` de la nómina. */
+  sucursal: string
 }
 
+export type ProfileVista = Profile & {
+  sucursal?: { id: string; nombre: string } | null
+  /** El trabajador vinculado y sus datos de la nómina; `null` = sin casar. */
+  trabajador?: TrabajadorVinculado | null
+}
+
+/**
+ * Los usuarios con SUS trabajadores vinculados.
+ *
+ * Van DOS consultas y no una por fila: la de los usuarios y una sola por
+ * el conjunto de dnis. De la nómina se toma el registro MÁS RECIENTE de
+ * cada uno —la tabla tiene una fila por sucursal y la persona puede
+ * haberse mudado— y sólo si la NACIONALIDAD coincide (el mismo dni puede
+ * pertenecer a dos personas distintas).
+ */
 export async function listarUsuarios(): Promise<ProfileVista[]> {
   const { data } = await supabase
     .from('profiles')
     .select('*, sucursal:sucursales!profiles_sucursal_id_fkey(id, nombre)')
     .order('created_at', { ascending: false })
-  return (data ?? []) as ProfileVista[]
+  const usuarios = (data ?? []) as ProfileVista[]
+
+  const dnis = [...new Set(usuarios.map((u) => u.trabajador_dni).filter((d): d is number => !!d))]
+  if (!dnis.length) return usuarios
+
+  const { data: nomina, error } = await supabase
+    .from('trabajadores_nomina')
+    .select('nacionalidad, dni, datos, actualizado_en')
+    .in('dni', dnis)
+    .order('actualizado_en', { ascending: false })
+  if (error) throw new Error(error.message)
+
+  const porDni = new Map<number, { nacionalidad: string; dni: number; datos: Record<string, unknown> }>()
+  for (const f of (nomina ?? []) as {
+    nacionalidad: string
+    dni: number
+    datos: Record<string, unknown>
+  }[]) {
+    if (!porDni.has(f.dni)) porDni.set(f.dni, f)
+  }
+
+  return usuarios.map((u) => {
+    const f = u.trabajador_dni ? porDni.get(u.trabajador_dni) : undefined
+    const coincide = !!f && (u.trabajador_nacionalidad ?? 'V') === f.nacionalidad
+    return { ...u, trabajador: coincide && f ? aTrabajador(f) : null }
+  })
+}
+
+function aTrabajador(f: {
+  nacionalidad: string
+  dni: number
+  datos: Record<string, unknown>
+}): TrabajadorVinculado {
+  const d = f.datos
+  return {
+    nacionalidad: f.nacionalidad,
+    dni: f.dni,
+    nombre: [d.name, d.lastname].filter(Boolean).join(' ').trim() || String(f.dni),
+    cargo: (d.role_name as string) ?? '',
+    sucursal: (d.branch_name as string) ?? ''
+  }
+}
+
+/**
+ * Casa el usuario con un trabajador de la nómina (o lo desvincula con
+ * `null`). Escribe SÓLO la identidad —(nacionalidad, dni)—: los datos
+ * completos se leen de la nómina en el momento, así que si la persona
+ * cambia de cargo o se muda de sucursal, el vínculo no se desactualiza.
+ */
+export async function vincularTrabajador(
+  id: string,
+  trabajador: { nacionalidad: string; dni: number } | null
+): Promise<void> {
+  const { error } = await supabase
+    .from('profiles')
+    .update({
+      trabajador_nacionalidad: trabajador?.nacionalidad ?? 'V',
+      trabajador_dni: trabajador?.dni ?? null
+    })
+    .eq('id', id)
+  if (error) throw new Error(error.message)
+}
+
+/**
+ * El buscador de la nómina: la MISMA RPC que usa el selector de Legales,
+ * que además trae el CARGO (`role_name`) — de ahí salen los datos
+ * completos que se muestran al casar.
+ */
+export async function buscarTrabajadoresParaVincular(
+  texto: string
+): Promise<TrabajadorVinculado[]> {
+  const consulta = texto.trim()
+  if (!consulta) return []
+  const { data, error } = await supabase.rpc('listar_trabajadores_equipo', { p_texto: consulta })
+  if (error) throw new Error(error.message)
+  return ((data ?? []) as {
+    nacionalidad: string
+    dni: number
+    name: string | null
+    lastname: string | null
+    sucursal: string | null
+    cargo: string | null
+  }[]).map((f) => ({
+    nacionalidad: f.nacionalidad,
+    dni: f.dni,
+    nombre: [f.name, f.lastname].filter(Boolean).join(' ').trim() || String(f.dni),
+    cargo: f.cargo ?? '',
+    sucursal: f.sucursal ?? ''
+  }))
 }
 
 export async function actualizarUsuario(

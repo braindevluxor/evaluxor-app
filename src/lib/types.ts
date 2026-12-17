@@ -92,6 +92,10 @@ export interface Profile {
   activo: boolean
   intentos_fallidos?: number
   bloqueado?: boolean
+  /** El trabajador de la nómina con el que está «casado»: de ahí salen
+   *  sus datos completos (cédula, cargo, sucursal). `null` = sin vincular. */
+  trabajador_nacionalidad?: string
+  trabajador_dni?: number | null
   /** Última vez que el usuario logró subir datos del dispositivo a la nube. */
   ultima_sync?: string | null
   created_at: string

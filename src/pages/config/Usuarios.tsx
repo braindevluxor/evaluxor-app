@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { crearUsuario, actualizarUsuario, reiniciarContrasena, listarAsignacionesModulosAdmin, asignarModulo, desasignarModulo, listarAsignacionasAdmin, asignarEvaluador, desasignarEvaluador, type CredencialesCreadas, type ProfileVista } from '../../lib/data/usuarios'
+import { crearUsuario, actualizarUsuario, reiniciarContrasena, listarAsignacionesModulosAdmin, asignarModulo, desasignarModulo, listarAsignacionasAdmin, asignarEvaluador, desasignarEvaluador, vincularTrabajador, buscarTrabajadoresParaVincular, type CredencialesCreadas, type ProfileVista, type TrabajadorVinculado } from '../../lib/data/usuarios'
 import { listarModulosAdmin } from '../../lib/data/catalog'
 import { guardarAcceso, listarAccesos, VISTAS_MENU, type AccesosVista } from '../../lib/data/accesos'
 import { supabase } from '../../lib/supabase'
@@ -215,7 +215,20 @@ export function UsuariosPage() {
             <tbody>
               {usuarios.map((u) => (
                 <tr key={u.id} className="border-t border-slate-100">
-                  <td className="px-4 py-3 font-semibold text-slate-700">{u.nombre || '—'}</td>
+                  <td className="px-4 py-3">
+                    <span className="block font-semibold text-slate-700">
+                      {u.nombre || '—'}
+                    </span>
+                    {/* EL TRABAJADOR VINCULADO, con sus datos COMPLETOS de
+                        la nómina: cédula, cargo y sucursal. */}
+                    {u.trabajador ? (
+                      <span className="mt-0.5 block text-[11px] text-slate-500">
+                        {u.trabajador.nacionalidad}-{u.trabajador.dni}
+                        {u.trabajador.cargo ? ` · ${u.trabajador.cargo}` : ''}
+                        {u.trabajador.sucursal ? ` · ${u.trabajador.sucursal}` : ''}
+                      </span>
+                    ) : null}
+                  </td>
                   <td className="px-4 py-3 font-mono text-sm text-primary">{u.usuario || '—'}</td>
                   <td className="px-4 py-3">{u.email}</td>
                   <td className="px-4 py-3">
@@ -309,15 +322,24 @@ export function UsuariosPage() {
         footer={<Button type="submit" form="form-usuario" className="w-full">Guardar cambios</Button>}
       >
         {editando ? (
-          <FormUsuario
-            usuario={editando}
-            sucursales={sucursales}
-            onGuardar={async (cambios) => {
-              await actualizarUsuario(editando.id, cambios)
-              setEditando(null)
-              await cargar()
-            }}
-          />
+          <>
+            <FormUsuario
+              usuario={editando}
+              sucursales={sucursales}
+              onGuardar={async (cambios) => {
+                await actualizarUsuario(editando.id, cambios)
+                setEditando(null)
+                await cargar()
+              }}
+            />
+            {/* EL VÍNCULO CON LA NÓMINA: va aparte del formulario — no es
+                un campo de la cuenta, es con QUIÉN se casa— y con su
+                propio botón, que no dispara el «Guardar cambios» de
+                abajo. */}
+            <div className="mt-4 border-t border-slate-100 pt-4">
+              <VincularTrabajador usuario={editando} onCambio={() => cargar()} />
+            </div>
+          </>
         ) : null}
       </Modal>
 
@@ -936,5 +958,148 @@ function FormUsuarioNuevo({
       </p>
       {enviando ? <p className="text-xs font-semibold text-slate-500">Creando la cuenta…</p> : null}
     </form>
+  )
+}
+
+/**
+ * EL VÍNCULO CON LA NÓMINA: casa el usuario con un trabajador para
+ * mostrar sus datos COMPLETOS (cédula, cargo y sucursal).
+ *
+ * Va dentro del modal de Editar, APARTE del formulario de la cuenta —no
+ * es un campo de la cuenta, es con quién se casa— y con su propio botón,
+ * que no dispara el «Guardar cambios» de abajo.
+ *
+ * El buscador es la MISMA RPC que usa el selector de Legales, que además
+ * trae el CARGO (`role_name`): de ahí salen los datos que se muestran.
+ */
+function VincularTrabajador({
+  usuario,
+  onCambio
+}: {
+  usuario: ProfileVista
+  onCambio: () => void
+}) {
+  const [texto, setTexto] = useState('')
+  const [opciones, setOpciones] = useState<TrabajadorVinculado[]>([])
+  const [buscando, setBuscando] = useState(false)
+  const [guardando, setGuardando] = useState(false)
+
+  // Debounce: dos letras antes de consultar — una consulta por tecla
+  // contra la nómina es demasiado, y sin letras no se pide nada (así el
+  // picker no tira la nómina entera al navegador).
+  useEffect(() => {
+    const consulta = texto.trim()
+    if (usuario.trabajador || consulta.length < 2) {
+      setOpciones([])
+      setBuscando(false)
+      return
+    }
+    let vivo = true
+    setBuscando(true)
+    const timer = window.setTimeout(() => {
+      buscarTrabajadoresParaVincular(consulta)
+        .then((r) => {
+          if (vivo) setOpciones(r)
+        })
+        .catch((e) => {
+          if (vivo) avisar(e instanceof Error ? e.message : 'No se pudo buscar en la nómina.', 'error')
+        })
+        .finally(() => {
+          if (vivo) setBuscando(false)
+        })
+    }, 250)
+    return () => {
+      vivo = false
+      window.clearTimeout(timer)
+    }
+  }, [texto, usuario.trabajador])
+
+  /** `t` para casar; `null` para desvincular. */
+  const guardar = async (t: TrabajadorVinculado | null) => {
+    setGuardando(true)
+    try {
+      await vincularTrabajador(usuario.id, t ? { nacionalidad: t.nacionalidad, dni: t.dni } : null)
+      avisar(
+        t
+          ? `${usuario.nombre || usuario.usuario} quedó casado con ${t.nombre}.`
+          : 'Se quitó el vínculo con la nómina.'
+      )
+      setTexto('')
+      onCambio()
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo guardar el vínculo.', 'error')
+    } finally {
+      setGuardando(false)
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+        Trabajador de la nómina
+      </p>
+
+      {usuario.trabajador ? (
+        // LOS DATOS COMPLETOS: cédula, cargo y sucursal, leídos de la
+        // nómina EN EL MOMENTO —no se guardan en el perfil—, así que si
+        // la persona cambia de cargo o se muda, el vínculo no se
+        // desactualiza.
+        <div className="rounded-xl border border-primary-100 bg-primary-50 px-3 py-2">
+          <p className="text-sm font-bold text-primary-900">{usuario.trabajador.nombre}</p>
+          <p className="text-xs text-primary-700">
+            {usuario.trabajador.nacionalidad}-{usuario.trabajador.dni}
+            {usuario.trabajador.cargo ? ` · ${usuario.trabajador.cargo}` : ''}
+            {usuario.trabajador.sucursal ? ` · ${usuario.trabajador.sucursal}` : ''}
+          </p>
+          <button
+            type="button"
+            onClick={() => void guardar(null)}
+            disabled={guardando}
+            className="mt-1.5 text-xs font-bold text-primary-700 underline disabled:opacity-50"
+          >
+            Desvincular
+          </button>
+        </div>
+      ) : (
+        <>
+          <Input
+            placeholder="Buscar por nombre, apellido o cédula (desde dos letras)…"
+            value={texto}
+            onChange={(e) => setTexto(e.target.value)}
+            disabled={guardando}
+            aria-label="Buscar trabajador para vincular"
+          />
+          {buscando ? <p className="text-xs text-slate-400">Buscando en la nómina…</p> : null}
+          {opciones.length ? (
+            <ul className="max-h-48 overflow-y-auto rounded-xl border border-slate-200">
+              {opciones.map((t) => (
+                <li key={`${t.nacionalidad}-${t.dni}`}>
+                  <button
+                    type="button"
+                    onClick={() => void guardar(t)}
+                    disabled={guardando}
+                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate font-semibold text-slate-700">
+                        {t.nombre}
+                      </span>
+                      <span className="block truncate text-xs text-slate-500">
+                        {t.nacionalidad}-{t.dni}
+                        {t.cargo ? ` · ${t.cargo}` : ''}
+                        {t.sucursal ? ` · ${t.sucursal}` : ''}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-xs font-bold text-primary-700">Vincular</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : texto.trim().length >= 2 && !buscando ? (
+            <p className="text-xs text-slate-400">Nadie en la nómina con ese texto.</p>
+          ) : null}
+        </>
+      )}
+    </div>
   )
 }

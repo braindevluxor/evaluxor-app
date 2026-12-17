@@ -100,6 +100,14 @@ create unique index if not exists uniq_profiles_usuario on public.profiles (lowe
 alter table public.profiles add column if not exists intentos_fallidos int not null default 0;
 alter table public.profiles add column if not exists bloqueado boolean not null default false;
 
+-- EL VÍNCULO CON LA NÓMINA: con qué trabajador "casó" este usuario, para
+-- poder mostrar sus datos COMPLETOS (cédula, cargo, sucursal) desde la
+-- nómina. La identidad canónica es (nacionalidad, dni) —la misma que usa
+-- `legales_caso`— y no un id de la nómina, que cambia si la persona se
+-- muda de sucursal.
+alter table public.profiles add column if not exists trabajador_nacionalidad text not null default 'V';
+alter table public.profiles add column if not exists trabajador_dni bigint;
+
 -- RPC: resolver el correo a partir del usuario para el login (accesible sin sesion).
 -- Ignora a los bloqueados (el login de frente no los deja pasar).
 create or replace function public.email_por_usuario(p_usuario text)
@@ -11277,9 +11285,10 @@ grant execute on function public.gastotrack_admin_departamentos() to authenticat
 create table if not exists public.visita_plan (
   -- Un renglón por día.
   fecha date primary key,
-  sucursal_id uuid references public.sucursales(id) on delete set null,
-  -- Denormalizado, como en el resto de la app: la lista se pinta sin joinar.
-  sucursal_nombre text not null default '',
+  -- LAS HORAS DEL DÍA: cuándo se salió a recorrer y cuándo se volvió a
+  -- la sucursal. `time` (sin fecha) y NULL mientras no se cargue.
+  hora_salida time,
+  hora_retorno time,
   -- El motivo fijo SÓLO cuando no coincide con el historial; NULL = no hace
   -- falta justificar nada.
   motivo text check (motivo is null or motivo in (
@@ -11297,6 +11306,93 @@ create table if not exists public.visita_plan (
   updated_at timestamptz not null default now(),
   constraint visita_plan_justificado check (motivo is null or length(trim(detalle)) > 0)
 );
+
+-- Las columnas nuevas van TAMBIÉN como `alter`: en producción la tabla ya
+-- existe y el `create table if not exists` de arriba no agrega columnas.
+-- Idempotente, se puede pegar las veces que haga falta.
+alter table public.visita_plan add column if not exists hora_salida time;
+alter table public.visita_plan add column if not exists hora_retorno time;
+
+-- El retorno no puede ser anterior a la salida. Va con `drop if exists`
+-- + `add` porque la tabla ya existe: el check del `create table` de arriba
+-- sólo corre en una instalación nueva.
+alter table public.visita_plan drop constraint if exists visita_plan_horas;
+alter table public.visita_plan add constraint visita_plan_horas
+  check (hora_retorno is null or hora_salida is null or hora_retorno >= hora_salida);
+
+-- LAS SUCURSALES DEL DÍA: un plan puede llevar VARIAS (un mismo día se
+-- visitan dos o tres tiendas), y cada una va con SU EVALUADOR.
+create table if not exists public.visita_plan_sucursal (
+  fecha date not null references public.visita_plan(fecha) on delete cascade,
+  -- `on delete cascade` y no `set null`: la clave es (fecha, sucursal), así
+  -- que si la sucursal se borra de la base, la línea del plan se va con ella.
+  sucursal_id uuid not null references public.sucursales(id) on delete cascade,
+  -- Denormalizado, como en el resto de la app: la lista se pinta sin joinar.
+  sucursal_nombre text not null default '',
+  -- QUIÉNES la evalúan: pueden ser VARIAS personas, así que van como DOS
+  -- ARREGLOS (ids y nombres) — el mismo criterio que
+  -- `incidencias.responsables`: lo que es una LISTA no se guarda como una
+  -- referencia. El nombre viaja junto al id para que el plan siga
+  -- leyéndose aunque la persona se vaya de la empresa.
+  evaluadores uuid[] not null default '{}',
+  evaluadores_nombres text[] not null default '{}',
+  primary key (fecha, sucursal_id)
+);
+
+-- Las columnas NUEVAS van TAMBIÉN como `alter`: en producción la tabla ya
+-- existe y el `create table if not exists` de arriba no agrega columnas.
+-- Idempotente, se puede pegar las veces que haga falta.
+alter table public.visita_plan_sucursal
+  add column if not exists evaluadores uuid[] not null default '{}',
+  add column if not exists evaluadores_nombres text[] not null default '{}';
+
+-- MIGRACIÓN de la versión anterior (UNO solo, en `evaluador`): el que
+-- había pasa a ser el PRIMERO de la lista. Mismo truco que el de arriba:
+-- un `do` que mira si la columna vieja existe, así el bloque sigue
+-- idempotente y se puede volver a pegar.
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'visita_plan_sucursal'
+       and column_name = 'evaluador'
+  ) then
+    update public.visita_plan_sucursal
+       set evaluadores = case when evaluador is null
+                             then '{}'::uuid[]
+                             else array[evaluador] end,
+           evaluadores_nombres = case when evaluador is null
+                                     then '{}'::text[]
+                                     else array[evaluador_nombre] end
+     where coalesce(array_length(evaluadores, 1), 0) = 0;
+
+    alter table public.visita_plan_sucursal drop column if exists evaluador;
+    alter table public.visita_plan_sucursal drop column if exists evaluador_nombre;
+  end if;
+end $$;
+
+-- MIGRACIÓN de la versión anterior (UNA sucursal por día, guardada en la
+-- propia `visita_plan`): se pasan las filas a la tabla nueva y recién
+-- después se caen las columnas viejas. Va dentro de un `do` que mira si
+-- la columna todavía existe — así el bloque sigue siendo idempotente y se
+-- puede volver a pegar sin romper.
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'visita_plan'
+       and column_name = 'sucursal_id'
+  ) then
+    insert into public.visita_plan_sucursal (fecha, sucursal_id, sucursal_nombre)
+    select fecha, sucursal_id, sucursal_nombre
+      from public.visita_plan
+     where sucursal_id is not null
+    on conflict do nothing;
+
+    alter table public.visita_plan drop column if exists sucursal_id;
+    alter table public.visita_plan drop column if exists sucursal_nombre;
+  end if;
+end $$;
 
 -- El sello de actualización, con el mismo criterio que en Legales: un
 -- cambio desde cualquier lugar queda registrado.
@@ -11339,8 +11435,19 @@ drop policy if exists visita_plan_gestion on public.visita_plan;
 create policy visita_plan_gestion on public.visita_plan
   for all to authenticated using (public.puede_visitas()) with check (public.puede_visitas());
 
+-- La MISMA cerradura en las sucursales del día: son la mitad del plan.
+alter table public.visita_plan_sucursal enable row level security;
+
+drop policy if exists visita_plan_sucursal_select on public.visita_plan_sucursal;
+create policy visita_plan_sucursal_select on public.visita_plan_sucursal
+  for select to authenticated using (public.puede_visitas());
+drop policy if exists visita_plan_sucursal_gestion on public.visita_plan_sucursal;
+create policy visita_plan_sucursal_gestion on public.visita_plan_sucursal
+  for all to authenticated using (public.puede_visitas()) with check (public.puede_visitas());
+
 -- Sin datos de nadie para anon (los defaults de Supabase le dan todo).
 do $$
 begin
   execute 'revoke all on public.visita_plan from anon';
+  execute 'revoke all on public.visita_plan_sucursal from anon';
 end $$;

@@ -8,6 +8,7 @@ import {
   errorDePlan,
   estadoDelDia,
   lineasDeLaCelda,
+  type PlanSucursal,
   type PlanVisita
 } from './data/visitas'
 
@@ -21,12 +22,23 @@ const datos = fuente('./data/visitas.ts')
 const pantalla = fuente('../pages/visitas/PlanificadorVisitas.tsx')
 const sql = bloqueSql('visitas.sql')
 
-/** Un día cualquiera, para que cada test pida sólo lo que le importa. */
+/** Una sucursal del plan, con sus evaluadores (pueden ser varios). */
+function sucursal(serie: Partial<PlanSucursal>): PlanSucursal {
+  return {
+    sucursalId: 's1',
+    sucursalNombre: 'Norte',
+    evaluadores: [],
+    ...serie
+  }
+}
+
+/** Un día con UNA sucursal: para los tests que no necesitan varias. */
 function plan(serie: Partial<PlanVisita>): PlanVisita {
   return {
     fecha: '2026-12-16',
-    sucursalId: 's1',
-    sucursalNombre: 'Norte',
+    horaSalida: null,
+    horaRetorno: null,
+    sucursales: [sucursal({})],
     motivo: null,
     detalle: '',
     ...serie
@@ -34,21 +46,37 @@ function plan(serie: Partial<PlanVisita>): PlanVisita {
 }
 
 describe('visitas · contra el historial', () => {
-  it('coincide sólo con una evaluación de ESA sucursal en ESA fecha', () => {
+  it('calza sólo si TODAS las sucursales del día están evaluadas', () => {
     const evaluaciones = [
       { fecha: '2026-12-16', sucursalId: 's1' },
       { fecha: '2026-12-16', sucursalId: 's2' }
     ]
-    expect(coincideConHistorial({ fecha: '2026-12-16', sucursalId: 's1' }, evaluaciones)).toBe(true)
-    // Otra sucursal el mismo día: no coincide (hay que justificar).
-    expect(coincideConHistorial({ fecha: '2026-12-16', sucursalId: 's3' }, evaluaciones)).toBe(false)
-    // La misma sucursal en OTRO día tampoco.
-    expect(coincideConHistorial({ fecha: '2026-12-17', sucursalId: 's1' }, evaluaciones)).toBe(false)
-    // Un día SIN ninguna evaluación tampoco coincide: el día sin respaldo
-    // es exactamente lo que hay que justificar.
-    expect(coincideConHistorial({ fecha: '2026-12-20', sucursalId: 's1' }, [])).toBe(false)
-    // Sin sucursal elegida, nunca.
-    expect(coincideConHistorial({ fecha: '2026-12-16', sucursalId: null }, evaluaciones)).toBe(false)
+    // Una sucursal planificada y evaluada → calza.
+    expect(coincideConHistorial('2026-12-16', [sucursal({})], evaluaciones)).toBe(true)
+    // Planificada otra que NO se evaluó → no calza.
+    expect(
+      coincideConHistorial('2026-12-16', [sucursal({ sucursalId: 's3' })], evaluaciones)
+    ).toBe(false)
+    // DOS planificadas y sólo UNA evaluada → no calza: falta la otra.
+    expect(
+      coincideConHistorial(
+        '2026-12-16',
+        [sucursal({}), sucursal({ sucursalId: 's3' })],
+        evaluaciones
+      )
+    ).toBe(false)
+    // Las DOS evaluadas → calza.
+    expect(
+      coincideConHistorial(
+        '2026-12-16',
+        [sucursal({}), sucursal({ sucursalId: 's2' })],
+        evaluaciones
+      )
+    ).toBe(true)
+    // Otra fecha, no.
+    expect(coincideConHistorial('2026-12-17', [sucursal({})], evaluaciones)).toBe(false)
+    // Sin sucursales planificadas, nunca: no hay nada que cruzar.
+    expect(coincideConHistorial('2026-12-16', [], evaluaciones)).toBe(false)
   })
 
   it('el estado de un día: lo ya hecho, lo que falta y lo que AÚN NO LLEGÓ', () => {
@@ -56,29 +84,26 @@ describe('visitas · contra el historial', () => {
     const evaluaciones = [{ fecha: '2026-12-16', sucursalId: 's1' }]
     // Sin plan y sin evaluación: la celda queda vacía.
     expect(estadoDelDia('2026-12-17', undefined, evaluaciones, hoy)).toBe('vacio')
-    // SIN plan pero CON evaluación: se pinta igual —es lo YA hecho, que
-    // antes salía una celda en blanco.
+    // SIN plan pero CON evaluación: se pinta igual —es lo YA hecho.
     expect(estadoDelDia('2026-12-16', undefined, evaluaciones, hoy)).toBe('evaluada')
     // HOY (el día LLEGÓ): se cruza contra el historial.
-    expect(estadoDelDia('2026-12-16', plan({ sucursalId: 's1' }), evaluaciones, hoy)).toBe('coincide')
-    expect(estadoDelDia('2026-12-16', plan({ sucursalId: 's2' }), evaluaciones, hoy)).toBe('pendiente')
+    expect(estadoDelDia('2026-12-16', plan({}), evaluaciones, hoy)).toBe('coincide')
+    expect(
+      estadoDelDia('2026-12-16', plan({ sucursales: [sucursal({ sucursalId: 's2' })] }), evaluaciones, hoy)
+    ).toBe('pendiente')
     expect(
       estadoDelDia(
         '2026-12-16',
-        plan({ sucursalId: 's2', motivo: 'Visite otra sucursal' }),
+        plan({ sucursales: [sucursal({ sucursalId: 's2' })], motivo: 'Visite otra sucursal' }),
         evaluaciones,
         hoy
       )
     ).toBe('justificado')
     // Un día PASADO sin evaluación tampoco calza: falta justificar.
-    expect(estadoDelDia('2026-12-10', plan({ sucursalId: 's1' }), [], hoy)).toBe('pendiente')
-    // EL DÍA AÚN NO LLEGÓ: AMARILLO — todavía no se cruza nada, y no se
-    // le puede pedir justificación al mañana.
-    expect(estadoDelDia('2026-12-20', plan({ sucursalId: 's1' }), [], hoy)).toBe('porvenir')
-    // …aunque traiga una evaluación cargada, el futuro manda amarillo.
-    expect(
-      estadoDelDia('2026-12-20', plan({ sucursalId: 's1' }), evaluaciones, hoy)
-    ).toBe('porvenir')
+    expect(estadoDelDia('2026-12-10', plan({}), [], hoy)).toBe('pendiente')
+    // EL DÍA AÚN NO LLEGÓ: AMARILLO — no se cruza nada todavía.
+    expect(estadoDelDia('2026-12-20', plan({}), [], hoy)).toBe('porvenir')
+    expect(estadoDelDia('2026-12-20', plan({}), evaluaciones, hoy)).toBe('porvenir')
   })
 
   it('una misma fecha lista las sucursales UNA DEBAJO DE LA OTRA', () => {
@@ -87,46 +112,46 @@ describe('visitas · contra el historial', () => {
       ['e2', 'Círculo Militar'],
       ['e3', 'Norte']
     ])
-    const varias = [
+    const evaluadasDelDia = [
       { fecha: '2026-12-16', sucursalId: 'e1' },
       { fecha: '2026-12-16', sucursalId: 'e2' }
     ]
-    // SIN plan: las DOS como RENGLONES SEPARADOS — no van juntadas en una
-    // línea con «·», ni cortadas con «+N».
-    expect(lineasDeLaCelda('2026-12-16', undefined, varias, nombres)).toEqual({
-      principal: '',
+    // SIN plan: las DOS como RENGLONES SEPARADOS.
+    expect(lineasDeLaCelda('2026-12-16', undefined, evaluadasDelDia, nombres)).toEqual({
+      planificadas: [],
       evaluadas: ['Euromaxx Villas de Aragua', 'Círculo Militar']
     })
-    // Tres evaluadas, tres renglones: lo que pone el tope es la altura de
-    // la celda, no la cantidad de sucursales.
-    const tres = [...varias, { fecha: '2026-12-16', sucursalId: 'e3' }]
-    expect(lineasDeLaCelda('2026-12-16', undefined, tres, nombres).evaluadas).toEqual([
+    // CON DOS planificadas: las DOS, una debajo de la otra…
+    const planDos = plan({
+      sucursales: [
+        sucursal({ sucursalId: 'e1', sucursalNombre: 'Euromaxx Villas de Aragua' }),
+        sucursal({ sucursalId: 'e2', sucursalNombre: 'Círculo Militar' })
+      ]
+    })
+    expect(lineasDeLaCelda('2026-12-16', planDos, [], nombres).planificadas).toEqual([
       'Euromaxx Villas de Aragua',
-      'Círculo Militar',
-      'Norte'
+      'Círculo Militar'
     ])
-    // CON plan: la planificada en SU renglón y las evaluadas debajo.
-    const planNorte = plan({ sucursalId: 'e3', sucursalNombre: 'Norte' })
-    expect(lineasDeLaCelda('2026-12-16', planNorte, varias, nombres)).toEqual({
-      principal: 'Norte',
-      evaluadas: ['Euromaxx Villas de Aragua', 'Círculo Militar']
-    })
-    // Si lo evaluado ES lo planificado, la sucursal no se repite.
+    // …y si se evaluó UNA que NO estaba planificada, va debajo (celeste).
     expect(
-      lineasDeLaCelda('2026-12-16', planNorte, [{ fecha: '2026-12-16', sucursalId: 'e3' }], nombres)
+      lineasDeLaCelda('2026-12-16', planDos, [{ fecha: '2026-12-16', sucursalId: 'e3' }], nombres)
+        .evaluadas
+    ).toEqual(['Norte'])
+    // La que SÍ estaba planificada no se repite en dos colores.
+    expect(
+      lineasDeLaCelda('2026-12-16', planDos, [{ fecha: '2026-12-16', sucursalId: 'e1' }], nombres)
         .evaluadas
     ).toEqual([])
     // Un día sin evaluaciones, sin nada que pintar.
     expect(lineasDeLaCelda('2026-12-20', undefined, [], nombres)).toEqual({
-      principal: '',
+      planificadas: [],
       evaluadas: []
     })
   })
 
-  it('si no coincide, el motivo y el detalle son OBLIGATORIOS', () => {
-    // Coincide: no pide nada.
+  it('si no coincide, hay que tener al menos una sucursal, motivo y detalle', () => {
     expect(errorDePlan(plan({}), true)).toBeNull()
-    expect(errorDePlan(plan({ sucursalId: null }), false)).toMatch(/Elegí la sucursal/)
+    expect(errorDePlan(plan({ sucursales: [] }), false)).toMatch(/al menos una sucursal/)
     expect(errorDePlan(plan({ motivo: null }), false)).toMatch(/motivo/)
     expect(
       errorDePlan(plan({ motivo: 'Incumplimiento de transporte', detalle: '   ' }), false)
@@ -137,6 +162,29 @@ describe('visitas · contra el historial', () => {
         false
       )
     ).toBeNull()
+  })
+
+  it('las horas del día: salida y retorno, sin retorno anterior', () => {
+    // Las dos columnas están en la base…
+    expect(sql).toContain('hora_salida time')
+    expect(sql).toContain('hora_retorno time')
+    // …con su check: la BASE no deja un retorno anterior a la salida.
+    expect(sql).toContain(
+      'check (hora_retorno is null or hora_salida is null or hora_retorno >= hora_salida)'
+    )
+    // La pantalla los pide con los dos inputs (con el «Hasta» cruzado)…
+    expect(pantalla).toContain('type="time"')
+    expect(pantalla).toContain('aria-label="Hora de salida"')
+    expect(pantalla).toContain('aria-label="Hora de retorno"')
+    expect(pantalla).toContain('min={horaSalida || undefined}')
+    // …y la capa lo valida ANTES de mandar.
+    expect(datos).toContain('hora_salida: plan.horaSalida || null')
+    expect(errorDePlan(plan({ horaSalida: '08:00', horaRetorno: '07:00' }), true)).toMatch(
+      /anterior a la de salida/
+    )
+    // Con el orden correcto, o sin horas, no molesta.
+    expect(errorDePlan(plan({ horaSalida: '08:00', horaRetorno: '17:30' }), true)).toBeNull()
+    expect(errorDePlan(plan({ horaSalida: null, horaRetorno: null }), true)).toBeNull()
   })
 
   it('los motivos fijos traen el INCUMPLIMIENTO DE TRANSPORTE y los valida la base', () => {
@@ -178,13 +226,8 @@ describe('visitas · dónde vive', () => {
     // después, el día se corrige solo.
     expect(datos).toContain(".from('evaluaciones')")
     expect(datos).toContain("select('fecha, sucursal_id')")
-    // La comparación se hace EN PANTALLA con lo recién cargado (nunca se
-    // guarda): en la grilla con `estadoDelDia` y en el panel con
-    // `coincideConHistorial`.
-    expect(pantalla).toContain('estadoDelDia(fecha, plan, evaluaciones, hoy)')
-    expect(pantalla).toContain(
-      'coincideConHistorial({ fecha: plan.fecha, sucursalId }, evaluaciones)'
-    )
+    // La comparación se hace EN PANTALLA con lo recién cargado.
+    expect(pantalla).toContain('coincideConHistorial(plan.fecha, elegidas, evaluaciones)')
     // Y la justificación vive en la MISMA tabla, con la cerradura del rol.
     expect(sql).toContain('create table if not exists public.visita_plan')
     expect(sql).toContain('create policy visita_plan_gestion on public.visita_plan')
@@ -193,13 +236,41 @@ describe('visitas · dónde vive', () => {
     )
   })
 
+  it('un día lleva VARIAS sucursales y cada una con SUS evaluadores', () => {
+    // La tabla de las sucursales del día, con su clave (fecha, sucursal)
+    // — así el mismo día puede llevar dos o tres tiendas—.
+    expect(sql).toContain('create table if not exists public.visita_plan_sucursal')
+    expect(sql).toContain('primary key (fecha, sucursal_id)')
+    // Y los evaluadores son personas de `profiles` (los roles que crean
+    // evaluaciones) que pueden ser VARIAS por sucursal: van como DOS
+    // ARREGLOS (ids y nombres), no como una referencia única.
+    expect(sql).toContain("evaluadores uuid[] not null default '{}'")
+    expect(sql).toContain("evaluadores_nombres text[] not null default '{}'")
+    expect(datos).toContain("from('profiles')")
+    expect(datos).toContain(".in('rol', ['EVALUADOR', 'LIDER'])")
+    // La pantalla: la lista de sucursales del día y el selector de «Agregar».
+    expect(pantalla).toContain('Sucursales del día')
+    expect(pantalla).toContain('aria-label="Sucursal para agregar"')
+    // Los evaluadores se marcan como CHIPS (clic = entra, clic = sale):
+    // un `<select>` sólo dejaba elegir UNO.
+    expect(pantalla).toContain('aria-pressed={activo}')
+    expect(pantalla).toContain('alternarEvaluador(e.sucursalId, v.id, v.nombre)')
+    // Y el guardado manda los DOS arreglos, en el mismo orden.
+    expect(datos).toContain('evaluadores: s.evaluadores.map((v) => v.id)')
+    expect(datos).toContain('evaluadores_nombres: s.evaluadores.map((v) => v.nombre)')
+    // Y el guardado va en DOS pasos (primero las sucursales, después se
+    // quitan las que ya no están) para no dejar el día sin sus tiendas.
+    expect(datos).toContain("upsert(dia, { onConflict: 'fecha' })")
+    expect(datos).toContain("onConflict: 'fecha,sucursal_id'")
+  })
+
   it('la pantalla muestra el veredicto y sólo pide justificación cuando falla', () => {
     // Los tres estados del día en la grilla.
     expect(pantalla).toContain("'border-emerald-300 bg-emerald-50 hover:bg-emerald-100'")
     expect(pantalla).toContain("'border-amber-300 bg-amber-50 hover:bg-amber-100'")
     expect(pantalla).toContain("'border-red-300 bg-red-50 hover:bg-red-100'")
     // La justificación se pinta SÓLO si no coincide y el día ya llegó…
-    expect(pantalla).toContain('{sucursalId && !coincide && !esFuturo ? (')
+    expect(pantalla).toContain('{elegidas.length && !coincide && !esFuturo ? (')
     // …y el resumen del mes separa lo que falta justificar.
     expect(pantalla).toContain('Sin justificar')
     expect(pantalla).toContain('sinJustificar')
@@ -212,55 +283,33 @@ describe('visitas · dónde vive', () => {
     expect(pantalla).toContain("evaluada: 'Evaluada'")
     // …con su cuadrito en la leyenda.
     expect(pantalla).toContain('evaluada en el historial')
-    // Y CADA sucursal evaluada en su RENGLÓN: en la celda van una
-    // debajo de la otra, no juntadas en una línea.
+    // Y CADA sucursal evaluada en su RENGLÓN.
     expect(pantalla).toContain('{evaluadas.map((n, i) => (')
-    // El panel dice qué registra el historial SIEMPRE: antes sólo lo
-    // mostraba después de elegir una sucursal.
+    // El panel dice qué registra el historial SIEMPRE.
     expect(pantalla).toContain('El historial registra:')
     expect(pantalla).toContain('Ese día no hay evaluaciones registradas.')
-    // Y al cambiar de mes se limpian: si no, el mes nuevo se compararía
-    // contra las evaluaciones del anterior (y si la llamada falla,
-    // quedarían para siempre).
+    // Y al cambiar de mes se limpian.
     expect(pantalla).toContain('setEvaluaciones([])')
   })
 
   it('lo planificado que AÚN NO LLEGÓ va en amarillo, sin pedir justificación', () => {
-    // La regla: planificado y el día no llegó → AMARILLO; llegó y calza
-    // → verde; llegó y no calza → ROJO.
     expect(pantalla).toContain("porvenir: 'border-amber-300 bg-amber-50 hover:bg-amber-100'")
     expect(pantalla).toContain("porvenir: 'Por venir'")
     expect(pantalla).toContain('por venir (el día no llegó)')
-    // El editor avisa que todavía no se cruza nada…
     expect(pantalla).toContain(
       'El día aún no llegó: se cruza con el historial cuando se haga la evaluación.'
     )
-    // …y NO le pide motivo ni detalle: a un día futuro no se lo puede
-    // justificar (se pasa como si calzara sólo para saltear ese freno).
     expect(pantalla).toContain('errorDePlan(armado, coincide || esFuturo)')
-    // El resumen también los separa: un día por venir no cuenta como
-    // «sin justificar».
     expect(pantalla).toContain('const llegados = delMes.filter((p) => p.fecha <= hoy)')
     expect(pantalla).toContain('>Por venir<')
   })
 
   it('la agenda del mes llena el costado, sin pisarse ni esconder sucursales', () => {
-    // La columna derecha quedaba MEDIA PANTALLA EN BLANCO debajo del
-    // editor: ahora lista los días con algo (plan o evaluación), con su
-    // color, y el clic abre ese día.
     expect(pantalla).toContain('const agenda = [...new Set([')
     expect(pantalla).toContain('Agenda de ${MESES[mes.mes]}')
     expect(pantalla).toContain('onClick={() => setDia(fecha)}')
-    // Cada renglón lleva el MISMO color que la celda de la grilla.
     expect(pantalla).toContain('style={{ background: COLOR_ESTADO[estado] }}')
-    // LA FECHA NO PISA EL NOMBRE: la columna mide w-20 (80px), que sí le
-    // entra a `08/12/2026` (~65px) — con w-12 (48px) se desbordaba de su
-    // caja y pisaba la sucursal.
     expect(pantalla).toContain('w-20 shrink-0 pt-0.5 font-bold tabular-nums text-slate-600')
-    // Y lista TODAS las sucursales del día, una debajo de la otra, por el
-    // MISMO camino que la celda de la grilla: antes sólo pintaba la
-    // planificada y una evaluada de más («IPSFA, Santa Rita y La Mora»
-    // salía como «Santa Rita»).
     expect(pantalla).toContain('...evaluadas.map((n) => ({ texto: n, celeste: true }))')
     expect(pantalla).toContain('block truncate')
   })
