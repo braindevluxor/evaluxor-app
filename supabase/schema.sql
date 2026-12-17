@@ -10012,7 +10012,11 @@ create table if not exists public.acuerdo_tipo_espacio (
 insert into public.acuerdo_tipo_espacio (nombre) values
   ('Cabezal'), ('Góndola'), ('Checkout'), ('Verificador de precios'),
   ('Pantalla'), ('Publiposte'), ('Valla publicitaria'), ('Exhibidor'),
-  ('Microperforado'), ('Otro')
+  ('Microperforado'), ('Otro'),
+  -- Los TRES que trae el archivo de Acuerdos comerciales (hoja «espacios»,
+  -- columna Tipo): sin ellos la importación no tiene dónde poner los
+  -- espacios de redes sociales, los adicionales y el encarte.
+  ('Redes sociales'), ('Espacios adicionales'), ('Encarte')
 on conflict (nombre) do nothing;
 
 create table if not exists public.acuerdo_catalogo (
@@ -10106,6 +10110,117 @@ alter table public.acuerdo_espacio add constraint acuerdo_espacio_alto_chk
   check (alto >= 0 and alto <= 100);
 
 create index if not exists idx_acuerdo_espacio_sucursal on public.acuerdo_espacio (sucursal_id);
+
+-- ----------------------------------------------------------------------------
+-- LA IMPORTACIÓN DESDE EL ARCHIVO DE ACUERDOS COMERCIALES
+--
+-- El Excel del sistema origen trae, por espacio, su CATEGORÍA comercial
+-- (SILVER o GOLD) y su CLASE (FÍSICO o DIGITAL — el de las redes sociales).
+-- Las dos son sólo datos del archivo: no cambian cómo se pinta el plano ni
+-- quién puede alquilar, y por eso nacen VACÍAS — los espacios cargados a
+-- mano desde la pantalla no las tienen.
+-- ----------------------------------------------------------------------------
+alter table public.acuerdo_espacio add column if not exists categoria text;
+alter table public.acuerdo_espacio drop constraint if exists acuerdo_espacio_categoria_chk;
+alter table public.acuerdo_espacio add constraint acuerdo_espacio_categoria_chk
+  check (categoria is null or categoria in ('SILVER', 'GOLD'));
+
+alter table public.acuerdo_espacio add column if not exists clase text;
+alter table public.acuerdo_espacio drop constraint if exists acuerdo_espacio_clase_chk;
+alter table public.acuerdo_espacio add constraint acuerdo_espacio_clase_chk
+  check (clase is null or clase in ('FÍSICO', 'DIGITAL'));
+
+-- Las sucursales con su NÚMERO DE TIENDA (`shop_id`): la importación casa la
+-- «Localización» del archivo —que llega como «012 Supermercados Luxor…»— por
+-- ese número, que es el prefijo de tres dígitos. Sólo id, nombre y número:
+-- ni direcciones ni gerentes, lo mismo que `ver_sucursales_menu()`.
+create or replace function public.ver_sucursales_acuerdos()
+returns jsonb
+language sql stable security definer set search_path = public
+as $$
+  select coalesce(
+    jsonb_agg(jsonb_build_object('id', s.id, 'nombre', s.nombre, 'shop_id', s.shop_id) order by s.nombre),
+    '[]'::jsonb
+  )
+  from public.sucursales s
+  where s.activa
+$$;
+
+revoke execute on function public.ver_sucursales_acuerdos() from public, anon;
+grant execute on function public.ver_sucursales_acuerdos() to authenticated;
+
+-- LA IMPORTACIÓN: los ~660 espacios del archivo en UNA llamada y UNA
+-- transacción —o entra todo o no entra nada—. Es `security definer` porque
+-- la invoca el Coordinador desde SU pantalla con las filas YA CASADAS
+-- (sucursal y tipo resueltos en el cliente); el permiso se chequea ACÁ con
+-- `es_coordinador_acu()`, el mismo que pide la RLS de la tabla.
+--
+-- Donde el espacio YA EXISTÍA (misma sucursal y mismo código) se actualizan
+-- los datos del archivo y NO se toca x/y: la posición es del plano y la puso
+-- quien lo acomodó — re-importar no devuelve nada a la grilla. Sólo los
+-- espacios NUEVOS nacen repartidos (la grilla la calcula la pantalla).
+create or replace function public.importar_espacios_acuerdos(p_filas jsonb)
+returns jsonb
+language plpgsql volatile security definer set search_path = public
+as $$
+declare
+  v_insertados integer := 0;
+  v_actualizados integer := 0;
+  v_nuevo boolean;
+  v_fila jsonb;
+begin
+  if not public.es_coordinador_acu() then
+    raise exception 'Sólo el Coordinador de Acuerdos puede importar espacios.';
+  end if;
+  if p_filas is null or jsonb_typeof(p_filas) <> 'array' then
+    raise exception 'La importación viene vacía: volvé a cargar el archivo.';
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(p_filas) f
+     where not exists (select 1 from public.sucursales s where s.id = (f->>'sucursal_id')::uuid)
+  ) then
+    raise exception 'Hay espacios de una sucursal que ya no existe: volvé a cargar el archivo.';
+  end if;
+
+  for v_fila in select * from jsonb_array_elements(p_filas) loop
+    -- `xmax = 0` es cómo se distingue un INSERT de un UPDATE en el
+    -- `on conflict`: la fila devuelta trae esa columna del sistema.
+    with nueva as (
+      insert into public.acuerdo_espacio
+        (sucursal_id, tipo_id, codigo, detalle, x, y, categoria, clase)
+      values (
+        (v_fila->>'sucursal_id')::uuid,
+        (v_fila->>'tipo_id')::uuid,
+        v_fila->>'codigo',
+        coalesce(v_fila->>'detalle', ''),
+        (v_fila->>'x')::numeric,
+        (v_fila->>'y')::numeric,
+        nullif(v_fila->>'categoria', ''),
+        nullif(v_fila->>'clase', '')
+      )
+      on conflict (sucursal_id, codigo) do update
+        set detalle = excluded.detalle,
+            tipo_id = excluded.tipo_id,
+            categoria = excluded.categoria,
+            clase = excluded.clase,
+            updated_at = now()
+      returning (xmax = 0) as insertado
+    )
+    select insertado into v_nuevo from nueva;
+
+    if v_nuevo then
+      v_insertados := v_insertados + 1;
+    else
+      v_actualizados := v_actualizados + 1;
+    end if;
+  end loop;
+
+  return jsonb_build_object('insertados', v_insertados, 'actualizados', v_actualizados);
+end;
+$$;
+
+revoke execute on function public.importar_espacios_acuerdos(jsonb) from public, anon;
+grant execute on function public.importar_espacios_acuerdos(jsonb) to authenticated;
 
 -- ----------------------------------------------------------------------------
 -- EL ACUERDO COMERCIAL: entre MERCADO (el espacio) y PROVEEDOR.

@@ -31,14 +31,15 @@ describe('acuerdos comerciales · la ruta y el menú', () => {
   })
 
   it('el menú ofrece el módulo a los tres roles y sólo a ellos', () => {
-    // Las CINCO vistas del módulo, como submenús de «Comercial». La vista
+    // Las SEIS vistas del módulo, como submenús de «Comercial». La vista
     // «Acuerdos» (la lista) se fue: el alta y la gestión viven en Historial.
     for (const ruta of [
       '/acuerdos',
       '/acuerdos/planos',
       '/acuerdos/proveedores',
       '/acuerdos/calendario',
-      '/acuerdos/historial'
+      '/acuerdos/historial',
+      '/acuerdos/importar'
     ]) {
       expect(consola).toContain(`to: '${ruta}'`)
     }
@@ -67,7 +68,8 @@ describe('acuerdos comerciales · la ruta y el menú', () => {
       '/acuerdos/planos',
       '/acuerdos/proveedores',
       '/acuerdos/calendario',
-      '/acuerdos/historial'
+      '/acuerdos/historial',
+      '/acuerdos/importar'
     ]) {
       expect(consola).toContain(`'${ruta}': {`)
     }
@@ -355,5 +357,96 @@ describe('acuerdos comerciales · el bloque en el esquema', () => {
 
     // Los checks de rol de los dos roles nuevos.
     expect(sql).toContain("'COOR_ACU','AUD_EX'")
+  })
+})
+
+describe('acuerdos comerciales · la importación del archivo', () => {
+  const consola = fuente('../components/layouts/ConsoleLayout.tsx')
+  const pagina = fuente('../pages/acuerdos/AcuerdosComerciales.tsx')
+  const pantalla = fuente('../pages/acuerdos/ImportarEspacios.tsx')
+  const datos = fuente('./data/acuerdos.ts')
+  const sql = bloqueSql('acuerdos-comerciales.sql')
+
+  it('la vista existe, con su ruta, su título y su enlace en el menú', () => {
+    expect(pagina).toContain("importar: '/acuerdos/importar'")
+    expect(pagina).toContain("vista === 'importar'")
+    expect(pagina).toContain('<ImportarEspacios')
+    expect(consola).toContain("'/acuerdos/importar': {")
+
+    // El enlace es del COORDINADOR: ni el Líder ni el Auditor lo ven (el
+    // mismo que puede escribir en la tabla, según la RLS).
+    const item = /to: '\/acuerdos\/importar'[\s\S]{0,200}roles: \[([^\]]+)\]/.exec(consola)
+    expect(item).toBeTruthy()
+    expect(item![1]).toContain("'COOR_ACU'")
+    expect(item![1]).not.toContain("'LIDER'")
+    expect(item![1]).not.toContain("'AUD_EX'")
+  })
+
+  it('la pantalla va en DOS pasos: primero lee y muestra, después escribe', () => {
+    expect(pantalla).toContain('type="file"')
+    // Paso 1: lee el archivo y lo casa, sin tocar la base.
+    expect(pantalla).toContain('prepararImportacion')
+    expect(pantalla).toContain('Esto es lo que trae')
+    // Paso 2: recién ahí se manda a la base.
+    expect(pantalla).toContain('importarEspaciosDelXlsx')
+    expect(pantalla).toContain('Importar ')
+    // Sin permiso no hay carga.
+    expect(pantalla).toContain('puedeGestionar')
+    expect(pantalla).toContain('Sólo el Coordinador importa')
+  })
+
+  it('la capa de datos usa las DOS RPC de la importación', () => {
+    expect(datos).toContain("rpc('ver_sucursales_acuerdos')")
+    expect(datos).toContain("rpc('importar_espacios_acuerdos'")
+    expect(datos).toContain('export async function listarEspaciosExistentes')
+    // El `shop_id` viaja con la sucursal: es con lo que se casa el archivo.
+    expect(datos).toContain('shop_id: string | null')
+    // La lista vieja (sin número de tienda) ya no le sirve a este módulo.
+    expect(datos).not.toContain("rpc('ver_sucursales_menu')")
+  })
+
+  it('la base tiene las columnas nuevas, la siembra y las dos funciones', () => {
+    expect(sql).toContain('add column if not exists categoria text')
+    expect(sql).toContain('add column if not exists clase text')
+    // Los tres tipos que trae el archivo.
+    expect(sql).toContain("('Redes sociales'), ('Espacios adicionales'), ('Encarte')")
+    expect(sql).toContain('create or replace function public.ver_sucursales_acuerdos()')
+    expect(sql).toContain('create or replace function public.importar_espacios_acuerdos(p_filas jsonb)')
+    // En un espacio que ya existía se actualizan los datos…
+    expect(sql).toMatch(/on conflict \(sucursal_id, codigo\) do update\s+set/)
+    // …y NO la posición del plano: eso es del usuario, no del archivo.
+    expect(sql).not.toMatch(/on conflict \(sucursal_id, codigo\) do update\s+set[^;]*\bx = excluded\b/)
+    expect(sql).toMatch(/on conflict \(sucursal_id, codigo\) do update\s+set[^;]*updated_at = now\(\)/)
+  })
+})
+
+describe('acuerdos comerciales · el plano en PDF', () => {
+  const pantalla = fuente('../pages/acuerdos/PlanoAcuerdos.tsx')
+  const datos = fuente('./data/acuerdos.ts')
+  const conversor = fuente('./pdfPlano.ts')
+  const vite = fuente('../../vite.config.ts')
+
+  it('la pantalla acepta PDF e imagen, y mientras convierte lo dice', () => {
+    expect(pantalla).toContain('accept="image/*,.pdf,application/pdf"')
+    expect(pantalla).toContain('se convierte solo')
+    // La conversión tarda más que una subida: el botón no se queda mudo.
+    expect(pantalla).toContain('setSubiendo(true)')
+    expect(pantalla).toContain('Procesando…')
+  })
+
+  it('la capa convierte el PDF ANTES de subir: al bucket llega una imagen', () => {
+    expect(datos).toContain("file.type === 'application/pdf' ? await pdfAPrimeraImagen(file) : file")
+    expect(datos).toContain("import { pdfAPrimeraImagen } from '../pdfPlano'")
+    // La extensión sale del ARCHIVO QUE SE SUBE, que ya es un bitmap.
+    expect(datos).toMatch(/const aSubir =[\s\S]{0,140}const ext = extension\(aSubir\)/)
+  })
+
+  it('pdf.js se carga DIFERIDO y sus datos quedan fuera del precaché', () => {
+    // Sólo quien convierte un PDF paga la librería y su worker.
+    expect(conversor).toContain("import('pdfjs-dist')")
+    expect(conversor).toContain("import('pdfjs-dist/build/pdf.worker.min.mjs?url')")
+    // Fuentes, mapas y códecs (~3 MB) no pesan en la instalación del SW.
+    expect(conversor).toContain('pdfjs/')
+    expect(vite).toContain("'**/pdfjs/**'")
   })
 })

@@ -1,4 +1,4 @@
-import { Gavel, Gauge, Handshake, LogOut, MapPin, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, X, ChevronDown } from 'lucide-react'
+import { FileUp, Gavel, Gauge, Handshake, LogOut, MapPin, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, X, ChevronDown } from 'lucide-react'
 import { FaBookOpen, FaChartColumn, FaClipboardCheck, FaClockRotateLeft, FaFolderOpen, FaGear, FaGlobe, FaHeadset, FaListCheck, FaScaleBalanced, FaSeedling, FaStore, FaStar, FaTable, FaTrophy, FaUsers, FaWallet } from 'react-icons/fa6'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
@@ -99,7 +99,7 @@ const enlaces: SeccionMenu[] = [
   // módulo es un enlace con SU ruta: así se comparte el enlace y recargar
   // no devuelve a la primera pantalla.
   //
-  // Las CINCO vistas colgan de un SUBMENÚ desplegable («Acuerdos comerciales»):
+  // Las SEIS vistas colgan de un SUBMENÚ desplegable («Acuerdos comerciales»):
   // para el Coordinador y el Auditor este módulo es el menú entero, y los
   // renglones fijos dejaban el resto de la barra sin aire. El submenú nace
   // abierto cuando el menú está parado en una de sus rutas. La vista
@@ -112,7 +112,11 @@ const enlaces: SeccionMenu[] = [
     // El hijo usa la firma y no el apretón de manos: el apretón es el del
     // padre, y con el mismo icono uno encima del otro parecían el mismo botón.
     { to: '/acuerdos/calendario', label: 'Calendario', icon: <FaClockRotateLeft className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
-    { to: '/acuerdos/historial', label: 'Historial', icon: <FaFolderOpen className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] }
+    { to: '/acuerdos/historial', label: 'Historial', icon: <FaFolderOpen className="h-5 w-5" />, roles: ['LIDER', 'COOR_ACU', 'AUD_EX'] },
+    // Importar el archivo del sistema origen es GESTIÓN: sólo el Coordinador
+    // —el mismo que la RLS de la tabla y la guarda de la pantalla—, así que
+    // para el Líder y el Auditor este enlace ni aparece.
+    { to: '/acuerdos/importar', label: 'Importar espacios', icon: <FileUp className="h-5 w-5" />, roles: ['COOR_ACU'] }
   ], submenu: { label: 'Acuerdos comerciales', icon: <Handshake className="h-5 w-5" /> } },
   // LEGALES: los casos de la empresa con sus trabajadores. Van los DOS roles
   // del módulo —el mismo par que los bonos, porque la casa de los casos
@@ -235,6 +239,10 @@ const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
   '/acuerdos/historial': {
     titulo: 'Historial de rentas',
     subtitulo: 'Todas las rentas que existieron, con su cumplimiento — y donde se crean y gestionan'
+  },
+  '/acuerdos/importar': {
+    titulo: 'Importar espacios',
+    subtitulo: 'Carga el archivo del sistema origen: los espacios de cada tienda y sus posiciones'
   },
   // OJO con la barra: `/gran-cosecha` (sin más) YA NO es la consola — es la
   // redirección a la landing pública. El concurso vive en `/gran-cosecha/proyectos`.

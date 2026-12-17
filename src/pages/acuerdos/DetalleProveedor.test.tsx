@@ -79,7 +79,7 @@ const proveedor: Proveedor = {
   activo: true
 }
 
-const sucursales: SucursalAcuerdo[] = [{ id: 'suc-1', nombre: 'Las Mercedes' }]
+const sucursales: SucursalAcuerdo[] = [{ id: 'suc-1', nombre: 'Las Mercedes', shop_id: '1' }]
 const cobros: CobroConAcuerdo[] = []
 
 let container: HTMLDivElement | undefined

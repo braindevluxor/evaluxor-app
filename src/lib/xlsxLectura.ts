@@ -35,3 +35,18 @@ export async function leerMatrizXlsx(archivo: Blob, hoja?: string): Promise<unkn
   }
   return hojas.find((h) => h.data?.length)?.data ?? []
 }
+
+/**
+ * TODAS las hojas del archivo, por nombre: `{ espacios: [...], posiciones: [...] }`.
+ *
+ * Para los Excel de VARIAS hojas que se cruzan entre sí —como el de
+ * Acuerdos comerciales, donde la hoja «posiciones» apunta a los espacios de
+ * la hoja «espacios»—: leerlas por separado abriría el archivo dos veces y
+ * nadie garantizaría que las dos lecturas sean de la misma planilla.
+ */
+export async function leerHojasXlsx(archivo: Blob): Promise<Record<string, unknown[][]>> {
+  const hojas = await readXlsxFile(archivo)
+  const salida: Record<string, unknown[][]> = {}
+  for (const hoja of hojas) salida[hoja.sheet] = hoja.data ?? []
+  return salida
+}

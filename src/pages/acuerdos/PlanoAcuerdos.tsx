@@ -162,7 +162,15 @@ export function PlanoAcuerdos({
   /** El trazo arrastrado (cuadro/círculo), en % del plano, mientras se dibuja. */
   const [trazo, setTrazo] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
   const [guardando, setGuardando] = useState(false)
+  /** Subiendo o convirtiendo el plano: el botón lo dice mientras tanto. */
+  const [subiendo, setSubiendo] = useState(false)
   const [borrar, setBorrar] = useState<Espacio | null>(null)
+  /**
+   * El espacio que se está editando. Los datos que trae EL ARCHIVO
+   * (categoría y clase) se muestran sólo para leer: los pone la
+   * importación y no se editan a mano desde acá.
+   */
+  const editando = editandoId ? (espacios.find((e) => e.id === editandoId) ?? null) : null
 
   /** El acuerdo VIGENTE de un espacio (el que le da el color). */
   const acuerdoDe = (espacioId: string) =>
@@ -385,12 +393,17 @@ export function PlanoAcuerdos({
 
   const subir = async (file?: File | null) => {
     if (!file || !sucursalId) return
+    setSubiendo(true)
     try {
+      // Si es un PDF, la capa lo convierte en imagen antes de subirlo (el
+      // plano del módulo es un bitmap: encima se posicionan los espacios).
       await subirPlano(sucursalId, file)
       avisar('Plano actualizado.')
       onRecargar()
     } catch (e) {
       avisar(e instanceof Error ? e.message : 'No se pudo subir el plano.', 'error')
+    } finally {
+      setSubiendo(false)
     }
   }
 
@@ -419,12 +432,18 @@ export function PlanoAcuerdos({
 
           {puedeGestionar ? (
             <>
-              <label className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50">
+              <label
+                className={`inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
+                  subiendo
+                    ? 'border-primary-200 bg-primary-50 text-primary-700'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
                 <Upload className="h-4 w-4" />
-                {plano ? 'Cambiar plano' : 'Subir plano'}
+                {subiendo ? 'Procesando…' : plano ? 'Cambiar plano' : 'Subir plano'}
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/*,.pdf,application/pdf"
                   className="hidden"
                   onChange={(e) => {
                     void subir(e.target.files?.[0])
@@ -445,7 +464,7 @@ export function PlanoAcuerdos({
           title="Sin plano para esta sucursal"
           subtitle={
             puedeGestionar
-              ? 'Subí la imagen del piso de venta para empezar a ubicar los espacios (cabezales, góndolas, checkout…).'
+              ? 'Subí la imagen del piso de venta —o el plano en PDF, que se convierte solo— para empezar a ubicar los espacios (cabezales, góndolas, checkout…).'
               : 'El Coordinador de Acuerdos todavía no cargó el plano de esta sucursal.'
           }
         />
@@ -843,6 +862,16 @@ export function PlanoAcuerdos({
                 placeholder="Ej: entrada del supermercado, a la derecha"
               />
             </Field>
+
+            {editando?.categoria || editando?.clase ? (
+              <p className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                <span className="font-bold uppercase tracking-wide text-slate-400">Del archivo</span>
+                <span className="ml-2 text-slate-700">
+                  {[editando.categoria, editando.clase].filter(Boolean).join(' · ')}
+                </span>
+                <span className="ml-1">(viene de la importación)</span>
+              </p>
+            ) : null}
 
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label="Forma en el plano">

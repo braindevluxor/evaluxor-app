@@ -75,7 +75,11 @@ const DDL = `
 
   create table public.sucursales (
     id uuid primary key default gen_random_uuid(),
-    nombre text not null
+    nombre text not null,
+    -- Las DOS columnas reales que usa la importación: shop_id es con lo que
+    -- se casa la «Localización» del archivo y activa filtra la lista.
+    shop_id text,
+    activa boolean not null default true
   );
 
   -- La función puede_ver_vista vive en el bloque accesos-vistas.sql y este
@@ -103,7 +107,7 @@ beforeAll(async () => {
     `insert into auth.users (id) values ('${LIDER}'), ('${COOR}'), ('${AUD}'), ('${EVALUADOR}')`
   )
   await db.exec(
-    `insert into public.sucursales (id, nombre) values ('${SUCURSAL}', 'Luxor Central')`
+    `insert into public.sucursales (id, nombre, shop_id) values ('${SUCURSAL}', 'Luxor Central', '9')`
   )
   await db.exec(
     `insert into public.profiles (id, nombre, rol, sucursal_id) values
@@ -147,8 +151,10 @@ async function contar(sql: string): Promise<number> {
 }
 
 describe('acuerdos-comerciales.sql · los catálogos nacen sembrados', () => {
-  it('diez tipos de espacio y las seis opciones del formulario', async () => {
-    expect(await contar(`select count(*)::int as n from public.acuerdo_tipo_espacio`)).toBe(10)
+  it('trece tipos de espacio y las seis opciones del formulario', async () => {
+    // Los diez de la pantalla más los TRES que trae el archivo de
+    // importación (Redes sociales, Espacios adicionales y Encarte).
+    expect(await contar(`select count(*)::int as n from public.acuerdo_tipo_espacio`)).toBe(13)
     expect(
       await contar(`select count(*)::int as n from public.acuerdo_catalogo where clase = 'FRECUENCIA'`)
     ).toBe(4)
@@ -457,5 +463,105 @@ describe('acuerdos-comerciales.sql · el bucket', () => {
       'acuerdos_subida',
       'acuerdos_ver'
     ])
+  })
+})
+
+/**
+ * LA IMPORTACIÓN DEL ARCHIVO DE ESPACIOS Y POSICIONES
+ *
+ * Dos piezas que sólo la base garantiza: que la lista de sucursales traiga
+ * el NÚMERO con el que se casa la «Localización» del archivo, y que la
+ * importación sea del Coordinador —el mismo permiso que la RLS— y no toque
+ * la POSICIÓN de un espacio que ya existía.
+ *
+ * Va al final del archivo a propósito: agrega filas a `acuerdo_espacio` y
+ * los tests de arriba cuentan las que hay.
+ */
+describe('acuerdos-comerciales.sql · la importación del archivo', () => {
+  /** Las filas ya casadas, tal cual las manda la pantalla. */
+  function filas(tipo: string) {
+    return [
+      {
+        sucursal_id: SUCURSAL,
+        tipo_id: tipo,
+        codigo: 'LV1 Línea de caja',
+        detalle: 'Cabezal LV1',
+        x: 10,
+        y: 20,
+        categoria: 'SILVER',
+        clase: 'FÍSICO'
+      },
+      {
+        sucursal_id: SUCURSAL,
+        tipo_id: tipo,
+        codigo: 'IP1 Línea de Caja',
+        detalle: 'Cabezal IP1',
+        x: 30,
+        y: 40,
+        categoria: 'GOLD',
+        clase: 'FÍSICO'
+      }
+    ]
+  }
+
+  async function tipoDe(nombre: string): Promise<string> {
+    const r = await db.query<{ id: string }>(
+      `select id from public.acuerdo_tipo_espacio where nombre = $1`,
+      [nombre]
+    )
+    return r.rows[0].id
+  }
+
+  async function importar(quien: string, cuerpo: unknown): Promise<{ insertados: number; actualizados: number }> {
+    let resultado = { insertados: 0, actualizados: 0 }
+    await conRol(quien, async () => {
+      const r = await db.query<{ v: { insertados: number; actualizados: number } }>(
+        `select public.importar_espacios_acuerdos($1::jsonb) as v`,
+        [JSON.stringify(cuerpo)]
+      )
+      resultado = r.rows[0].v
+    })
+    return resultado
+  }
+
+  it('la lista de sucursales trae el NÚMERO de tienda con que se casa el archivo', async () => {
+    const r = await db.query<{ v: { id: string; nombre: string; shop_id: string }[] }>(
+      `select public.ver_sucursales_acuerdos() as v`
+    )
+    expect(r.rows[0].v).toEqual([{ id: SUCURSAL, nombre: 'Luxor Central', shop_id: '9' }])
+  })
+
+  it('el Coordinador importa: inserta los nuevos y NO mueve la posición de los que ya estaban', async () => {
+    const tipo = await tipoDe('Cabezal')
+    expect(await importar(COOR, filas(tipo))).toEqual({ insertados: 2, actualizados: 0 })
+
+    // Alguien acomodó ese espacio a mano sobre el plano…
+    await db.query(`update public.acuerdo_espacio set x = 99, y = 99 where codigo = 'LV1 Línea de caja'`)
+
+    // …y llega una re-importación con otros datos y OTRA posición.
+    const otraVez = filas(tipo).map((f) =>
+      f.codigo === 'LV1 Línea de caja' ? { ...f, detalle: 'Cabezal LV1 (v2)', x: 1, y: 1 } : f
+    )
+    expect(await importar(COOR, otraVez)).toEqual({ insertados: 0, actualizados: 2 })
+
+    const fila = await db.query<{ x: number; y: number; detalle: string; categoria: string }>(
+      `select x::float8 as x, y::float8 as y, detalle, categoria
+         from public.acuerdo_espacio where codigo = 'LV1 Línea de caja'`
+    )
+    // Los datos del archivo SÍ se actualizaron; la posición, no.
+    expect(fila.rows[0]).toEqual({ x: 99, y: 99, detalle: 'Cabezal LV1 (v2)', categoria: 'SILVER' })
+  })
+
+  it('el LÍDER no importa: es el MISMO permiso que la RLS de la tabla', async () => {
+    const tipo = await tipoDe('Cabezal')
+    await expect(importar(LIDER, filas(tipo))).rejects.toThrow(/Coordinador/i)
+  })
+
+  it('una sucursal que ya no existe corta la importación entera, sin escribir nada', async () => {
+    const tipo = await tipoDe('Cabezal')
+    const antes = await contar(`select count(*)::int as n from public.acuerdo_espacio`)
+    const malas = [{ ...filas(tipo)[0], sucursal_id: '00000000-0000-0000-0000-0000000000ff' }]
+    await expect(importar(COOR, malas)).rejects.toThrow(/sucursal que ya no existe/i)
+    expect(await contar(`select count(*)::int as n from public.acuerdo_espacio`)).toBe(antes)
   })
 })

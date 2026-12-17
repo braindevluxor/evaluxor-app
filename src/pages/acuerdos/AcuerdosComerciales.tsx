@@ -40,6 +40,7 @@ import {
   type TipoEspacio
 } from '../../lib/data/acuerdos'
 import { PlanoAcuerdos } from './PlanoAcuerdos'
+import { ImportarEspacios } from './ImportarEspacios'
 import { CalendarioAcuerdos } from './CalendarioAcuerdos'
 import { DashboardAcuerdos } from './DashboardAcuerdos'
 import { DetalleProveedor } from './DetalleProveedor'
@@ -48,7 +49,7 @@ import { datosDeContrato, descargarContratoAcuerdo } from '../../lib/pdf/acuerdo
 import { SelectorRango } from './SelectorRango'
 import { Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
 
-type Vista = 'dashboard' | 'planos' | 'proveedores' | 'proveedor' | 'calendario' | 'historial'
+type Vista = 'dashboard' | 'planos' | 'proveedores' | 'proveedor' | 'calendario' | 'historial' | 'importar'
 
 /** `/acuerdos/proveedores/<id>`: la vista propia de UN proveedor. */
 const RUTA_PROVEEDOR = /^\/acuerdos\/proveedores\/([^/]+)$/
@@ -68,7 +69,8 @@ const RUTAS_VISTA: Record<Vista, string> = {
   proveedores: '/acuerdos/proveedores',
   proveedor: '/acuerdos/proveedores/:id',
   calendario: '/acuerdos/calendario',
-  historial: '/acuerdos/historial'
+  historial: '/acuerdos/historial',
+  importar: '/acuerdos/importar'
 }
 
 function vistaDeRuta(pathname: string): Vista {
@@ -620,6 +622,14 @@ export function AcuerdosPage() {
             avisar('Espacio guardado.')
             setEspacios(await listarEspaciosTodos())
           }}
+        />
+      ) : null}
+
+      {/* ===================== VISTA: IMPORTAR ===================== */}
+      {vista === 'importar' ? (
+        <ImportarEspacios
+          puedeGestionar={puedeGestionar}
+          onRecargarEspacios={async () => setEspacios(await listarEspaciosTodos())}
         />
       ) : null}
 

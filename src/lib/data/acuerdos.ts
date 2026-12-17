@@ -1,5 +1,7 @@
 import { supabase } from '../supabase'
 import { colorLibre } from '../acuerdos'
+import { pdfAPrimeraImagen } from '../pdfPlano'
+import type { EspacioExistente, EspacioImportado } from '../acuerdosImportacion'
 
 /**
  * ACUERDOS COMERCIALES: LA CAPA DE DATOS
@@ -59,6 +61,14 @@ export interface Espacio {
   /** Tamaño en % del alto de la imagen (0 en un punto). */
   alto: number
   activo: boolean
+  /**
+   * Categoría comercial que trae el archivo de importación (SILVER o GOLD).
+   * Vacía en los espacios cargados a mano: es un dato del origen, no cambia
+   * ni el color ni quién puede alquilar.
+   */
+  categoria: 'SILVER' | 'GOLD' | null
+  /** Clase del archivo: FÍSICO o DIGITAL (el de las redes sociales). */
+  clase: 'FÍSICO' | 'DIGITAL' | null
 }
 
 export interface Acuerdo {
@@ -100,10 +110,15 @@ export interface Cobro {
   comprobante_tipo: 'pdf' | 'imagen' | null
 }
 
-/** Una sucursal para el selector del plano (id + nombre, nada más). */
+/** Una sucursal para el selector del plano (id, nombre y su NÚMERO de tienda). */
 export interface SucursalAcuerdo {
   id: string
   nombre: string
+  /**
+   * El número de tienda (`shop_id`): es con lo que la importación casa la
+   * «Localización» del archivo, que viene como «012 Supermercados Luxor…».
+   */
+  shop_id: string | null
 }
 
 export interface PlanoSucursal {
@@ -115,12 +130,14 @@ export interface PlanoSucursal {
 /* --- Catálogos y sucursales ------------------------------------------------ */
 
 /**
- * Las sucursales con su plano: pasa por la RPC pública `ver_sucursales_menu`
- * (devuelve sólo id y nombre), porque `sucursales` es de sólo-Líder en RLS
- * y este módulo lo ven también el Coordinador y el Auditor.
+ * Las sucursales con su plano: pasa por la RPC pública `ver_sucursales_acuerdos`
+ * (id, nombre y `shop_id`), porque `sucursales` es de sólo-Líder en RLS y
+ * este módulo lo ven también el Coordinador y el Auditor. El `shop_id` va
+ * para la importación del archivo de espacios; el resto de la pantalla sólo
+ * usa id y nombre, como antes.
  */
 export async function listarSucursalesAcuerdos(): Promise<SucursalAcuerdo[]> {
-  const { data, error } = await supabase.rpc('ver_sucursales_menu')
+  const { data, error } = await supabase.rpc('ver_sucursales_acuerdos')
   if (error) throw error
   return (data ?? []) as SucursalAcuerdo[]
 }
@@ -249,7 +266,7 @@ export async function listarPlanos(): Promise<PlanoSucursal[]> {
 /** Tipos de archivo que se aceptan: PDF o imagen (el comprobante y el plano). */
 const TIPOS_IMAGEN = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
 
-function extension(file: File): string {
+function extension(file: Blob): string {
   if (file.type === 'application/pdf') return 'pdf'
   if (TIPOS_IMAGEN.includes(file.type)) return file.type.split('/')[1] === 'jpeg' ? 'jpg' : file.type.split('/')[1]
   throw new Error('Sólo se aceptan PDF o imágenes (PNG, JPG, WebP o GIF).')
@@ -258,11 +275,18 @@ function extension(file: File): string {
 /**
  * Sube el plano de una sucursal y lo deja guardado. La imagen queda en el
  * bucket privado `acuerdos` y se lee con URL firmada.
+ *
+ * EL PLANO ES UNA IMAGEN: encima se posicionan los espacios en % y se
+ * arrastran, así que un PDF no sirve tal cual — se convierte ACÁ, en el
+ * navegador, con su primera página (`pdfAPrimeraImagen`). Lo que se sube al
+ * bucket es siempre el bitmap; el PDF original se queda en la máquina de
+ * quien lo cargó.
  */
 export async function subirPlano(sucursalId: string, file: File): Promise<string> {
-  const ext = extension(file)
+  const aSubir = file.type === 'application/pdf' ? await pdfAPrimeraImagen(file) : file
+  const ext = extension(aSubir)
   const ruta = `planos/${sucursalId}/${Date.now()}.${ext}`
-  const { error } = await supabase.storage.from('acuerdos').upload(ruta, file, { upsert: true })
+  const { error } = await supabase.storage.from('acuerdos').upload(ruta, aSubir, { upsert: true })
   if (error) throw error
   const { error: errPlano } = await supabase
     .from('acuerdo_plano')
@@ -282,7 +306,7 @@ export async function urlFirmada(ruta: string): Promise<string> {
 export async function listarEspaciosTodos(): Promise<Espacio[]> {
   const { data, error } = await supabase
     .from('acuerdo_espacio')
-    .select('id, sucursal_id, tipo_id, codigo, detalle, x, y, forma, ancho, alto, activo')
+    .select('id, sucursal_id, tipo_id, codigo, detalle, x, y, forma, ancho, alto, activo, categoria, clase')
     .eq('activo', true)
     .order('codigo')
   if (error) throw error
@@ -292,7 +316,7 @@ export async function listarEspaciosTodos(): Promise<Espacio[]> {
 export async function listarEspacios(sucursalId: string): Promise<Espacio[]> {
   const { data, error } = await supabase
     .from('acuerdo_espacio')
-    .select('id, sucursal_id, tipo_id, codigo, detalle, x, y, forma, ancho, alto, activo')
+    .select('id, sucursal_id, tipo_id, codigo, detalle, x, y, forma, ancho, alto, activo, categoria, clase')
     .eq('sucursal_id', sucursalId)
     .eq('activo', true)
     .order('codigo')
@@ -352,6 +376,31 @@ export async function guardarEspacio(entrada: {
 export async function eliminarEspacio(id: string): Promise<void> {
   const { error } = await supabase.from('acuerdo_espacio').update({ activo: false }).eq('id', id)
   if (error) throw error
+}
+
+/* --- La importación del archivo de espacios ------------------------------- */
+
+/**
+ * Los (sucursal, código) que YA están en la base: la preparación los usa
+ * para separar los espacios NUEVOS de los que sólo se le actualizan los
+ * datos del archivo (a esos no se les toca la posición del plano).
+ */
+export async function listarEspaciosExistentes(): Promise<EspacioExistente[]> {
+  const { data, error } = await supabase.from('acuerdo_espacio').select('sucursal_id, codigo')
+  if (error) throw error
+  return (data ?? []) as EspacioExistente[]
+}
+
+/**
+ * Escribe las filas ya casadas de UNA sola vez (RPC): o entra todo o no
+ * entra nada. Devuelve cuántas eran nuevas y cuántas ya existían.
+ */
+export async function importarEspaciosDelXlsx(
+  filas: EspacioImportado[]
+): Promise<{ insertados: number; actualizados: number }> {
+  const { data, error } = await supabase.rpc('importar_espacios_acuerdos', { p_filas: filas })
+  if (error) throw error
+  return data as { insertados: number; actualizados: number }
 }
 
 /* --- Acuerdos --------------------------------------------------------------- */
