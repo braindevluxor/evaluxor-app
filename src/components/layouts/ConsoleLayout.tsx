@@ -1,4 +1,4 @@
-import { Gavel, Gauge, Handshake, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, X, ChevronDown } from 'lucide-react'
+import { Gavel, Gauge, Handshake, LogOut, MapPin, Menu, PanelLeftClose, PanelLeftOpen, Settings, SlidersHorizontal, X, ChevronDown } from 'lucide-react'
 import { FaBookOpen, FaChartColumn, FaClipboardCheck, FaClockRotateLeft, FaFolderOpen, FaGear, FaGlobe, FaHeadset, FaListCheck, FaScaleBalanced, FaSeedling, FaStore, FaStar, FaTable, FaTrophy, FaUsers, FaWallet } from 'react-icons/fa6'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
@@ -211,6 +211,10 @@ const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
     titulo: 'Métricas Dev · Bitácora',
     subtitulo: 'Todo lo que se registró en el módulo, día por día'
   },
+  '/visitas': {
+    titulo: 'Planificador de visitas',
+    subtitulo: 'Qué sucursal se visitó cada día y, si no calza con el historial, por qué'
+  },
   '/acuerdos': {
     titulo: 'Acuerdos comerciales',
     subtitulo: 'Espacios del piso de venta alquilados a proveedores'
@@ -322,7 +326,13 @@ function ConsoleLayoutInterna() {
         // El menú público de las sucursales: el Líder lo edita desde
         // cualquier tienda y es el ÚNICO que escribe (RLS
         // `menu_productos_gestion`); el Gerente de Sucursal lo mira.
-        { to: '/menu-editor', label: 'Menús', icon: <FaBookOpen className="h-5 w-5" /> }
+        { to: '/menu-editor', label: 'Menús', icon: <FaBookOpen className="h-5 w-5" /> },
+        // EL PLANIFICADOR DE VISITAS: el calendario de sucursales contra
+        // el historial de evaluaciones. Va en GESTIÓN, que es sólo del
+        // Líder —antes tenía sección propia y lo veían los cinco roles
+        // que leen ese historial: al mudarlo acá, el menú queda sólo
+        // para el que administra la consola.
+        { to: '/visitas', label: 'Planificador', icon: <MapPin className="h-5 w-5" /> }
       ],
       // OJO: el campo va DESPUÉS de `items` — `bonos-integracion.test.ts` y
       // `tabuladorPaquetes-integracion.test.ts` leen el bloque con

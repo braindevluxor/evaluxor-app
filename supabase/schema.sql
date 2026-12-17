@@ -11250,3 +11250,97 @@ begin
 end $$;
 revoke execute on function public.gastotrack_admin_departamentos() from public, anon;
 grant execute on function public.gastotrack_admin_departamentos() to authenticated;
+
+-- Archivo consolidado: visitas.sql
+-- ###########################################################################
+-- ============================================================================
+-- PLANIFICADOR DE VISITAS
+--
+-- Un registro por DÍA con la sucursal que se visitó (o la que estaba
+-- planificada) y, cuando NO coincide con la que figura en el HISTORIAL de
+-- evaluaciones de esa fecha, la JUSTIFICACIÓN: qué se hizo ese día y por qué
+-- no se visitó la planificada —el motivo fijo incluye el INCUMPLIMIENTO DE
+-- TRANSPORTE—.
+--
+-- LA COMPARACIÓN NO SE GUARDA: se calcula contra `evaluaciones` (que tiene
+-- `unique (sucursal_id, fecha)`) al pintar la pantalla. Así, si la
+-- evaluación se carga DESPUÉS de planificar, el día se recalcula solo y no
+-- queda un "coincide" guardado que ya es mentira.
+--
+-- Un registro por DÍA (la fecha es la clave): es un calendario, no una
+-- lista. Los roles son los del HISTORIAL de evaluaciones, que es de donde
+-- sale lo que se compara.
+--
+-- Aplicar en el SQL Editor de Supabase. Idempotente.
+-- ============================================================================
+
+create table if not exists public.visita_plan (
+  -- Un renglón por día.
+  fecha date primary key,
+  sucursal_id uuid references public.sucursales(id) on delete set null,
+  -- Denormalizado, como en el resto de la app: la lista se pinta sin joinar.
+  sucursal_nombre text not null default '',
+  -- El motivo fijo SÓLO cuando no coincide con el historial; NULL = no hace
+  -- falta justificar nada.
+  motivo text check (motivo is null or motivo in (
+    'Visite otra sucursal',
+    'Incumplimiento de transporte',
+    'Sin transporte disponible',
+    'Imprevisto / emergencia',
+    'Otro'
+  )),
+  -- Lo que se hizo ese día: obligatorio cuando hay motivo — justificar sin
+  -- contar qué pasó no sirve para nada.
+  detalle text not null default '',
+  registrado_por uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint visita_plan_justificado check (motivo is null or length(trim(detalle)) > 0)
+);
+
+-- El sello de actualización, con el mismo criterio que en Legales: un
+-- cambio desde cualquier lugar queda registrado.
+create or replace function public.visita_plan_sellar()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists visita_plan_sella on public.visita_plan;
+create trigger visita_plan_sella
+before update on public.visita_plan
+for each row execute function public.visita_plan_sellar();
+
+revoke execute on function public.visita_plan_sellar() from public, anon;
+
+-- LA CERRADURA: los MISMOS roles que pueden ver el historial de
+-- evaluaciones, que es lo que se compara. Sin veto por persona (la
+-- pantalla no colga de una sección vetable): manda el rol.
+create or replace function public.puede_visitas()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.profiles p
+     where p.id = auth.uid() and p.activo
+       and p.rol in ('LIDER', 'GERENTE_S', 'GERENTE_C', 'GERENTE_TH', 'EVALUADOR')
+  );
+$$;
+
+revoke execute on function public.puede_visitas() from public, anon;
+grant execute on function public.puede_visitas() to authenticated;
+
+alter table public.visita_plan enable row level security;
+
+drop policy if exists visita_plan_select on public.visita_plan;
+create policy visita_plan_select on public.visita_plan
+  for select to authenticated using (public.puede_visitas());
+drop policy if exists visita_plan_gestion on public.visita_plan;
+create policy visita_plan_gestion on public.visita_plan
+  for all to authenticated using (public.puede_visitas()) with check (public.puede_visitas());
+
+-- Sin datos de nadie para anon (los defaults de Supabase le dan todo).
+do $$
+begin
+  execute 'revoke all on public.visita_plan from anon';
+end $$;

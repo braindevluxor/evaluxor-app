@@ -73,6 +73,11 @@ const HelpdeskPage = lazy(() =>
 const BitacoraHelpdeskPage = lazy(() =>
   import('./pages/helpdesk/BitacoraHelpdesk').then((m) => ({ default: m.BitacoraHelpdesk }))
 )
+// El PLANIFICADOR DE VISITAS: calendario de sucursales comparado contra
+// el historial de evaluaciones. Los MISMOS roles que ese historial.
+const PlanificadorVisitasPage = lazy(() =>
+  import('./pages/visitas/PlanificadorVisitas').then((m) => ({ default: m.PlanificadorVisitas }))
+)
 // Acuerdos Comerciales: alquiler de espacios del piso de venta. Sólo lo
 // entran sus TRES roles (el Líder, que sólo ve).
 const AcuerdosPage = lazy(() =>
@@ -466,6 +471,17 @@ function Rutas() {
                         element={
                           <RequireRol roles={['LIDER', 'DEVELOPER']}>
                             <BitacoraHelpdeskPage />
+                          </RequireRol>
+                        }
+                      />
+                      {/* PLANIFICADOR DE VISITAS: los MISMOS roles que el
+                          historial de evaluaciones (`ROLES_DASHBOARD`),
+                          que es de donde sale lo que se compara cada día. */}
+                      <Route
+                        path="/visitas"
+                        element={
+                          <RequireRol roles={ROLES_DASHBOARD}>
+                            <PlanificadorVisitasPage />
                           </RequireRol>
                         }
                       />
