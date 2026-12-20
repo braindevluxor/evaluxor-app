@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonH
 import { createPortal } from 'react-dom'
 import { FolderOpen, HelpCircle, X } from 'lucide-react'
 import { colorPuntajeClase } from '../lib/diseno'
+import type { Orden } from '../lib/orden'
 
 export function cn(...cls: (string | false | null | undefined)[]): string {
   return cls.filter(Boolean).join(' ')
@@ -364,6 +365,45 @@ export function Badge({ children, color = 0, className }: { children: ReactNode;
     <span className={cn('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold', COLORES_BADGE[color % COLORES_BADGE.length], className)}>
       {children}
     </span>
+  )
+}
+
+/**
+ * Encabezado ORDENABLE de una columna: su etiqueta y la flecha (▲ ▼ ↕).
+ * El ↕ es la columna sin ordenar; al tocar se alterna ASC → DESC → ASC,
+ * el ciclo de cualquier hoja de cálculo (`alternarOrden`).
+ */
+export function CabeceraOrden<T extends string>({
+  campo,
+  etiqueta,
+  orden,
+  onOrdenar,
+  className = ''
+}: {
+  campo: T
+  etiqueta: string
+  orden: Orden<T>
+  onOrdenar: (campo: T) => void
+  className?: string
+}) {
+  const activo = orden.campo === campo
+  return (
+    <th className={cn('whitespace-nowrap px-4 py-3.5 text-left align-bottom', className)}>
+      <button
+        type="button"
+        onClick={() => onOrdenar(campo)}
+        title={`Ordenar por ${etiqueta}`}
+        className={cn(
+          'inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] font-bold uppercase tracking-wider transition-colors hover:text-primary-700',
+          activo ? 'text-primary-700' : 'text-slate-500'
+        )}
+      >
+        {etiqueta}
+        <span aria-hidden className="text-[9px] leading-none">
+          {activo ? (orden.dir === 'asc' ? '▲' : '▼') : '↕'}
+        </span>
+      </button>
+    </th>
   )
 }
 

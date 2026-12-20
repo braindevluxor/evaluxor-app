@@ -1,6 +1,5 @@
 import { supabase } from '../supabase'
 import { colorLibre } from '../acuerdos'
-import { pdfAPrimeraImagen } from '../pdfPlano'
 import type { EspacioExistente, EspacioImportado } from '../acuerdosImportacion'
 
 /**
@@ -34,12 +33,20 @@ export interface Proveedor {
   nombre: string
   /** RIF o cédula del proveedor (texto, puede venir vacío). */
   rif: string
-  /** Persona de contacto. */
+  /** La persona de contacto (SÓLO la persona: teléfono y correo van aparte). */
   contacto: string
   telefono: string
   correo: string
   color: string
   activo: boolean
+  /** El id del sistema origen (el «Id Proveedor» del archivo). */
+  externo_id: string | null
+  /** El término de pago del archivo («Páguese a los 45 días»…). */
+  termino_pago: string
+  /** Cuántos contactos tiene en el origen (0, 1, 2…). */
+  n_contactos: number
+  /** La última orden de compra aprobada (ISO), si trajo. */
+  ultima_orden: string | null
 }
 
 export interface Espacio {
@@ -48,9 +55,13 @@ export interface Espacio {
   tipo_id: string
   codigo: string
   detalle: string
-  /** Posición sobre el plano, en % del ancho (x) y del alto (y) de la imagen. */
-  x: number
-  y: number
+  /**
+   * Posición sobre el plano, en % del ancho (x) y del alto (y) de la imagen.
+   * `null` = SIN UBICAR: el espacio está cargado (con su tipo y sus datos)
+   * pero todavía no se puso sobre el plano, y el plano no lo pinta.
+   */
+  x: number | null
+  y: number | null
   /**
    * Cómo se pinta sobre el plano: un `punto` (marcador redondo), un
    * `rectangulo` o un `circulo` dibujados arrastrando sobre la imagen.
@@ -197,7 +208,9 @@ export async function crearOpcionCatalogo(clase: ClaseCatalogo, valor: string): 
 export async function listarProveedores(): Promise<Proveedor[]> {
   const { data, error } = await supabase
     .from('acuerdo_proveedor')
-    .select('id, nombre, rif, contacto, telefono, correo, color, activo')
+    .select(
+      'id, nombre, rif, contacto, telefono, correo, color, activo, externo_id, termino_pago, n_contactos, ultima_orden'
+    )
     .eq('activo', true)
     .order('nombre')
   if (error) throw error
@@ -273,26 +286,35 @@ function extension(file: Blob): string {
 }
 
 /**
- * Sube el plano de una sucursal y lo deja guardado. La imagen queda en el
- * bucket privado `acuerdos` y se lee con URL firmada.
+ * Sube el plano de una sucursal TAL CUAL (imagen o PDF) al bucket privado
+ * `acuerdos`.
  *
- * EL PLANO ES UNA IMAGEN: encima se posicionan los espacios en % y se
- * arrastran, así que un PDF no sirve tal cual — se convierte ACÁ, en el
- * navegador, con su primera página (`pdfAPrimeraImagen`). Lo que se sube al
- * bucket es siempre el bitmap; el PDF original se queda en la máquina de
- * quien lo cargó.
+ * El PDF se queda COMO PDF: así la vista lo dibuja desde su vector
+ * (`cargarPlanoPdf` en `lib/pdfPlano`) y el zoom no pierde nitidez. Las
+ * imágenes se leen con URL firmada, como siempre.
  */
 export async function subirPlano(sucursalId: string, file: File): Promise<string> {
-  const aSubir = file.type === 'application/pdf' ? await pdfAPrimeraImagen(file) : file
-  const ext = extension(aSubir)
+  const ext = extension(file)
   const ruta = `planos/${sucursalId}/${Date.now()}.${ext}`
-  const { error } = await supabase.storage.from('acuerdos').upload(ruta, aSubir, { upsert: true })
+  const { error } = await supabase.storage.from('acuerdos').upload(ruta, file, { upsert: true })
   if (error) throw error
   const { error: errPlano } = await supabase
     .from('acuerdo_plano')
     .upsert({ sucursal_id: sucursalId, imagen: ruta, updated_at: new Date().toISOString() })
   if (errPlano) throw errPlano
   return ruta
+}
+
+/**
+ * El archivo del plano TAL CUAL está en el bucket, para abrirlo con pdf.js
+ * cuando es un PDF. Va por `download` (y no por la URL firmada) porque
+ * pdf.js necesita los datos en mano, y así además pasa por la sesión del
+ * usuario y las políticas del bucket.
+ */
+export async function descargarPlano(ruta: string): Promise<Blob> {
+  const { data, error } = await supabase.storage.from('acuerdos').download(ruta)
+  if (error || !data) throw new Error('No se pudo abrir el plano.')
+  return data
 }
 
 /** Una URL firmada (1 hora) para el bucket privado: planos y comprobantes. */
@@ -330,15 +352,22 @@ export async function guardarEspacio(entrada: {
   tipo_id: string
   codigo: string
   detalle?: string
-  x: number
-  y: number
+  /** `null` = se guarda SIN UBICAR (el plano no lo pinta hasta que se acomode). */
+  x: number | null
+  y: number | null
   forma?: 'punto' | 'rectangulo' | 'circulo'
   ancho?: number
   alto?: number
 }): Promise<void> {
   const codigo = entrada.codigo.trim()
   if (!codigo) throw new Error('Escribí el código del espacio (su ubicación exacta).')
-  if (!(entrada.x >= 0 && entrada.x <= 100 && entrada.y >= 0 && entrada.y <= 100)) {
+  // Sin posición no hay contra qué validar; con posición, tiene que estar
+  // dentro del plano (el chequeo de la base también la cubre).
+  if (
+    entrada.x != null &&
+    entrada.y != null &&
+    !(entrada.x >= 0 && entrada.x <= 100 && entrada.y >= 0 && entrada.y <= 100)
+  ) {
     throw new Error('La posición tiene que estar dentro del plano (0 a 100).')
   }
   const forma = entrada.forma ?? 'punto'
@@ -376,6 +405,27 @@ export async function guardarEspacio(entrada: {
 export async function eliminarEspacio(id: string): Promise<void> {
   const { error } = await supabase.from('acuerdo_espacio').update({ activo: false }).eq('id', id)
   if (error) throw error
+}
+
+/**
+ * QUITA LA POSICIÓN de todos los espacios de una sucursal: los espacios
+ * quedan guardados —con su tipo, categoría, detalle y sus acuerdos— pero
+ * SIN UBICAR, para volver a acomodarlos sobre el plano uno por uno.
+ *
+ * No se borra NADA: un espacio con acuerdo no se puede borrar (el acuerdo
+ * se iría en cascada) y la importación ya trajo sus datos.
+ * Devuelve cuántos tenían posición.
+ */
+export async function limpiarPosiciones(sucursalId: string): Promise<number> {
+  const { data, error } = await supabase
+    .from('acuerdo_espacio')
+    .update({ x: null, y: null, updated_at: new Date().toISOString() })
+    .eq('sucursal_id', sucursalId)
+    // Los que ya estaban sin ubicar no se tocan (y no cuentan).
+    .not('x', 'is', null)
+    .select('id')
+  if (error) throw error
+  return data?.length ?? 0
 }
 
 /* --- La importación del archivo de espacios ------------------------------- */

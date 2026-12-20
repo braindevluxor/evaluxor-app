@@ -60,7 +60,11 @@ const proveedor: Proveedor = {
   telefono: '0414-1234567',
   correo: 'ventas@hechoenvenezuela.com',
   color: '#2e6ab0',
-  activo: true
+  activo: true,
+  externo_id: null,
+  termino_pago: '',
+  n_contactos: 0,
+  ultima_orden: null
 }
 
 const contrato = () =>

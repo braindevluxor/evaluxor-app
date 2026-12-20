@@ -426,19 +426,56 @@ describe('acuerdos comerciales · el plano en PDF', () => {
   const conversor = fuente('./pdfPlano.ts')
   const vite = fuente('../../vite.config.ts')
 
-  it('la pantalla acepta PDF e imagen, y mientras convierte lo dice', () => {
+  it('la pantalla acepta PDF e imagen, y mientras sube lo dice', () => {
     expect(pantalla).toContain('accept="image/*,.pdf,application/pdf"')
-    expect(pantalla).toContain('se convierte solo')
-    // La conversión tarda más que una subida: el botón no se queda mudo.
+    expect(pantalla).toContain('se guarda como PDF')
+    // Subir (especialmente un PDF pesado) tarda: el botón no se queda mudo.
     expect(pantalla).toContain('setSubiendo(true)')
     expect(pantalla).toContain('Procesando…')
   })
 
-  it('la capa convierte el PDF ANTES de subir: al bucket llega una imagen', () => {
-    expect(datos).toContain("file.type === 'application/pdf' ? await pdfAPrimeraImagen(file) : file")
-    expect(datos).toContain("import { pdfAPrimeraImagen } from '../pdfPlano'")
-    // La extensión sale del ARCHIVO QUE SE SUBE, que ya es un bitmap.
-    expect(datos).toMatch(/const aSubir =[\s\S]{0,140}const ext = extension\(aSubir\)/)
+  it('el PDF sube TAL CUAL y la vista lo dibuja desde su vector', () => {
+    // La capa ya NO convierte: el archivo queda como PDF en el bucket.
+    expect(datos).not.toContain('pdfAPrimeraImagen')
+    expect(datos).toContain('export async function descargarPlano')
+    expect(datos).toMatch(/Sube el plano de una sucursal TAL CUAL/)
+    // La pantalla lo abre, le da la proporción de la página al contenedor
+    // y lo pinta en un LIENZO (no en un <img>, que no entiende de PDF).
+    expect(pantalla).toContain('cargarPlanoPdf')
+    expect(pantalla).toContain('descargarPlano')
+    expect(pantalla).toContain('<canvas')
+    expect(pantalla).toContain('aspectRatio')
+    // Y el lienzo sólo guarda lo pedido: porción × zoom × densidad, que
+    // se cancelan — no la página entera.
+    expect(conversor).toContain('Math.round(d.ancho * d.zoom * d.dpr)')
+    expect(conversor).toContain('offsetX: -d.x * d.zoom * d.dpr')
+  })
+
+  it('el arrastre va suave: el lienzo se mueve SOLO y se repinta con margen', () => {
+    // Margen alrededor de lo visible: mientras el arrastre no salga de
+    // ahí, el transform mueve el lienzo y no hay NINGÚN redibujo.
+    expect(pantalla).toContain('const MARGEN_DIBUJO = 0.25')
+    // Se repinta sólo cuando se sale del margen o cuando falta resolución
+    // para el zoom actual, con un mínimo entre dibujos…
+    expect(pantalla).toContain('dibujada.escala >= escalaNecesaria')
+    expect(pantalla).toContain('INTERVALO_DIBUJO')
+    // …el lienzo se reposiciona cuando el dibujo TERMINA (posición y
+    // contenido cambian juntos)…
+    expect(pantalla).toContain('.then(() => setDibujada(objetivo))')
+    // …y el blit es ATÓMICO: nunca se ve el lienzo en blanco a medio
+    // pintar (pdf.js lo limpia antes de dibujar — eso se leía como
+    // «vibrar»).
+    expect(conversor).toContain('drawImage(aparte, 0, 0)')
+  })
+
+  it('el lienzo está en el DOM en cuanto el PDF abre (sin esperar a dibujar)', () => {
+    // EL DEADLOCK: si el lienzo sólo se pintaba con `dibujada` ya llena,
+    // no había dónde dibujar el PRIMER cuadro y el spinner se quedaba
+    // eterno. Se pinta con la vista actual y el spinner lo tapa hasta
+    // que llega el primer dibujo.
+    expect(pantalla).toContain('planoPdf && lienzoPdf')
+    expect(pantalla).toContain('dibujada ?? vista')
+    expect(pantalla).toContain('{!dibujada ? (')
   })
 
   it('pdf.js se carga DIFERIDO y sus datos quedan fuera del precaché', () => {
@@ -448,5 +485,158 @@ describe('acuerdos comerciales · el plano en PDF', () => {
     // Fuentes, mapas y códecs (~3 MB) no pesan en la instalación del SW.
     expect(conversor).toContain('pdfjs/')
     expect(vite).toContain("'**/pdfjs/**'")
+  })
+})
+
+describe('acuerdos comerciales · limpiar los puntos y volver a ubicarlos', () => {
+  const pantalla = fuente('../pages/acuerdos/PlanoAcuerdos.tsx')
+  const datos = fuente('./data/acuerdos.ts')
+  const sql = bloqueSql('acuerdos-comerciales.sql')
+
+  it('«Limpiar puntos» quita la POSICIÓN y no borra absolutamente nada', () => {
+    expect(pantalla).toContain('Limpiar puntos')
+    // Es masivo: va con confirmación y sólo para quien gestiona.
+    expect(pantalla).toContain('setLimpiando(true)')
+    expect(pantalla).toContain('¿Quitar TODOS los puntos del plano')
+    // La capa actualiza (nunca borra: un espacio con acuerdo se iría en cascada).
+    expect(datos).toContain('export async function limpiarPosiciones')
+    expect(datos).toContain('update({ x: null, y: null')
+    expect(datos).toContain(".eq('sucursal_id', sucursalId)")
+    expect(datos).not.toMatch(/export async function limpiarPosiciones[\s\S]{0,600}\.delete\(/)
+  })
+
+  it('lo sin ubicar no se pinta y el listado lo marca', () => {
+    // Sólo entran al plano los que traen posición…
+    expect(pantalla).toContain('const enElPlano = espacios.filter((e) => e.x != null && e.y != null)')
+    expect(pantalla).toContain('? enElPlano.map(')
+    // …y en la tabla se cuenta y se etiqueta cada uno.
+    expect(pantalla).toContain('{sinUbicar ?')
+    expect(pantalla).toContain('bg-amber-100 px-1.5 py-0.5')
+    // Guardar sin haber elegido punto = null (queda sin ubicar).
+    expect(pantalla).toContain('x: form.ubicado ? form.x : null')
+    expect(pantalla).toContain('ubicado: e.x != null && e.y != null')
+  })
+
+  it('la posición es NULLable en la base (y el 0..100 sigue vigente)', () => {
+    expect(sql).toContain('alter table public.acuerdo_espacio alter column x drop not null')
+    expect(sql).toContain('alter table public.acuerdo_espacio alter column y drop not null')
+    expect(sql).toContain('check (x >= 0 and x <= 100)')
+  })
+
+  it('pasar el mouse por un punto desplaza el listado hasta SU fila', () => {
+    expect(pantalla).toContain('scrollIntoView')
+    expect(pantalla).toContain('ref={listaRef}')
+    expect(pantalla).toContain('data-espacio={esp.id}')
+    // «nearest»: si la fila ya se ve no se mueve nada —el hover que viene
+    // del propio listado no lo sacude—.
+    expect(pantalla).toContain("block: 'nearest'")
+  })
+})
+
+describe('acuerdos comerciales · el tamaño de los puntos y las figuras', () => {
+  const pantalla = fuente('../pages/acuerdos/PlanoAcuerdos.tsx')
+
+  it('el punto se mide en % DEL PLANO y se puede cambiar (no hay pixeles fijos)', () => {
+    // El diámetro vive en el MISMO campo del ancho y se pinta en %…
+    expect(pantalla).toContain('width: `${esp.ancho || PUNTO_POR_DEFECTO}%`')
+    // …redondo: el alto en % sería de otra base y saldría una elipse.
+    expect(pantalla).toContain("aspectRatio: '1'")
+    // El que no trae tamaño (la importación) usa el por defecto:2 %, no
+    // los 22 px fijos que en un plano denso eran un plato.
+    expect(pantalla).toContain('const PUNTO_POR_DEFECTO = 2')
+    expect(pantalla).not.toContain('width: 22')
+    // Y el formulario lo deja cambiar.
+    expect(pantalla).toContain('Tamaño del punto (% del plano)')
+  })
+
+  it('un arrastre chico ya se dibuja: el mínimo bajó (con zoom, 2 % se comía el gesto)', () => {
+    expect(pantalla).toContain('const TAMANO_MINIMO = 1')
+    expect(pantalla).toContain('min={0.5}')
+  })
+})
+
+describe('acuerdos comerciales · los tags del semáforo', () => {
+  const pantalla = fuente('../pages/acuerdos/PlanoAcuerdos.tsx')
+
+  it('cada color de la leyenda trae SU TOTAL de espacios', () => {
+    // El total se cuenta sobre TODOS los espacios de la sucursal (el
+    // estado lo da el acuerdo, no la posición)…
+    expect(pantalla).toContain('const totales = { disponible: 0, ocupado: 0, pendiente: 0 }')
+    expect(pantalla).toContain('totales[estado]++')
+    // …y cada tag lo pinta con su color, su número y el mismo número en
+    // el `title` (para leerlo aunque el tag se achique).
+    expect(pantalla).toContain('title={`${tag.texto}: ${tag.total}`}')
+    expect(pantalla).toContain('style={{ backgroundColor: tag.color }}')
+    expect(pantalla).toContain('tabular-nums')
+    // Los tres colores salen de LA MISMA paleta que pinta el plano.
+    expect(pantalla).toContain('COLORES_ESTADO.disponible')
+    expect(pantalla).toContain('COLORES_ESTADO.ocupado')
+    expect(pantalla).toContain('COLORES_ESTADO.pendiente')
+  })
+})
+
+describe('acuerdos comerciales · la tabla de proveedores', () => {
+  const pagina = fuente('../pages/acuerdos/AcuerdosComerciales.tsx')
+  const datos = fuente('./data/acuerdos.ts')
+  const consola = fuente('../components/layouts/ConsoleLayout.tsx')
+  const sql = bloqueSql('acuerdos-comerciales.sql')
+
+  it('UNA COLUMNA POR DATO: nada combinado en la misma celda', () => {
+    // Las columnas visibles, cada una con SU encabezado (y su campo, para
+    // que el orden sepa por qué valor comparar)…
+    for (const [campo, etiqueta] of [
+      ['externo_id', 'Id'],
+      ['rif', 'RIF'],
+      ['nombre', 'Proveedor'],
+      ['contacto', 'Contacto'],
+      ['telefono', 'Teléfono'],
+      ['correo', 'Correo'],
+      ['activo', 'Estatus'],
+      ['termino_pago', 'Término de pago']
+    ] as [string, string][]) {
+      expect(pagina, `falta la columna ${etiqueta}`).toContain(`['${campo}', '${etiqueta}']`)
+    }
+    // …y la capa las trae todas de la base (antes el teléfono y el correo
+    // vivían adentro del `contacto`, pegados con « · »).
+    expect(datos).toContain('externo_id, termino_pago, n_contactos, ultima_orden')
+    expect(pagina).not.toContain('p.contacto · ')
+    expect(pagina).not.toContain('${p.contacto} · ')
+    // La columna de contactos y la de última orden se pidieron fuera.
+    expect(pagina).not.toContain("['n_contactos'")
+    expect(pagina).not.toContain("['ultima_orden'")
+    // Ni la numeración de fila, ni el punto de color del proveedor.
+    expect(pagina).not.toContain('desdeFila + i + 1')
+    expect(pagina).not.toContain('colorDe(p.color)')
+  })
+
+  it('la base tiene las cuatro columnas del archivo', () => {
+    expect(sql).toContain('add column if not exists externo_id text')
+    expect(sql).toContain('add column if not exists termino_pago text')
+    expect(sql).toContain('add column if not exists n_contactos integer')
+    expect(sql).toContain('add column if not exists ultima_orden date')
+  })
+
+  it('la tabla es como la de gastos: tarjeta, scroll, buscador, orden y paginación', () => {
+    expect(pagina).toContain('overflow-auto')
+    expect(pagina).toContain('overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm')
+    expect(pagina).toContain('proveedoresFiltrados')
+    expect(pagina).toContain('Buscar por nombre, RIF, contacto')
+    // El buscador filtra por todos los campos de texto, no sólo el nombre.
+    expect(pagina).toContain('p.termino_pago')
+    // Orden por encabezado (el mismo ciclo ASC → DESC)…
+    expect(pagina).toContain('alternarOrden(o, c)')
+    expect(pagina).toContain('CabeceraOrden')
+    // …y paginación de 50 en 50, como la planilla de gastos.
+    expect(pagina).toContain('POR_PAGINA_PROVEEDORES = 50')
+    expect(pagina).toContain('Página {paginaVisible + 1} de {paginasProv}')
+    expect(pagina).toContain('Mostrando ${desdeFila + 1}')
+    // La tabla ocupa TODO el ancho: sin tope de mínimos…
+    expect(pagina).not.toContain('min-w-[')
+    // …y la consola le abre el `max-w-7xl` en su ruta.
+    expect(consola).toContain("pathname === '/acuerdos/proveedores'")
+    // El botón de alta sube a la barra de la tarjeta y se va el mensaje
+    // de arriba (el que ocupaba media fila explicando la tabla).
+    expect(pagina).not.toContain('Tocá un proveedor para abrir')
+    expect(pagina).toContain('Nuevo proveedor')
   })
 })

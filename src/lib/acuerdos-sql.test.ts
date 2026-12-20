@@ -565,3 +565,57 @@ describe('acuerdos-comerciales.sql · la importación del archivo', () => {
     expect(await contar(`select count(*)::int as n from public.acuerdo_espacio`)).toBe(antes)
   })
 })
+
+/**
+ * LOS ESPACIOS SIN UBICAR
+ *
+ * «Limpiar puntos» deja la posición en NULL: el espacio sigue existiendo
+ * —con su tipo, sus datos y sus acuerdos— pero el plano no lo pinta hasta
+ * que se lo vuelve a acomodar. Este test protege las DOS partes del
+ * contrato: que la columna admita NULL y que el chequeo 0..100 siga
+ * vigente para el que sí trae posición.
+ */
+describe('acuerdos-comerciales.sql · los espacios sin ubicar', () => {
+  async function tipoDe(nombre: string): Promise<string> {
+    const r = await db.query<{ id: string }>(`select id from public.acuerdo_tipo_espacio where nombre = $1`, [
+      nombre
+    ])
+    return r.rows[0].id
+  }
+
+  it('la posición admite NULL, y la regla 0..100 sigue cortando al que trae número', async () => {
+    const tipo = await tipoDe('Cabezal')
+    await conRol(COOR, async () => {
+      await db.query(
+        `insert into public.acuerdo_espacio (sucursal_id, tipo_id, codigo, x, y)
+         values ($1, $2, 'SIN-UBICAR', null, null)`,
+        [SUCURSAL, tipo]
+      )
+      await expect(
+        db.query(
+          `insert into public.acuerdo_espacio (sucursal_id, tipo_id, codigo, x, y)
+           values ($1, $2, 'FUERA-DEL-PLANO', 120, 50)`,
+          [SUCURSAL, tipo]
+        )
+      ).rejects.toThrow(/check|violat/i)
+    })
+
+    expect(await contar(`select count(*)::int as n from public.acuerdo_espacio where x is null`)).toBe(1)
+    // El espacio quedó en la lista (se lista sin filtrar por posición).
+    expect(
+      await contar(`select count(*)::int as n from public.acuerdo_espacio where codigo = 'SIN-UBICAR'`)
+    ).toBe(1)
+  })
+
+  it('limpiar la posición no borra el espacio', async () => {
+    // El MISMO update que hace la app (sólo esa sucursal, sólo los que
+    // tenían posición): la fila y su tipo siguen ahí.
+    const antes = await contar(`select count(*)::int as n from public.acuerdo_espacio`)
+    await db.query(
+      `update public.acuerdo_espacio set x = null, y = null where sucursal_id = $1 and x is not null`,
+      [SUCURSAL]
+    )
+    expect(await contar(`select count(*)::int as n from public.acuerdo_espacio`)).toBe(antes)
+    expect(await contar(`select count(*)::int as n from public.acuerdo_espacio where x is null`)).toBeGreaterThan(0)
+  })
+})

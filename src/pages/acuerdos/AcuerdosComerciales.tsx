@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { PortalCabecera } from '../../components/PortalCabecera'
-import { Button, ButtonIcon, Confirmar, EmptyState, Field, Input, Modal, Select, SkeletonFilas, Spinner } from '../../components/ui'
+import { Badge, Button, ButtonIcon, CabeceraOrden, Confirmar, EmptyState, Field, Input, Modal, Select, SkeletonFilas, Spinner } from '../../components/ui'
+import { alternarOrden, ordenarPor, type Orden } from '../../lib/orden'
 import { useAuth } from '../../context/AuthContext'
 import { avisar } from '../../lib/aviso'
 import { cobraAcuerdos, gestionaAcuerdos } from '../../lib/roles'
-import { colorDe, fechasDeCobro, haySolape, hoyISO, vencido } from '../../lib/acuerdos'
+import { fechasDeCobro, haySolape, hoyISO, vencido } from '../../lib/acuerdos'
 import {
   crearOpcionCatalogo,
   actualizarCobro,
@@ -47,7 +48,7 @@ import { DetalleProveedor } from './DetalleProveedor'
 import { HistorialAcuerdos } from './HistorialAcuerdos'
 import { datosDeContrato, descargarContratoAcuerdo } from '../../lib/pdf/acuerdos'
 import { SelectorRango } from './SelectorRango'
-import { Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
 
 type Vista = 'dashboard' | 'planos' | 'proveedores' | 'proveedor' | 'calendario' | 'historial' | 'importar'
 
@@ -113,6 +114,20 @@ type ContratoElegido = { archivo: File } | { quitar: true } | null
 
 const FORM_PROVEEDOR = { nombre: '', rif: '', contacto: '', telefono: '', correo: '' }
 
+/** Las columnas ordenables de la tabla de proveedores. */
+type OrdenProveedor =
+  | 'externo_id'
+  | 'rif'
+  | 'nombre'
+  | 'contacto'
+  | 'telefono'
+  | 'correo'
+  | 'activo'
+  | 'termino_pago'
+
+/** Filas por página, el mismo paso de la planilla de gastos. */
+const POR_PAGINA_PROVEEDORES = 50
+
 /**
  * ACUERDOS COMERCIALES
  * --------------------
@@ -158,6 +173,63 @@ export function AcuerdosPage() {
   const [frecuencias, setFrecuencias] = useState<OpcionCatalogo[]>([])
   const [tiposPago, setTiposPago] = useState<OpcionCatalogo[]>([])
   const [proveedores, setProveedores] = useState<Proveedor[]>([])
+  /** El texto del buscador de la tabla de proveedores. */
+  const [buscar, setBuscar] = useState('')
+  /** La columna por la que está ordenada la tabla (ciclo ASC → DESC). */
+  const [ordenProv, setOrdenProv] = useState<Orden<OrdenProveedor>>({ campo: 'nombre', dir: 'asc' })
+  /** La página visible (50 por página, como la planilla de gastos). */
+  const [paginaProv, setPaginaProv] = useState(0)
+
+  // Buscar de nuevo empieza en la primera página: con el filtro viejo la
+  // página pedida podría no existir.
+  useEffect(() => {
+    setPaginaProv(0)
+  }, [buscar])
+
+  /**
+   * Los proveedores: filtrados por el buscador y ORDENADOS por la columna
+   * elegida. Son ~4500 filas: sin el filtro no se puede usar la tabla, y
+   * sin el orden no se encuentra nada a mano.
+   */
+  const proveedoresFiltrados = useMemo(() => {
+    const q = buscar.trim().toLowerCase()
+    const filtrados = q
+      ? proveedores.filter((p) =>
+          [p.nombre, p.rif, p.contacto, p.telefono, p.correo, p.termino_pago].some((campo) =>
+            String(campo ?? '').toLowerCase().includes(q)
+          )
+        )
+      : proveedores
+    const valor = (p: Proveedor): string | number => {
+      switch (ordenProv.campo) {
+        case 'externo_id':
+          return Number(p.externo_id) || 0
+        case 'rif':
+          return p.rif
+        case 'nombre':
+          return p.nombre
+        case 'contacto':
+          return p.contacto
+        case 'telefono':
+          return p.telefono
+        case 'correo':
+          return p.correo
+        case 'activo':
+          // Los activos primero (0 antes que 1).
+          return p.activo ? 0 : 1
+        case 'termino_pago':
+          return p.termino_pago
+      }
+      return ''
+    }
+    return ordenarPor(filtrados, valor, ordenProv.dir)
+  }, [proveedores, buscar, ordenProv])
+
+  /** La página visible y su porción de filas (con su numeración). */
+  const paginasProv = Math.max(1, Math.ceil(proveedoresFiltrados.length / POR_PAGINA_PROVEEDORES))
+  const paginaVisible = Math.min(paginaProv, paginasProv - 1)
+  const desdeFila = paginaVisible * POR_PAGINA_PROVEEDORES
+  const proveedoresVisibles = proveedoresFiltrados.slice(desdeFila, desdeFila + POR_PAGINA_PROVEEDORES)
   const [planos, setPlanos] = useState<PlanoSucursal[]>([])
   const [acuerdos, setAcuerdos] = useState<AcuerdoConRelacion[]>([])
   const [cobros, setCobros] = useState<CobroConAcuerdo[]>([])
@@ -636,22 +708,6 @@ export function AcuerdosPage() {
       {/* ===================== VISTA: PROVEEDORES ===================== */}
       {vista === 'proveedores' ? (
         <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs text-slate-500">
-              Tocá un proveedor para abrir <b>su detalle</b>: todo lo negociado con él, sus cobros y su morosidad.
-            </p>
-            {puedeGestionar ? (
-              <Button
-                onClick={() => {
-                  setEditandoProveedor(null)
-                  setFormProveedor({ ...FORM_PROVEEDOR })
-                }}
-              >
-                <Plus className="h-4 w-4" /> Nuevo proveedor
-              </Button>
-            ) : null}
-          </div>
-
           {proveedores.length === 0 ? (
             <EmptyState
               title="Sin proveedores"
@@ -662,100 +718,185 @@ export function AcuerdosPage() {
               }
             />
           ) : (
-            <div className="rounded-2xl border border-slate-200 bg-white">
-              <table className="w-full table-fixed text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 text-left text-xs font-bold uppercase tracking-wide text-slate-400">
-                    <th className="w-[26%] px-3 py-3">Nombre del proveedor</th>
-                    <th className="w-[14%] px-3 py-3">RIF</th>
-                    <th className="w-[18%] px-3 py-3">Contacto</th>
-                    <th className="w-[16%] px-3 py-3">Teléfono</th>
-                    <th className="w-[20%] px-3 py-3">Correo</th>
-                    {puedeGestionar ? <th className="w-[6%] px-3 py-3 text-right">Acciones</th> : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {proveedores.map((p) => (
-                    // La fila entera abre el DETALLE del proveedor (su
-                    // propia URL); el nombre también es un enlace para que
-                    // se pueda tabular y copiar el link.
-                    <tr
-                      key={p.id}
-                      onClick={() => navigate(`/acuerdos/proveedores/${p.id}`)}
-                      className="cursor-pointer border-t border-slate-100 hover:bg-slate-50"
+            <div className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:max-h-[calc(100vh-11rem)]">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+                <span className="text-xs font-bold text-slate-700">
+                  {proveedoresFiltrados.length === 0
+                    ? proveedores.length === 0
+                      ? 'Sin proveedores'
+                      : 'Sin coincidencias'
+                    : `Mostrando ${desdeFila + 1}–${desdeFila + proveedoresVisibles.length} de ${proveedoresFiltrados.length.toLocaleString('es-VE')}`}
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="search"
+                    value={buscar}
+                    onChange={(e) => setBuscar(e.target.value)}
+                    placeholder="Buscar por nombre, RIF, contacto, correo o término…"
+                    aria-label="Buscar proveedor"
+                    className="w-full max-w-xs rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-700 placeholder:text-slate-400 focus:border-primary-500 focus:outline-none"
+                  />
+                  {puedeGestionar ? (
+                    <Button
+                      onClick={() => {
+                        setEditandoProveedor(null)
+                        setFormProveedor({ ...FORM_PROVEEDOR })
+                      }}
                     >
-                      <td className="px-3 py-3">
-                        <span className="flex items-center gap-2">
-                          <span
-                            className="h-3 w-3 shrink-0 rounded-full border border-white shadow"
-                            style={{ backgroundColor: colorDe(p.color) }}
-                            aria-hidden
-                          />
+                      <Plus className="h-4 w-4" /> Nuevo proveedor
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="min-h-0 overflow-auto">
+                <table className="w-full border-collapse text-left">
+                  <thead className="sticky top-0 z-10 bg-white">
+                    <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      {(
+                        [
+                          ['externo_id', 'Id'],
+                          ['rif', 'RIF'],
+                          ['nombre', 'Proveedor'],
+                          ['contacto', 'Contacto'],
+                          ['telefono', 'Teléfono'],
+                          ['correo', 'Correo'],
+                          ['activo', 'Estatus'],
+                          ['termino_pago', 'Término de pago']
+                        ] as [OrdenProveedor, string][]
+                      ).map(([campo, etiqueta]) => (
+                        <CabeceraOrden
+                          key={campo}
+                          campo={campo}
+                          etiqueta={etiqueta}
+                          orden={ordenProv}
+                          onOrdenar={(c) => setOrdenProv((o) => alternarOrden(o, c))}
+                        />
+                      ))}
+                      {puedeGestionar ? (
+                        <th className="whitespace-nowrap px-4 py-3.5 text-right">Acciones</th>
+                      ) : null}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
+                    {proveedoresVisibles.map((p) => (
+                      // La fila entera abre el DETALLE del proveedor (su
+                      // propia URL); el nombre también es un enlace para que
+                      // se pueda tabular y copiar el link.
+                      <tr
+                        key={p.id}
+                        onClick={() => navigate(`/acuerdos/proveedores/${p.id}`)}
+                        className="cursor-pointer transition-colors hover:bg-primary-50/40"
+                      >
+                        <td className="whitespace-nowrap px-4 py-3 font-mono text-[11px] text-slate-400">
+                          {p.externo_id || '—'}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 font-mono font-bold text-slate-800" title={p.rif}>
+                          {p.rif || '—'}
+                        </td>
+                        <td className="px-4 py-3">
                           <Link
                             to={`/acuerdos/proveedores/${p.id}`}
                             onClick={(e) => e.stopPropagation()}
-                            className="min-w-0 truncate text-xs font-semibold uppercase text-primary-800 hover:underline"
+                            className="min-w-0 truncate font-semibold uppercase text-primary-800 hover:underline"
                             title={p.nombre}
                           >
                             {p.nombre}
                           </Link>
-                        </span>
-                      </td>
-                      <td className="truncate px-3 py-3 font-mono text-xs uppercase text-slate-600" title={p.rif}>
-                        {p.rif || '—'}
-                      </td>
-                      <td className="truncate px-3 py-3 text-xs uppercase text-slate-600" title={p.contacto}>
-                        {p.contacto || '—'}
-                      </td>
-                      <td className="truncate px-3 py-3 font-mono text-xs uppercase text-slate-600" title={p.telefono}>
-                        {p.telefono || '—'}
-                      </td>
-                      <td className="px-3 py-3 text-xs uppercase" title={p.correo}>
-                        {p.correo ? (
-                          <a
-                            href={`mailto:${p.correo}`}
-                            className="block truncate text-slate-600 hover:text-primary-700 hover:underline"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {p.correo}
-                          </a>
-                        ) : (
-                          <span className="text-slate-600">—</span>
-                        )}
-                      </td>
-                      {puedeGestionar ? (
-                        <td className="px-3 py-3">
-                          <span className="flex justify-end gap-1">
-                            <ButtonIcon
-                              onClick={() => {
-                                setEditandoProveedor(p.id)
-                                setFormProveedor({
-                                  nombre: p.nombre,
-                                  rif: p.rif,
-                                  contacto: p.contacto,
-                                  telefono: p.telefono,
-                                  correo: p.correo
-                                })
-                              }}
-                              title="Editar proveedor"
-                              aria-label={`Editar ${p.nombre}`}
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </ButtonIcon>
-                            <ButtonIcon
-                              onClick={() => setABorrarProveedor(p)}
-                              title="Eliminar proveedor"
-                              aria-label={`Eliminar ${p.nombre}`}
-                            >
-                              <Trash2 className="h-4 w-4 text-red-500" />
-                            </ButtonIcon>
-                          </span>
                         </td>
-                      ) : null}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                        <td className="px-4 py-3 text-slate-700" title={p.contacto}>
+                          {p.contacto || '—'}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 font-mono text-slate-600" title={p.telefono}>
+                          {p.telefono || '—'}
+                        </td>
+                        <td className="px-4 py-3" title={p.correo}>
+                          {p.correo ? (
+                            <a
+                              href={`mailto:${p.correo}`}
+                              className="block max-w-[16rem] truncate hover:text-primary-700 hover:underline"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {p.correo}
+                            </a>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <Badge color={p.activo ? 2 : 0}>{p.activo ? 'Activo' : 'Inactivo'}</Badge>
+                        </td>
+                        <td className="px-4 py-3 text-slate-600" title={p.termino_pago}>
+                          {p.termino_pago || '—'}
+                        </td>
+                        {puedeGestionar ? (
+                          <td className="whitespace-nowrap px-4 py-3">
+                            <span className="flex justify-end gap-1">
+                              <ButtonIcon
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setEditandoProveedor(p.id)
+                                  setFormProveedor({
+                                    nombre: p.nombre,
+                                    rif: p.rif,
+                                    contacto: p.contacto,
+                                    telefono: p.telefono,
+                                    correo: p.correo
+                                  })
+                                }}
+                                title="Editar proveedor"
+                                aria-label={`Editar ${p.nombre}`}
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </ButtonIcon>
+                              <ButtonIcon
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setABorrarProveedor(p)
+                                }}
+                                title="Eliminar proveedor"
+                                aria-label={`Eliminar ${p.nombre}`}
+                              >
+                                <Trash2 className="h-4 w-4 text-red-500" />
+                              </ButtonIcon>
+                            </span>
+                          </td>
+                        ) : null}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {proveedoresFiltrados.length === 0 ? (
+                  <p className="px-5 py-6 text-center text-xs text-slate-400">
+                    Ningún proveedor coincide con «{buscar}».
+                  </p>
+                ) : null}
+              </div>
+
+              {/* PAGINACIÓN: 50 por página, como la planilla de gastos. */}
+              {paginasProv > 1 ? (
+                <div className="flex shrink-0 items-center justify-between border-t border-slate-200 px-4 py-3">
+                  <Button
+                    variant="ghost"
+                    disabled={paginaVisible === 0}
+                    onClick={() => setPaginaProv((p) => Math.max(0, p - 1))}
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                    Anterior
+                  </Button>
+                  <span className="text-xs font-semibold text-slate-600">
+                    Página {paginaVisible + 1} de {paginasProv}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    disabled={paginaVisible + 1 >= paginasProv}
+                    onClick={() => setPaginaProv((p) => p + 1)}
+                  >
+                    Siguiente
+                    <ChevronRight className="h-4 w-4" />
+                  </Button>
+                </div>
+              ) : null}
             </div>
           )}
         </section>

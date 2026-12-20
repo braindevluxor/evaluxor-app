@@ -261,10 +261,27 @@ export function DetalleProveedor({
         />
         <div className="min-w-0">
           <h2 className="truncate text-base font-extrabold uppercase text-primary-900">{proveedor.nombre}</h2>
-          <p className="truncate text-xs text-slate-500">
-            {[proveedor.rif, proveedor.contacto, proveedor.telefono, proveedor.correo].filter(Boolean).join(' · ') ||
-              'Sin datos de contacto cargados'}
-          </p>
+          {/* Cada dato con SU rótulo: antes iban pegados con « · » y no
+              sabías qué era qué (teléfono contra correo, contra RIF). */}
+          <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs">
+            {[
+              { rotulo: 'RIF', valor: proveedor.rif },
+              { rotulo: 'Contacto', valor: proveedor.contacto },
+              { rotulo: 'Teléfono', valor: proveedor.telefono },
+              { rotulo: 'Correo', valor: proveedor.correo },
+              { rotulo: 'Término de pago', valor: proveedor.termino_pago }
+            ]
+              .filter((d) => d.valor)
+              .map((d) => (
+                <div key={d.rotulo} className="flex min-w-0 gap-1">
+                  <dt className="shrink-0 font-semibold text-slate-400">{d.rotulo}:</dt>
+                  <dd className="min-w-0 truncate text-slate-600">{d.valor}</dd>
+                </div>
+              ))}
+            {![proveedor.rif, proveedor.contacto, proveedor.telefono, proveedor.correo].some(Boolean) ? (
+              <span className="text-slate-400">Sin datos de contacto cargados</span>
+            ) : null}
+          </dl>
         </div>
         <div className="ml-auto flex flex-wrap gap-2 text-[11px]">
           {sinContrato ? (

@@ -1,0 +1,289 @@
+// @vitest-environment jsdom
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { PlanoAcuerdos } from './PlanoAcuerdos'
+import type {
+  AcuerdoConRelacion,
+  CobroConAcuerdo,
+  Espacio,
+  PlanoSucursal,
+  SucursalAcuerdo,
+  TipoEspacio
+} from '../../lib/data/acuerdos'
+import type { DibujoPlano } from '../../lib/pdfPlano'
+
+/**
+ * EL PLANO EN PDF: que se ABRA, se DIBUJE y no se quede CARGANDO.
+ *
+ * La red que éste test protege es la que se rompió una vez: el lienzo se
+ * pintaba sólo cuando ya había dibujo (`dibujada`), pero sin lienzo en el
+ * DOM no había dónde dibujar el PRIMER cuadro — ciclo cerrado y el
+ * spinner eterno. El contrato es: el lienzo aparece en cuanto el PDF
+ * abre y el primer dibujo sale solo.
+ *
+ * La capa de datos y pdf.js se mockean completos: acá sólo se mide el
+ * CABLEADO del componente (el dibujo real tiene su test en `pdfPlano`).
+ */
+const mocks = vi.hoisted(() => {
+  const dibujos: { lienzo: HTMLCanvasElement; d: DibujoPlano }[] = []
+  const dibujar = vi.fn(async (lienzo: HTMLCanvasElement, d: DibujoPlano) => {
+    dibujos.push({ lienzo, d })
+  })
+  const cargarPlanoPdf = vi.fn(async () => ({ ancho: 842, alto: 595, dibujar, destruir: vi.fn() }))
+  return { dibujos, dibujar, cargarPlanoPdf }
+})
+
+vi.mock('../../lib/pdfPlano', () => ({ cargarPlanoPdf: mocks.cargarPlanoPdf }))
+
+vi.mock('../../lib/data/acuerdos', () => ({
+  descargarPlano: vi.fn(async () => new Blob(['%PDF-1.4'], { type: 'application/pdf' })),
+  urlFirmada: vi.fn(async () => 'https://ejemplo.test/planos/s1/1.pdf'),
+  subirPlano: vi.fn(),
+  limpiarPosiciones: vi.fn(async () => 0)
+}))
+
+/** jsdom no tiene ResizeObserver: éste avisa una vez con el elemento. */
+class Medidor implements ResizeObserver {
+  private readonly alCambiar: ResizeObserverCallback
+  constructor(alCambiar: ResizeObserverCallback) {
+    this.alCambiar = alCambiar
+  }
+  observe(el: Element): void {
+    this.alCambiar([{ target: el } as unknown as ResizeObserverEntry], this)
+  }
+  unobserve(): void {}
+  disconnect(): void {}
+}
+
+const SUCURSAL: SucursalAcuerdo = { id: 's1', nombre: 'Luxor Central', shop_id: '9' }
+const PLANOS: PlanoSucursal[] = [{ sucursal_id: 's1', imagen: 'planos/s1/123.pdf' }]
+const TIPOS: TipoEspacio[] = [{ id: 't1', nombre: 'Cabezal' }]
+
+/** Un espacio de prueba (los campos que no se miran acá, en su forma). */
+function espacio(base: Partial<Espacio>): Espacio {
+  return {
+    id: 'e1',
+    sucursal_id: 's1',
+    tipo_id: 't1',
+    codigo: 'CM-01',
+    detalle: 'Cabezal',
+    x: 50,
+    y: 50,
+    forma: 'punto',
+    ancho: 0,
+    alto: 0,
+    activo: true,
+    categoria: null,
+    clase: null,
+    ...base
+  }
+}
+
+/** `hoyISO()` corrido n días (negativo = hacia atrás). */
+function enDias(n: number): string {
+  const d = new Date()
+  d.setDate(d.getDate() + n)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** Un acuerdo mensual para darle estado al espacio (sin cobros cargados). */
+function acuerdo(espacioId: string, inicio: string, fin: string): AcuerdoConRelacion {
+  return {
+    id: `ac-${espacioId}`,
+    espacio_id: espacioId,
+    proveedor_id: 'p1',
+    fecha_inicio: inicio,
+    fecha_fin: fin,
+    monto_usd: 100,
+    frecuencia: 'Mensual',
+    dias_corte: null,
+    tipo_pago: 'Efectivo',
+    contrato: null,
+    created_at: `${enDias(0)}T08:00:00`,
+    activo: true,
+    espacio: null,
+    proveedor: { id: 'p1', nombre: 'Proveedor X', color: '#0b2545' }
+  }
+}
+
+let container: HTMLDivElement | undefined
+let root: Root | undefined
+
+async function montar(espacios: Espacio[] = [], acuerdos: AcuerdoConRelacion[] = []) {
+  const div = document.createElement('div')
+  document.body.appendChild(div)
+  const raiz = createRoot(div)
+  container = div
+  root = raiz
+  await act(async () => {
+    raiz.render(
+      <PlanoAcuerdos
+        sucursales={[SUCURSAL]}
+        sucursalId="s1"
+        onSucursal={vi.fn()}
+        planos={PLANOS}
+        espacios={espacios}
+        tipos={TIPOS}
+        acuerdos={acuerdos}
+        cobros={[] as CobroConAcuerdo[]}
+        puedeGestionar
+        onRecargar={vi.fn()}
+        onRecargarEspacios={vi.fn(async () => undefined)}
+        tipoDe={() => 'Cabezal'}
+        onBorrarEspacio={vi.fn()}
+        onGuardarEspacio={vi.fn(async () => undefined)}
+      />
+    )
+  })
+  return div
+}
+
+/** Deja correr las promesas del PDF y el temporizador del primer dibujo. */
+async function asentar(ms = 20) {
+  await act(async () => {
+    await new Promise((resolver) => setTimeout(resolver, ms))
+  })
+}
+
+async function desmontar() {
+  await act(async () => {
+    root?.unmount()
+  })
+  container?.remove()
+  root = undefined
+  container = undefined
+}
+
+beforeAll(() => {
+  vi.stubGlobal('ResizeObserver', Medidor)
+  // El marco mide: jsdom devuelve 0 para todo y sin tamaño no hay dibujo.
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200)
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(847)
+})
+
+afterAll(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+beforeEach(() => {
+  mocks.dibujar.mockClear()
+  mocks.cargarPlanoPdf.mockClear()
+  mocks.dibujos.length = 0
+})
+
+afterEach(async () => {
+  await desmontar()
+})
+
+describe('PlanoAcuerdos · el plano en PDF', () => {
+  it('el PDF abre y el lienzo aparece en el DOM: NO se queda cargando', async () => {
+    await montar()
+    await asentar()
+
+    // El ciclo roto: sin lienzo no había dónde dibujar y el spinner se
+    // quedaba eterno. Acá el lienzo está…
+    const lienzo = container?.querySelector('canvas')
+    expect(lienzo).toBeTruthy()
+    // …y el primer dibujo salió solo, sobre EL lienzo del DOM, con el
+    // marco medido y la vista completa (con su margen de sobredibujo).
+    expect(mocks.dibujos).toHaveLength(1)
+    expect(mocks.dibujos[0].lienzo).toBe(lienzo)
+    expect(mocks.dibujos[0].d).toMatchObject({ marcoAncho: 1200, zoom: 1, ancho: 1800, alto: 1270.5 })
+  })
+
+  it('cuando el PDF falla, dice el error en vez de quedarse en el spinner', async () => {
+    mocks.cargarPlanoPdf.mockRejectedValueOnce(
+      new Error('No se pudo abrir el plano en PDF: probá con subirlo de nuevo.')
+    )
+    await montar()
+    await asentar()
+
+    expect(container?.querySelector('canvas')).toBeNull()
+    expect(container?.textContent).toContain('No se pudo abrir el plano en PDF')
+  })
+
+  it('los puntos se miden en % DEL PLANO: el de la importación al tamaño por defecto y el tuyo al que le pediste', async () => {
+    await montar([
+      // El que trae la importación (sin tamaño) → el por defecto (2 %)…
+      espacio({ id: 'e1', codigo: 'LV1', x: 20, y: 30, ancho: 0, alto: 0 }),
+      // …y uno al que le cambiaron el tamaño en el formulario.
+      espacio({ id: 'e2', codigo: 'LV2', x: 60, y: 70, ancho: 1.2, alto: 1.2 })
+    ])
+    await asentar()
+
+    const puntoDe = (codigo: string) =>
+      [...(container?.querySelectorAll('button') ?? [])].find((b) =>
+        b.getAttribute('aria-label')?.startsWith(codigo)
+      )
+
+    // Antes: 22 px FIJOS (en un plano denso, un plato que tapaba lo que
+    // había debajo). Ahora: proporcional al plano, como el cuadro.
+    const porDefecto = puntoDe('LV1')
+    expect(porDefecto).toBeTruthy()
+    expect(porDefecto!.style.width).toBe('2%')
+
+    const chico = puntoDe('LV2')
+    expect(chico).toBeTruthy()
+    expect(chico!.style.width).toBe('1.2%')
+  })
+
+  it('los tags de la leyenda dicen el TOTAL de cada color', async () => {
+    await montar(
+      [
+        // Sin acuerdo → disponible.
+        espacio({ id: 'e1', codigo: 'LV1' }),
+        // Acuerdo que arranca hoy: ninguna cuota venció → ocupado, al día.
+        espacio({ id: 'e2', codigo: 'LV2' }),
+        // Acuerdo viejo con cuotas sin cobrar → con cobros pendientes.
+        espacio({ id: 'e3', codigo: 'LV3' })
+      ],
+      [acuerdo('e2', enDias(0), enDias(30)), acuerdo('e3', enDias(-60), enDias(30))]
+    )
+    await asentar()
+
+    const tag = (nombre: string) =>
+      [...(container?.querySelectorAll('[title]') ?? [])].find((e) =>
+        e.getAttribute('title')?.startsWith(`${nombre}:`)
+      )
+
+    expect(tag('Disponible')?.getAttribute('title')).toBe('Disponible: 1')
+    expect(tag('Ocupado, al día')?.getAttribute('title')).toBe('Ocupado, al día: 1')
+    expect(tag('Ocupado con cobros pendientes')?.getAttribute('title')).toBe(
+      'Ocupado con cobros pendientes: 1'
+    )
+  })
+
+  it('la lista de espacios es una TABLA: cada dato en SU columna, sin « · »', async () => {
+    await montar([
+      espacio({ id: 'e1', codigo: 'LV1', detalle: 'Cabezal LV1', categoria: 'SILVER', clase: 'FÍSICO' }),
+      espacio({ id: 'e2', codigo: 'LV2', detalle: 'Cabezal LV2' })
+    ])
+    await asentar()
+
+    // Las ocho columnas, ordenables, con su flecha (▲ la ordenada, ↕ las demás).
+    const encabezados = [...(container?.querySelectorAll('thead button') ?? [])].map((b) =>
+      b.textContent?.replace(/[▲▼↕]/g, '').trim()
+    )
+    expect(encabezados).toEqual([
+      'Código',
+      'Tipo',
+      'Detalle',
+      'Categoría',
+      'Clase',
+      'Estado',
+      'Proveedor',
+      'Ubicación'
+    ])
+
+    // Cada dato en SU celda: el detalle va solo (antes: «Tipo · Detalle»
+    // pegados en una celda) y ninguna celda trae dos datos con « · ».
+    const filas = [...(container?.querySelectorAll('tbody tr') ?? [])]
+    expect(filas).toHaveLength(2)
+    const celdas = [...filas[0].querySelectorAll('td')].map((td) => td.textContent?.trim())
+    expect(celdas[2]).toBe('Cabezal LV1')
+    expect(celdas[4]).toBe('FÍSICO')
+    expect(celdas.join(' ')).not.toContain('·')
+  })
+})

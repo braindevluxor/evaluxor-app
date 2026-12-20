@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { PortalCabecera } from '../../components/PortalCabecera'
-import { Button, Confirmar, EmptyState, Field, Input, Modal, Select, Spinner } from '../../components/ui'
+import { Button, CabeceraOrden, Confirmar, EmptyState, Field, Input, Modal, Select, Spinner } from '../../components/ui'
+import { alternarOrden, ordenarPor, type Orden } from '../../lib/orden'
 import { avisar } from '../../lib/aviso'
 import { estadoEspacio, COLORES_ESTADO, neon, vigente } from '../../lib/acuerdos'
 import {
+  descargarPlano,
+  limpiarPosiciones,
   subirPlano,
   urlFirmada,
   type AcuerdoConRelacion,
@@ -13,7 +16,11 @@ import {
   type SucursalAcuerdo,
   type TipoEspacio
 } from '../../lib/data/acuerdos'
-import { MapPin, Plus, Upload } from 'lucide-react'
+import { cargarPlanoPdf, type PlanoPdf } from '../../lib/pdfPlano'
+import { Eraser, MapPin, Plus, Upload } from 'lucide-react'
+
+/** Las columnas ordenables de la tabla de espacios. */
+type OrdenEspacio = 'codigo' | 'tipo' | 'detalle' | 'categoria' | 'clase' | 'estado' | 'proveedor' | 'ubicacion'
 
 const FORM = {
   tipo_id: '',
@@ -21,13 +28,27 @@ const FORM = {
   detalle: '',
   x: 50,
   y: 50,
+  /**
+   * Si la posición ya está puesta sobre el plano. Los espacios SIN UBICAR
+   * (los que trae la importación o los que se limpiaron) arrancan en false:
+   * se guardan con x/y null hasta que se elija dónde quedan.
+   */
+  ubicado: true,
   forma: 'punto' as 'punto' | 'rectangulo' | 'circulo',
   ancho: 0,
   alto: 0
 }
 
 /** Tamaño mínimo (en % del plano) que tiene que tener un cuadro o círculo. */
-const TAMANO_MINIMO = 2
+const TAMANO_MINIMO = 1
+
+/**
+ * El DIÁMETRO de un punto, en % del plano (si el espacio no trae tamaño).
+ * Antes era un fijo de 22 px —en un plano denso era un plato—; ahora es
+ * proporcional al plano, igual que el ancho/alto de los cuadros, y se
+ * puede cambiar en el formulario.
+ */
+const PUNTO_POR_DEFECTO = 2
 
 /**
  * Techo del ALTO del plano, en unidades de viewport: la imagen es grande y
@@ -40,6 +61,31 @@ const ALTO_MAX = '78vh'
 const PASO_ZOOM = 1.25
 const ZOOM_MIN = 1
 const ZOOM_MAX = 6
+
+/**
+ * Cuánto se pinta ALREDEDOR de lo visible, en proporción a la vista (25 %
+ * a cada lado): mientras el arrastre no salga de ese margen, el lienzo
+ * NUNCA se redibuja — el transform lo mueve solo, que es lo que hace que
+ * la imagen vaya pegada al mouse en vez de vibrar.
+ */
+const MARGEN_DIBUJO = 0.25
+
+/** Mínimo entre dibujos (ms): un redibujo por movimiento atascaría el arrastre. */
+const INTERVALO_DIBUJO = 120
+
+/**
+ * La porción de la página que se ve en el marco, en px del marco a zoom 1
+ * (la misma cuenta que hace el efecto de dibujo: de acá sale el tamaño y
+ * el lugar del lienzo mientras no haya nada dibujado todavía).
+ */
+function vistaDe(visor: { zoom: number; x: number; y: number }, marco: { w: number; h: number }) {
+  return {
+    x: -visor.x / visor.zoom,
+    y: -visor.y / visor.zoom,
+    ancho: marco.w / visor.zoom,
+    alto: marco.h / visor.zoom
+  }
+}
 
 /**
  * El visor, acotado: al ampliar, la imagen no se puede sacar del marco
@@ -111,8 +157,9 @@ export function PlanoAcuerdos({
     tipo_id: string
     codigo: string
     detalle?: string
-    x: number
-    y: number
+    /** `null` = se guarda sin ubicar (el plano no lo pinta). */
+    x: number | null
+    y: number | null
     forma?: 'punto' | 'rectangulo' | 'circulo'
     ancho?: number
     alto?: number
@@ -147,6 +194,72 @@ export function PlanoAcuerdos({
   const [editandoId, setEditandoId] = useState<string | null>(null)
   /** Tamaño REAL de la imagen: de acá sale el ancho máximo del contenedor. */
   const [dim, setDim] = useState<{ w: number; h: number } | null>(null)
+  /** El plano cuando es PDF: la página abierta, lista para dibujarse. */
+  const [planoPdf, setPlanoPdf] = useState<PlanoPdf | null>(null)
+  const [pdfError, setPdfError] = useState<string | null>(null)
+  /** El marco en px: cambia con la ventana y con el aspecto de la página. */
+  const [marco, setMarco] = useState({ w: 0, h: 0 })
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  /**
+   * La porción de la página que el lienzo YA TIENE dibujada (con su
+   * escala). Mientras la vista siga adentro de eso y con la misma
+   * nitidez NO se redibuja: el transform se encarga de moverla — ése es
+   * el truco del arrastre suave.
+   */
+  const [dibujada, setDibujada] = useState<{
+    x: number
+    y: number
+    ancho: number
+    alto: number
+    escala: number
+  } | null>(null)
+  /** Si ya hay un dibujo en el aire (pdf.js no admite dos a la vez). */
+  const dibujandoRef = useRef(false)
+  /** Cuándo arrancó el último dibujo: para no repintar a cada movimiento. */
+  const ultimoDibujoRef = useRef(0)
+
+  /** ¿El plano de esta sucursal es un PDF? Entonces se dibuja con pdf.js. */
+  const esPdf = (plano?.imagen ?? '').toLowerCase().split('?')[0].endsWith('.pdf')
+
+  /**
+   * Abre el PDF (si lo es) y deja SU PÁGINA lista para dibujar. El archivo
+   * se guarda tal cual en el bucket —no se convierte a imagen—: así el zoom
+   * re-renderiza desde el vector y la nitidez no cae nunca.
+   */
+  useEffect(() => {
+    if (!esPdf || !plano) {
+      setPlanoPdf(null)
+      setPdfError(null)
+      setDibujada(null)
+      return
+    }
+    let vivo = true
+    let abierto: PlanoPdf | null = null
+    setPlanoPdf(null)
+    setPdfError(null)
+    setDibujada(null)
+    setDim(null)
+    descargarPlano(plano.imagen)
+      .then((blob) => cargarPlanoPdf(blob))
+      .then((p) => {
+        if (!vivo) {
+          p.destruir()
+          return
+        }
+        abierto = p
+        setPlanoPdf(p)
+        setDim({ w: p.ancho, h: p.alto })
+      })
+      .catch((e) => {
+        if (vivo) setPdfError(e instanceof Error ? e.message : 'No se pudo abrir el plano en PDF.')
+      })
+    return () => {
+      vivo = false
+      abierto?.destruir()
+      setPlanoPdf(null)
+    }
+  }, [esPdf, plano])
+
   /** El VISOR: cuánto está ampliado el plano y dónde está corrido (paneo). */
   const [visor, setVisor] = useState({ zoom: 1, x: 0, y: 0 })
   /** El arrastre de paneo en curso (cuando hay zoom y no se está dibujando). */
@@ -164,7 +277,16 @@ export function PlanoAcuerdos({
   const [guardando, setGuardando] = useState(false)
   /** Subiendo o convirtiendo el plano: el botón lo dice mientras tanto. */
   const [subiendo, setSubiendo] = useState(false)
+  /** Pidiendo confirmación para quitar TODOS los puntos del plano. */
+  const [limpiando, setLimpiando] = useState(false)
   const [borrar, setBorrar] = useState<Espacio | null>(null)
+  /** El listado de la derecha: a las filas se las lleva a la vista. */
+  const listaRef = useRef<HTMLDivElement | null>(null)
+  /** La columna por la que está ordenada la tabla de espacios. */
+  const [ordenEspacios, setOrdenEspacios] = useState<Orden<OrdenEspacio>>({
+    campo: 'codigo',
+    dir: 'asc'
+  })
   /**
    * El espacio que se está editando. Los datos que trae EL ARCHIVO
    * (categoría y clase) se muestran sólo para leer: los pone la
@@ -189,20 +311,36 @@ export function PlanoAcuerdos({
 
   const abrirNuevo = (pos?: { x: number; y: number }) => {
     setEditandoId(null)
-    setForm({ ...FORM, tipo_id: tipos[0]?.id ?? '', x: pos?.x ?? 50, y: pos?.y ?? 50 })
+    // Arranca con el tamaño del PUNTO (es lo que se elige primero): si se
+    // cambia a cuadro o círculo, el campo ya muestra un valor real.
+    setForm({
+      ...FORM,
+      tipo_id: tipos[0]?.id ?? '',
+      x: pos?.x ?? 50,
+      y: pos?.y ?? 50,
+      ancho: PUNTO_POR_DEFECTO,
+      alto: PUNTO_POR_DEFECTO
+    })
   }
 
   const abrirEdit = (e: Espacio) => {
     setEditandoId(e.id)
+    // Un punto sin tamaño (los de la importación y los viejos) se abre con
+    // el tamaño por defecto: así el campo muestra lo que se va a guardar.
+    const punto = e.forma === 'punto' || !e.ancho || !e.alto
     setForm({
       tipo_id: e.tipo_id,
       codigo: e.codigo,
       detalle: e.detalle,
-      x: Math.round(e.x * 10) / 10,
-      y: Math.round(e.y * 10) / 10,
+      // Sin posición (los que se limpiaron o vinieron de la importación):
+      // el formulario muestra las coordenadas de referencia pero se GUARDA
+      // como sin ubicar hasta que se elija un punto en el plano.
+      x: e.x != null ? Math.round(e.x * 10) / 10 : 50,
+      y: e.y != null ? Math.round(e.y * 10) / 10 : 50,
+      ubicado: e.x != null && e.y != null,
       forma: e.forma ?? 'punto',
-      ancho: e.ancho ?? 0,
-      alto: e.alto ?? 0
+      ancho: e.ancho || (punto ? PUNTO_POR_DEFECTO : 0),
+      alto: e.alto || (punto ? PUNTO_POR_DEFECTO : 0)
     })
   }
 
@@ -286,12 +424,20 @@ export function PlanoAcuerdos({
     const arrastre = ancho >= TAMANO_MINIMO || alto >= TAMANO_MINIMO
 
     if (!arrastre) {
-      // Clic: el punto queda donde se tocó; una forma con tamaño arranca con el suyo.
+      // Clic: el punto queda donde se tocó; el cuadro/círculo arranca con
+      // el tamaño que traiga el formulario.
       setForm((f) => {
         if (!f) return f
         return f.forma === 'punto'
-          ? { ...f, x: presion.x1, y: presion.y1, ancho: 0, alto: 0 }
-          : { ...f, x: presion.x1, y: presion.y1, ancho: f.ancho || 10, alto: f.alto || 10 }
+          ? {
+              ...f,
+              x: presion.x1,
+              y: presion.y1,
+              ancho: f.ancho || PUNTO_POR_DEFECTO,
+              alto: f.alto || PUNTO_POR_DEFECTO,
+              ubicado: true
+            }
+          : { ...f, x: presion.x1, y: presion.y1, ancho: f.ancho || 10, alto: f.alto || 10, ubicado: true }
       })
       setEligiendo(false)
       return
@@ -303,7 +449,15 @@ export function PlanoAcuerdos({
       const forma = f.forma === 'punto' ? 'rectangulo' : f.forma
       const x = Math.round(((Math.min(presion.x1, p.x) + Math.max(presion.x1, p.x)) / 2) * 10) / 10
       const y = Math.round(((Math.min(presion.y1, p.y) + Math.max(presion.y1, p.y)) / 2) * 10) / 10
-      return { ...f, forma, x, y, ancho: Math.max(ancho, TAMANO_MINIMO), alto: Math.max(alto, TAMANO_MINIMO) }
+      return {
+        ...f,
+        forma,
+        x,
+        y,
+        ancho: Math.max(ancho, TAMANO_MINIMO),
+        alto: Math.max(alto, TAMANO_MINIMO),
+        ubicado: true
+      }
     })
     setEligiendo(false)
   }
@@ -320,6 +474,94 @@ export function PlanoAcuerdos({
     window.addEventListener('keydown', cancelar)
     return () => window.removeEventListener('keydown', cancelar)
   }, [eligiendo])
+
+  /**
+   * PASAR EL MOUSE POR UN PUNTO DEL PLANO → el listado de la derecha se
+   * desplaza solo hasta SU fila. `block: 'nearest'` es el truco: si la fila
+   * ya se ve no se mueve nada, así el hover que viene del propio listado
+   * (con 40 espacios cabe uno o dos en pantalla) no lo sacude.
+   */
+  useEffect(() => {
+    if (!resaltado) return
+    const fila = listaRef.current?.querySelector(`[data-espacio="${resaltado}"]`)
+    fila?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+  }, [resaltado])
+
+  /**
+   * El marco cambia con la ventana (y con el aspecto de la página, que es
+   * lo que le da altura al contenedor del PDF): el tamaño se mide para
+   * poder dibujar la porción visible.
+   */
+  useEffect(() => {
+    const el = contRef.current
+    if (!el) return
+    const medir = () => setMarco({ w: el.clientWidth, h: el.clientHeight })
+    medir()
+    const ro = new ResizeObserver(medir)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [plano, planoPdf])
+
+  /**
+   * DIBUJA la porción visible del PDF, con MARGEN alrededor (25 % de la
+   * vista por lado): mientras el arrastre no salga de ese margen el
+   * lienzo NO se redibuja — el transform lo mueve solo y la imagen va
+   * pegada al mouse. Se repinta cuando se sale del margen o cuando cambia
+   * la ampliación y hace falta más resolución, con un mínimo de
+   * `INTERVALO_DIBUJO` ms entre dibujos para no atascar el arrastre.
+   *
+   * El lienzo se reposiciona cuando el dibujo TERMINA: la posición y el
+   * contenido cambian juntos, así nunca se ve una porción vieja en el
+   * lugar de la nueva.
+   */
+  useEffect(() => {
+    if (!planoPdf || !canvasRef.current || !marco.w || !marco.h) return
+    const dpr = window.devicePixelRatio || 1
+    const vista = vistaDe(visor, marco)
+    const margen = { x: vista.ancho * MARGEN_DIBUJO, y: vista.alto * MARGEN_DIBUJO }
+    const escalaNecesaria = visor.zoom * dpr
+    const yaCubre =
+      dibujada &&
+      dibujada.x <= vista.x + margen.x &&
+      dibujada.y <= vista.y + margen.y &&
+      dibujada.x + dibujada.ancho >= vista.x + vista.ancho - margen.x &&
+      dibujada.y + dibujada.alto >= vista.y + vista.alto - margen.y &&
+      // …y con la resolución del zoom actual: lo dibujado a 1× no sirve
+      // para mirarlo a 6× (se vería ampliado).
+      dibujada.escala >= escalaNecesaria
+    if (yaCubre || dibujandoRef.current) return
+
+    const objetivo = {
+      x: vista.x - margen.x,
+      y: vista.y - margen.y,
+      ancho: vista.ancho + margen.x * 2,
+      alto: vista.alto + margen.y * 2,
+      escala: escalaNecesaria
+    }
+    const espera = Math.max(0, INTERVALO_DIBUJO - (Date.now() - ultimoDibujoRef.current))
+    const reloj = window.setTimeout(() => {
+      const canvas = canvasRef.current
+      if (!canvas) return
+      ultimoDibujoRef.current = Date.now()
+      dibujandoRef.current = true
+      void planoPdf
+        .dibujar(canvas, {
+          marcoAncho: marco.w,
+          x: objetivo.x,
+          y: objetivo.y,
+          ancho: objetivo.ancho,
+          alto: objetivo.alto,
+          zoom: visor.zoom,
+          dpr
+        })
+        .then(() => setDibujada(objetivo))
+        .catch(() => {})
+        .finally(() => {
+          dibujandoRef.current = false
+        })
+    }, espera)
+    return () => window.clearTimeout(reloj)
+  }, [planoPdf, visor, marco, dibujada])
 
   /**
    * ZOOM CON LA RUEDA: se amplía alrededor del punto donde está el mouse
@@ -375,11 +617,16 @@ export function PlanoAcuerdos({
         tipo_id: form.tipo_id,
         codigo: form.codigo,
         detalle: form.detalle,
-        x: form.x,
-        y: form.y,
+        // Sin posición elegida se guarda SIN UBICAR (null): el plano no lo
+        // pinta hasta que se le asigne un punto.
+        x: form.ubicado ? form.x : null,
+        y: form.ubicado ? form.y : null,
         forma: form.forma,
-        ancho: form.ancho,
-        alto: form.alto
+        // El punto guarda su DIÁMETRO en el mismo campo del ancho (en %):
+        // el alto se espeja para que si después se cambia a cuadro ya
+        // tenga los dos valores.
+        ancho: form.forma === 'punto' ? form.ancho || PUNTO_POR_DEFECTO : form.ancho,
+        alto: form.forma === 'punto' ? form.ancho || PUNTO_POR_DEFECTO : form.alto
       })
       setForm(null)
       setEditandoId(null)
@@ -395,8 +642,8 @@ export function PlanoAcuerdos({
     if (!file || !sucursalId) return
     setSubiendo(true)
     try {
-      // Si es un PDF, la capa lo convierte en imagen antes de subirlo (el
-      // plano del módulo es un bitmap: encima se posicionan los espacios).
+      // El plano sube TAL CUAL: si es un PDF se queda como PDF en el bucket
+      // y la vista lo dibuja desde su vector (nitidez en cualquier zoom).
       await subirPlano(sucursalId, file)
       avisar('Plano actualizado.')
       onRecargar()
@@ -406,6 +653,74 @@ export function PlanoAcuerdos({
       setSubiendo(false)
     }
   }
+
+  /**
+   * QUITA TODOS LOS PUNTOS del plano de esta sucursal: no se borra ningún
+   * espacio (ni sus datos ni sus acuerdos), sólo su posición — quedan
+   * «sin ubicar» para volver a acomodarlos uno por uno.
+   */
+  const limpiar = async () => {
+    try {
+      const n = await limpiarPosiciones(sucursalId)
+      avisar(n ? `${n} espacios quedaron sin ubicar.` : 'No había puntos para quitar.')
+      await onRecargarEspacios()
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudieron quitar los puntos.', 'error')
+    }
+  }
+
+  /** Los que SÍ traen posición: sólo éstos se pintan sobre la imagen. */
+  const enElPlano = espacios.filter((e) => e.x != null && e.y != null)
+  /** Los que faltan acomodar (el listado los marca y el plano no los pinta). */
+  const sinUbicar = espacios.length - enElPlano.length
+  /**
+   * El TOTAL de espacios de CADA COLOR de esta sucursal, para los tags de
+   * la leyenda. Cuentan TODOS —los ubicados y los que todavía no—: el
+   * estado (disponible / ocupado / pendiente) lo da el acuerdo, no la
+   * posición.
+   */
+  const totales = { disponible: 0, ocupado: 0, pendiente: 0 }
+  for (const esp of espacios) {
+    const acuerdo = acuerdoDe(esp.id)
+    const estado = estadoEspacio(acuerdo, cobradasPorAcuerdo.get(acuerdo?.id ?? '') ?? new Set())
+    totales[estado]++
+  }
+
+  /** El valor de cada columna, para ordenar la tabla de espacios. */
+  const valorDe = (e: Espacio, campo: OrdenEspacio): string | number => {
+    switch (campo) {
+      case 'codigo':
+        return e.codigo
+      case 'tipo':
+        return tipoDe(e.tipo_id)
+      case 'detalle':
+        return e.detalle
+      case 'categoria':
+        return e.categoria ?? ''
+      case 'clase':
+        return e.clase ?? ''
+      case 'proveedor':
+        return acuerdoDe(e.id)?.proveedor?.nombre ?? ''
+      case 'estado': {
+        const acuerdo = acuerdoDe(e.id)
+        return estadoEspacio(acuerdo, cobradasPorAcuerdo.get(acuerdo?.id ?? '') ?? new Set())
+      }
+      case 'ubicacion':
+        return e.x == null ? 'Sin ubicar' : 'Ubicado'
+    }
+    return ''
+  }
+  /** La tabla, en el orden elegido tocando los encabezados. */
+  const espaciosOrdenados = ordenarPor(espacios, (e) => valorDe(e, ordenEspacios.campo), ordenEspacios.dir)
+  /**
+   * Dónde está (o estará) el dibujo del PDF. Mientras no haya nada
+   * dibujado el lienzo ocupa LA VISTA ACTUAL y el spinner lo tapa: el
+   * lienzo tiene que estar en el DOM desde que el PDF abre, porque sin
+   * él no hay dónde dibujar el primer cuadro (esperar a `dibujada`
+   * cerraría el ciclo y el spinner se quedaría eterno).
+   */
+  const vista = planoPdf && marco.w && marco.h ? vistaDe(visor, marco) : null
+  const lienzoPdf = dibujada ?? vista
 
   return (
     <section className="space-y-4">
@@ -454,6 +769,15 @@ export function PlanoAcuerdos({
               <Button onClick={() => abrirNuevo()} disabled={!plano && !tipos.length} className="h-10">
                 <Plus className="h-4 w-4" /> Espacio
               </Button>
+              <Button
+                variant="secondary"
+                onClick={() => setLimpiando(true)}
+                disabled={!espacios.length}
+                className="h-10"
+                title="Quitar todos los puntos de este plano: los espacios quedan guardados pero sin ubicar"
+              >
+                <Eraser className="h-4 w-4" /> Limpiar puntos
+              </Button>
             </>
           ) : null}
         </div>
@@ -464,7 +788,7 @@ export function PlanoAcuerdos({
           title="Sin plano para esta sucursal"
           subtitle={
             puedeGestionar
-              ? 'Subí la imagen del piso de venta —o el plano en PDF, que se convierte solo— para empezar a ubicar los espacios (cabezales, góndolas, checkout…).'
+              ? 'Subí la imagen del piso de venta —o el plano en PDF, que se guarda como PDF y se dibuja nítido a cualquier zoom— para empezar a ubicar los espacios (cabezales, góndolas, checkout…).'
               : 'El Coordinador de Acuerdos todavía no cargó el plano de esta sucursal.'
           }
         />
@@ -530,14 +854,52 @@ export function PlanoAcuerdos({
                 transform: `translate(${visor.x}px, ${visor.y}px) scale(${visor.zoom})`,
                 transformOrigin: 'top left',
                 touchAction: eligiendo || visor.zoom > 1 ? 'none' : undefined,
-                cursor: eligiendo ? 'crosshair' : visor.zoom > 1 ? (paneo ? 'grabbing' : 'grab') : undefined
+                cursor: eligiendo ? 'crosshair' : visor.zoom > 1 ? (paneo ? 'grabbing' : 'grab') : undefined,
+                // El PDF no trae una <img> que le dé alto: la PÁGINA da la
+                // proporción y con eso el contenedor tiene su altura (los
+                // espacios se posicionan en % sobre ése).
+                ...(esPdf && planoPdf ? { aspectRatio: `${planoPdf.ancho} / ${planoPdf.alto}` } : {})
               }}
               onPointerDown={abajoEnPlano}
               onPointerMove={moverEnPlano}
               onPointerUp={arribaEnPlano}
               role="presentation"
             >
-            {cargandoUrl || !url ? (
+            {/* EL PLANO: una imagen se pinta con <img>; un PDF se dibuja
+                en un lienzo con SÓLO la porción visible, re-renderizada
+                desde su vector en cada zoom — así la nitidez no cae. */}
+            {esPdf ? (
+              pdfError ? (
+                <div className="flex h-64 items-center justify-center px-4 text-center text-xs font-semibold text-red-600">
+                  {pdfError}
+                </div>
+              ) : planoPdf && lienzoPdf ? (
+                <>
+                  <canvas
+                    ref={canvasRef}
+                    aria-label="Plano de piso de venta"
+                    className="absolute block select-none"
+                    style={{
+                      left: lienzoPdf.x,
+                      top: lienzoPdf.y,
+                      width: lienzoPdf.ancho,
+                      height: lienzoPdf.alto
+                    }}
+                  />
+                  {/* El primer dibujo tarda un toque: mientras no llegue
+                      el lienzo está en blanco y el spinner lo cubre. */}
+                  {!dibujada ? (
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <Spinner />
+                    </div>
+                  ) : null}
+                </>
+              ) : (
+                <div className="flex h-64 items-center justify-center">
+                  <Spinner />
+                </div>
+              )
+            ) : cargandoUrl || !url ? (
               <div className="flex h-64 items-center justify-center">
                 <Spinner />
               </div>
@@ -569,7 +931,7 @@ export function PlanoAcuerdos({
             {/* EL SEMÁFORO: ROJO disponible, VERDE ocupado y al día,
                 AMARILLO ocupado con cobros vencidos sin pagar. */}
             {url
-              ? espacios.map((esp) => {
+              ? enElPlano.map((esp) => {
                   const acuerdo = acuerdoDe(esp.id)
                   const estado = estadoEspacio(acuerdo, cobradasPorAcuerdo.get(acuerdo?.id ?? '') ?? new Set())
                   const color = COLORES_ESTADO[estado]
@@ -615,8 +977,14 @@ export function PlanoAcuerdos({
                               left: `${esp.x}%`,
                               top: `${esp.y}%`,
                               backgroundColor: color,
-                              width: 22,
-                              height: 22,
+                              // El diámetro en % DEL PLANO (no en px fijos):
+                              // un punto chico queda chico en cualquier
+                              // plano y es el mismo criterio que el ancho/
+                              // alto de los cuadros. `aspect-ratio` lo
+                              // mantiene redondo (el alto en % sería de
+                              // otra base y saldría una elipse).
+                              width: `${esp.ancho || PUNTO_POR_DEFECTO}%`,
+                              aspectRatio: '1',
                               // El neón sólo cuando hay énfasis.
                               boxShadow: activo ? neon(color) : undefined
                             }
@@ -683,105 +1051,191 @@ export function PlanoAcuerdos({
           </div>
           </div>
 
-          {/* LA LEYENDA: el listado de espacios con su código, que en la
-              imagen a veces ni se lee. Hover acá → se resalta el espacio en
-              el plano; hover en el plano → se resalta la fila de acá. */}
+          {/* LA TABLA DE ESPACIOS: cada dato en SU columna —antes iban
+              «tipo · detalle» pegados—, ordenable al tocar el encabezado.
+              Vive AL LADO del plano para que el hover siga cruzándose
+              (punto → fila, fila → punto). */}
           <aside
-            className="w-full shrink-0 rounded-2xl border border-slate-200 bg-white shadow-sm lg:w-72"
-            aria-label="Leyenda de espacios"
+            className="w-full shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:w-[34rem]"
+            aria-label="Espacios de la sucursal"
           >
             <div className="border-b border-slate-100 px-4 py-3">
               <p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">
                 Espacios ({espacios.length})
+                {sinUbicar ? (
+                  <span className="ml-1.5 text-amber-600">· {sinUbicar} sin ubicar</span>
+                ) : null}
               </p>
               <p className="mt-0.5 text-[11px] text-slate-500">
-                Pasá el mouse por uno para verlo en el plano.
+                Pasá el mouse por uno para verlo en el plano; tocá un encabezado para ordenar.
               </p>
             </div>
 
             {espacios.length === 0 ? (
               <p className="px-4 py-4 text-xs text-slate-400">Sin espacios en esta sucursal.</p>
             ) : (
-              <ul className="max-h-[78vh] divide-y divide-slate-100 overflow-y-auto">
-                {espacios.map((esp) => {
-                  const acuerdo = acuerdoDe(esp.id)
-                  const estado = estadoEspacio(acuerdo, cobradasPorAcuerdo.get(acuerdo?.id ?? '') ?? new Set())
-                  const activo = resaltado === esp.id
-                  const textoEstado =
-                    estado === 'disponible'
-                      ? 'Disponible'
-                      : estado === 'ocupado'
-                        ? `Ocupado${acuerdo?.proveedor?.nombre ? ` · ${acuerdo.proveedor.nombre}` : ''}`
-                        : 'Cobros pendientes'
-                  return (
-                    <li key={esp.id}>
-                      <button
-                        type="button"
-                        onMouseEnter={() => setResaltado(esp.id)}
-                        onMouseLeave={() => setResaltado((r) => (r === esp.id ? null : r))}
-                        onFocus={() => setResaltado(esp.id)}
-                        onBlur={() => setResaltado((r) => (r === esp.id ? null : r))}
-                        onClick={() => {
-                          if (puedeGestionar && !eligiendo) abrirEdit(esp)
-                        }}
-                        className={`flex w-full items-start gap-2.5 px-4 py-2.5 text-left transition-colors ${
-                          activo ? 'bg-primary-50' : 'hover:bg-slate-50'
-                        } ${puedeGestionar ? 'cursor-pointer' : 'cursor-default'}`}
-                      >
-                        <span
-                          className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded-full border-2 border-white shadow"
-                          style={{ backgroundColor: COLORES_ESTADO[estado] }}
-                          aria-hidden
+              <div ref={listaRef} className="max-h-[78vh] overflow-auto">
+                <table className="w-full min-w-[40rem] border-collapse text-left text-xs">
+                  <thead className="sticky top-0 z-10 bg-white">
+                    <tr className="border-b border-slate-200">
+                      {(
+                        [
+                          ['codigo', 'Código'],
+                          ['tipo', 'Tipo'],
+                          ['detalle', 'Detalle'],
+                          ['categoria', 'Categoría'],
+                          ['clase', 'Clase'],
+                          ['estado', 'Estado'],
+                          ['proveedor', 'Proveedor'],
+                          ['ubicacion', 'Ubicación']
+                        ] as [OrdenEspacio, string][]
+                      ).map(([campo, etiqueta], i) => (
+                        <CabeceraOrden
+                          key={campo}
+                          campo={campo}
+                          etiqueta={etiqueta}
+                          orden={ordenEspacios}
+                          onOrdenar={(c) => setOrdenEspacios((o) => alternarOrden(o, c))}
+                          className={i === 0 ? 'pl-3' : i === 7 ? 'pr-3' : ''}
                         />
-                        <span className="min-w-0 flex-1">
-                          <span
-                            className={`block truncate font-mono text-xs font-extrabold ${
-                              activo ? 'text-primary-900' : 'text-slate-800'
-                            }`}
-                          >
-                            {esp.codigo}
-                          </span>
-                          <span className="block truncate text-[11px] text-slate-500">
-                            {tipoDe(esp.tipo_id)}
-                            {esp.detalle ? ` · ${esp.detalle}` : ''}
-                          </span>
-                          <span
-                            className={`block truncate text-[11px] font-semibold ${
-                              estado === 'pendiente'
-                                ? 'text-amber-600'
-                                : estado === 'ocupado'
-                                  ? 'text-emerald-600'
-                                  : 'text-red-600'
-                            }`}
-                          >
-                            {textoEstado}
-                          </span>
-                        </span>
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {espaciosOrdenados.map((esp) => {
+                      const acuerdo = acuerdoDe(esp.id)
+                      const estado = estadoEspacio(acuerdo, cobradasPorAcuerdo.get(acuerdo?.id ?? '') ?? new Set())
+                      const activo = resaltado === esp.id
+                      const textoEstado =
+                        estado === 'disponible'
+                          ? 'Disponible'
+                          : estado === 'ocupado'
+                            ? 'Ocupado'
+                            : 'Cobros pendientes'
+                      return (
+                        <tr
+                          key={esp.id}
+                          data-espacio={esp.id}
+                          onMouseEnter={() => setResaltado(esp.id)}
+                          onMouseLeave={() => setResaltado((r) => (r === esp.id ? null : r))}
+                          onFocus={() => setResaltado(esp.id)}
+                          onBlur={() => setResaltado((r) => (r === esp.id ? null : r))}
+                          onClick={() => {
+                            if (puedeGestionar && !eligiendo) abrirEdit(esp)
+                          }}
+                          className={`transition-colors ${
+                            activo ? 'bg-primary-50' : 'hover:bg-slate-50'
+                          } ${puedeGestionar ? 'cursor-pointer' : 'cursor-default'}`}
+                        >
+                          <td className="py-2 pl-3 pr-2">
+                            {puedeGestionar ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  if (!eligiendo) abrirEdit(esp)
+                                }}
+                                className={`font-mono text-xs font-extrabold hover:text-primary-700 hover:underline ${
+                                  activo ? 'text-primary-900' : 'text-slate-800'
+                                }`}
+                              >
+                                {esp.codigo}
+                              </button>
+                            ) : (
+                              <span className="font-mono text-xs font-extrabold text-slate-800">{esp.codigo}</span>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 text-slate-600">{tipoDe(esp.tipo_id)}</td>
+                          <td className="max-w-[9rem] truncate px-2 py-2 text-slate-600" title={esp.detalle}>
+                            {esp.detalle || '—'}
+                          </td>
+                          <td className="px-2 py-2">
+                            {esp.categoria ? (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-600">
+                                {esp.categoria}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 text-slate-500">{esp.clase || '—'}</td>
+                          <td className="whitespace-nowrap px-2 py-2">
+                            <span className="flex items-center gap-1.5">
+                              <span
+                                className="h-2.5 w-2.5 shrink-0 rounded-full border border-white shadow"
+                                style={{ backgroundColor: COLORES_ESTADO[estado] }}
+                                aria-hidden
+                              />
+                              <span
+                                className={`text-[11px] font-semibold ${
+                                  estado === 'pendiente'
+                                    ? 'text-amber-600'
+                                    : estado === 'ocupado'
+                                      ? 'text-emerald-600'
+                                      : 'text-red-600'
+                                }`}
+                              >
+                                {textoEstado}
+                              </span>
+                            </span>
+                          </td>
+                          <td className="max-w-[8rem] truncate px-2 py-2 text-slate-500" title={acuerdo?.proveedor?.nombre ?? ''}>
+                            {acuerdo?.proveedor?.nombre || '—'}
+                          </td>
+                          <td className="py-2 pl-2 pr-3">
+                            {esp.x == null ? (
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700">
+                                sin ubicar
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                                ubicado
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </aside>
           </div>
 
-          <p className="text-[11px] text-slate-500">
-            <span className="mr-3 inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#dc2626]" /> Disponible
-            </span>
-            <span className="mr-3 inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#16a34a]" /> Ocupado, al día
-            </span>
-            <span className="mr-3 inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#eab308]" /> Ocupado con cobros pendientes
-            </span>
+          {/* LOS TAGS DEL SEMÁFORO: cada color con SU TOTAL de espacios
+              de la sucursal. El número también sale al pasar el mouse
+              (`title`), por si el tag se achica en una pantalla angosta. */}
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            {(
+              [
+                { color: COLORES_ESTADO.disponible, texto: 'Disponible', total: totales.disponible },
+                { color: COLORES_ESTADO.ocupado, texto: 'Ocupado, al día', total: totales.ocupado },
+                {
+                  color: COLORES_ESTADO.pendiente,
+                  texto: 'Ocupado con cobros pendientes',
+                  total: totales.pendiente
+                }
+              ] as const
+            ).map((tag) => (
+              <span
+                key={tag.texto}
+                title={`${tag.texto}: ${tag.total}`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white py-1 pl-2.5 pr-1.5 font-semibold text-slate-600"
+              >
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: tag.color }} aria-hidden />
+                {tag.texto}
+                <b className="min-w-[1.75rem] rounded-full bg-slate-100 px-1.5 py-px text-center font-bold tabular-nums text-slate-700">
+                  {tag.total}
+                </b>
+              </span>
+            ))}
             {puedeGestionar ? (
               <span className="text-slate-400">
                 Tocá un espacio —o su fila en la leyenda— para editarlo, o creá uno nuevo desde el menú.
               </span>
             ) : null}
-          </p>
+          </div>
         </div>
       )}
 
@@ -904,7 +1358,7 @@ export function PlanoAcuerdos({
                   max={100}
                   step={0.1}
                   value={form.x}
-                  onChange={(e) => setForm((f) => (f ? { ...f, x: Number(e.target.value) } : f))}
+                  onChange={(e) => setForm((f) => (f ? { ...f, x: Number(e.target.value), ubicado: true } : f))}
                 />
               </Field>
               <Field label="Posición Y (%)">
@@ -914,7 +1368,7 @@ export function PlanoAcuerdos({
                   max={100}
                   step={0.1}
                   value={form.y}
-                  onChange={(e) => setForm((f) => (f ? { ...f, y: Number(e.target.value) } : f))}
+                  onChange={(e) => setForm((f) => (f ? { ...f, y: Number(e.target.value), ubicado: true } : f))}
                 />
               </Field>
             </div>
@@ -924,7 +1378,7 @@ export function PlanoAcuerdos({
                 <Field label="Ancho (% del plano)">
                   <Input
                     type="number"
-                    min={1}
+                    min={0.5}
                     max={100}
                     step={0.1}
                     value={form.ancho}
@@ -934,7 +1388,7 @@ export function PlanoAcuerdos({
                 <Field label="Alto (% del plano)">
                   <Input
                     type="number"
-                    min={1}
+                    min={0.5}
                     max={100}
                     step={0.1}
                     value={form.alto}
@@ -942,6 +1396,29 @@ export function PlanoAcuerdos({
                   />
                 </Field>
               </div>
+            ) : (
+              <Field
+                label="Tamaño del punto (% del plano)"
+                hint="El diámetro sobre el plano: 2 = 2 % de su ancho. Más chico = más preciso al ubicarlo."
+              >
+                <Input
+                  type="number"
+                  min={0.5}
+                  max={100}
+                  step={0.1}
+                  value={form.ancho}
+                  onChange={(e) =>
+                    setForm((f) => (f ? { ...f, ancho: Number(e.target.value), alto: Number(e.target.value) } : f))
+                  }
+                />
+              </Field>
+            )}
+
+            {!form.ubicado ? (
+              <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-700">
+                Este espacio está <b>sin ubicar</b>: tocá «Elegir en el plano» y después el punto donde queda.
+                Si lo guardás así, sigue sin aparecer en el plano.
+              </p>
             ) : null}
 
             <div className="flex items-end">
@@ -967,6 +1444,18 @@ export function PlanoAcuerdos({
           setBorrar(null)
         }}
         onCancel={() => setBorrar(null)}
+      />
+
+      <Confirmar
+        open={limpiando}
+        texto={`¿Quitar TODOS los puntos del plano de ${
+          sucursales.find((s) => s.id === sucursalId)?.nombre ?? 'esta sucursal'
+        }? Los espacios quedan guardados —con su tipo, sus datos y sus acuerdos— pero SIN UBICAR: después los volvés a ubicar uno por uno tocando el plano.`}
+        onConfirm={() => {
+          setLimpiando(false)
+          void limpiar()
+        }}
+        onCancel={() => setLimpiando(false)}
       />
     </section>
   )

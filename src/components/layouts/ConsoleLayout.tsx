@@ -304,7 +304,11 @@ function ConsoleLayoutInterna() {
     pathname === '/dashboard' ||
     pathname === '/dashboard/historial' ||
     pathname.startsWith('/dashboard/modulo/') ||
-    pathname.startsWith('/helpdesk')
+    pathname.startsWith('/helpdesk') ||
+    // La tabla de proveedores tiene NUEVE columnas con su contenido: el
+    // tope de 1280px la cortaba y forzaba un scroll horizontal mientras
+    // sobraba pantalla a los lados (mismo caso que /helpdesk).
+    pathname === '/acuerdos/proveedores'
   const puedeEvaluar = profile?.rol === 'EVALUADOR' || profile?.rol === 'LIDER'
   const navRef = useRef<HTMLElement | null>(null)
   const cuentaRef = useRef<HTMLDivElement | null>(null)

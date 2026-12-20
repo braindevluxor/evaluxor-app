@@ -1,63 +1,54 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
- * SUBIR EL PLANO: LA IMAGEN O EL PDF CONVERTIDO
+ * SUBIR Y ABRIR EL PLANO
  *
- * El plano del módulo es un BITMAP (los espacios se posicionan en % sobre
- * él), así que un PDF no puede subirse tal cual. Este test protege el
- * contrato de `subirPlano`: el PDF pasa por el conversor y al bucket llega
- * SIEMPRE una imagen con su extensión; una imagen sube tal cual; y lo que
- * no es ninguna de las dos ni siquiera llega a tocar el storage.
+ * El PDF se sube TAL CUAL (no se convierte a imagen): así la vista lo
+ * dibuja desde su vector y el zoom no pierde nitidez. Una imagen sube como
+ * siempre, y lo que no es ninguna de las dos ni siquiera llega a tocar el
+ * storage.
  *
- * El conversor y el cliente de Supabase se mockean: el real abriría un
- * worker de pdf.js y hablaría con la nube.
+ * El cliente de Supabase se mockea: el real hablaría con la nube.
  */
 const upload = vi.hoisted(() => vi.fn())
+const download = vi.hoisted(() => vi.fn())
 const upsertTabla = vi.hoisted(() => vi.fn())
-const convertir = vi.hoisted(() => vi.fn())
 
 vi.mock('../supabase', () => ({
   supabase: {
-    storage: { from: vi.fn(() => ({ upload })) },
+    storage: { from: vi.fn(() => ({ upload, download })) },
     from: vi.fn(() => ({ upsert: upsertTabla }))
   }
 }))
-vi.mock('../pdfPlano', () => ({ pdfAPrimeraImagen: convertir }))
 
-import { subirPlano } from './acuerdos'
+import { descargarPlano, subirPlano } from './acuerdos'
 
 beforeEach(() => {
   upload.mockReset().mockResolvedValue({ error: null })
+  download.mockReset().mockResolvedValue({ data: new Blob(['%PDF']), error: null })
   upsertTabla.mockReset().mockResolvedValue({ error: null })
-  convertir.mockReset()
 })
 
 describe('subirPlano · el archivo que se SUBE', () => {
-  it('un PDF se convierte en imagen ANTES de tocar el bucket', async () => {
-    const convertida = new Blob(['png'], { type: 'image/png' })
-    convertir.mockResolvedValue(convertida)
+  it('un PDF sube TAL CUAL, con extensión de PDF (para dibujarlo nítido)', async () => {
     const archivo = new File(['%PDF-1.4'], 'plano.pdf', { type: 'application/pdf' })
 
     const ruta = await subirPlano('suc-1', archivo)
 
-    expect(convertir).toHaveBeenCalledTimes(1)
-    expect(convertir).toHaveBeenCalledWith(archivo)
-    // Lo que sube es la IMAGEN CONVERTIDA, con extensión de imagen.
     expect(upload).toHaveBeenCalledWith(
-      expect.stringMatching(/^planos\/suc-1\/\d+\.png$/),
-      convertida,
+      expect.stringMatching(/^planos\/suc-1\/\d+\.pdf$/),
+      archivo,
       { upsert: true }
     )
-    expect(ruta).toMatch(/\.png$/)
+    expect(ruta).toMatch(/\.pdf$/)
     expect(upsertTabla).toHaveBeenCalledWith(expect.objectContaining({ sucursal_id: 'suc-1', imagen: ruta }))
   })
 
-  it('una imagen sube tal cual, sin pasar por el conversor', async () => {
+  it('una imagen sube tal cual, con su extensión', async () => {
     const archivo = new File(['jpeg'], 'plano.jpg', { type: 'image/jpeg' })
 
     const ruta = await subirPlano('suc-1', archivo)
 
-    expect(convertir).not.toHaveBeenCalled()
     expect(upload).toHaveBeenCalledWith(expect.stringMatching(/\.jpg$/), archivo, { upsert: true })
     expect(ruta).toMatch(/\.jpg$/)
   })
@@ -67,23 +58,31 @@ describe('subirPlano · el archivo que se SUBE', () => {
 
     await expect(subirPlano('suc-1', archivo)).rejects.toThrow(/Sólo se aceptan/)
     expect(upload).not.toHaveBeenCalled()
-    expect(convertir).not.toHaveBeenCalled()
   })
 
-  it('si el conversor falla, no se sube nada', async () => {
-    convertir.mockRejectedValue(new Error('No se pudo leer el PDF: probá con otro archivo.'))
-    const archivo = new File(['roto'], 'plano.pdf', { type: 'application/pdf' })
-
-    await expect(subirPlano('suc-1', archivo)).rejects.toThrow(/No se pudo leer el PDF/)
-    expect(upload).not.toHaveBeenCalled()
-  })
-
-  it('si el bucket rechaza, el error llega a la pantalla', async () => {
+  it('si el bucket rechaza, el error llega a la pantalla y el plano no se registra', async () => {
     upload.mockResolvedValue({ error: { message: 'Payload too large' } })
     const archivo = new File(['jpeg'], 'plano.jpg', { type: 'image/jpeg' })
 
     await expect(subirPlano('suc-1', archivo)).rejects.toEqual({ message: 'Payload too large' })
-    // La fila del plano no se toca si la imagen no entró.
     expect(upsertTabla).not.toHaveBeenCalled()
+  })
+})
+
+describe('descargarPlano · abrirlo para dibujarlo', () => {
+  it('baja el archivo del bucket tal cual (pdf.js necesita los datos)', async () => {
+    const blob = new Blob(['%PDF-1.4'], { type: 'application/pdf' })
+    download.mockResolvedValue({ data: blob, error: null })
+
+    const baja = await descargarPlano('planos/suc-1/123.pdf')
+
+    expect(download).toHaveBeenCalledWith('planos/suc-1/123.pdf')
+    expect(baja).toBe(blob)
+  })
+
+  it('si el bucket no lo entrega, el error es para quien lo sube', async () => {
+    download.mockResolvedValue({ data: null, error: { message: 'not found' } })
+
+    await expect(descargarPlano('planos/suc-1/perdido.pdf')).rejects.toThrow(/No se pudo abrir el plano/)
   })
 })

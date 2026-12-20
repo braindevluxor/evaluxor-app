@@ -76,7 +76,11 @@ const proveedor: Proveedor = {
   telefono: '0414-1234567',
   correo: 'ventas@hechoenvenezuela.com',
   color: '#2e6ab0',
-  activo: true
+  activo: true,
+  externo_id: '3747',
+  termino_pago: 'Páguese a los 45 días',
+  n_contactos: 1,
+  ultima_orden: '2026-12-11'
 }
 
 const sucursales: SucursalAcuerdo[] = [{ id: 'suc-1', nombre: 'Las Mercedes', shop_id: '1' }]

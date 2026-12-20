@@ -10059,6 +10059,15 @@ alter table public.acuerdo_proveedor add column if not exists rif text not null 
 alter table public.acuerdo_proveedor add column if not exists telefono text not null default '';
 alter table public.acuerdo_proveedor add column if not exists correo text not null default '';
 
+-- LOS DATOS DEL ARCHIVO DEL SISTEMA ORIGEN: antes no tenían dónde vivir y
+-- terminaban COMBINADOS en una celda («Marina · 4142 · mail@x»). Cada dato
+-- en SU columna: el id del origen, el término de pago, el número de
+-- contactos y la última orden de compra aprobada.
+alter table public.acuerdo_proveedor add column if not exists externo_id text;
+alter table public.acuerdo_proveedor add column if not exists termino_pago text not null default '';
+alter table public.acuerdo_proveedor add column if not exists n_contactos integer not null default 0;
+alter table public.acuerdo_proveedor add column if not exists ultima_orden date;
+
 -- ----------------------------------------------------------------------------
 -- EL PLANO DE LA SUCURSAL: una imagen por tienda (bucket `acuerdos`).
 -- ----------------------------------------------------------------------------
@@ -10108,6 +10117,14 @@ alter table public.acuerdo_espacio add constraint acuerdo_espacio_ancho_chk
 alter table public.acuerdo_espacio drop constraint if exists acuerdo_espacio_alto_chk;
 alter table public.acuerdo_espacio add constraint acuerdo_espacio_alto_chk
   check (alto >= 0 and alto <= 100);
+
+-- SIN UBICAR: la posición admite NULL para los espacios que todavía no se
+-- pusieron sobre el plano —es el caso de los que trae la importación, que
+-- se limpian con «Limpiar puntos» y después se acomodan uno por uno—.
+-- El plano no pinta los que vienen vacíos; el chequeo 0..100 sigue
+-- cubriendo a los que sí traen posición (NULL no lo viola).
+alter table public.acuerdo_espacio alter column x drop not null;
+alter table public.acuerdo_espacio alter column y drop not null;
 
 create index if not exists idx_acuerdo_espacio_sucursal on public.acuerdo_espacio (sucursal_id);
 
