@@ -17,7 +17,7 @@ import {
   type TipoEspacio
 } from '../../lib/data/acuerdos'
 import { cargarPlanoPdf, type PlanoPdf } from '../../lib/pdfPlano'
-import { Eraser, MapPin, Plus, Upload } from 'lucide-react'
+import { Eraser, MapPin, Plus, Scan, Upload } from 'lucide-react'
 
 /** Las columnas ordenables de la tabla de espacios. */
 type OrdenEspacio = 'codigo' | 'tipo' | 'detalle' | 'categoria' | 'clase' | 'estado' | 'proveedor' | 'ubicacion'
@@ -39,8 +39,13 @@ const FORM = {
   alto: 0
 }
 
-/** Tamaño mínimo (en % del plano) que tiene que tener un cuadro o círculo. */
-const TAMANO_MINIMO = 1
+/**
+ * Cuánto hay que arrastrar para que se dibuje una figura, en PX DE PANTALLA
+ * (lo que hace la mano). No es un % del plano: con el % fijo, al hacer
+ * zoom el umbral crecía en pantalla —1 % a 6× son 60 px— y las figuras
+ * chicas no se podían dibujar.
+ */
+const ARRASTRE_MINIMO_PX = 8
 
 /**
  * El DIÁMETRO de un punto, en % del plano (si el espacio no trae tamaño).
@@ -132,6 +137,7 @@ export function PlanoAcuerdos({
   puedeGestionar,
   onRecargar,
   onRecargarEspacios,
+  onExtraer,
   tipoDe,
   onBorrarEspacio,
   onGuardarEspacio
@@ -149,6 +155,8 @@ export function PlanoAcuerdos({
   /** Recarga TODO el módulo (la se sube una imagen nueva). */
   onRecargar: () => void
   onRecargarEspacios: () => Promise<void>
+  /** Abre la pantalla de extracción de los cuadros del plano PDF. */
+  onExtraer: () => void
   tipoDe: (id: string) => string
   onBorrarEspacio: (e: Espacio) => void
   onGuardarEspacio: (entrada: {
@@ -212,6 +220,8 @@ export function PlanoAcuerdos({
     ancho: number
     alto: number
     escala: number
+    /** El ancho del marco con el que se dibujó: si cambia, hay que redibujar. */
+    marcoAncho: number
   } | null>(null)
   /** Si ya hay un dibujo en el aire (pdf.js no admite dos a la vez). */
   const dibujandoRef = useRef(false)
@@ -335,8 +345,8 @@ export function PlanoAcuerdos({
       // Sin posición (los que se limpiaron o vinieron de la importación):
       // el formulario muestra las coordenadas de referencia pero se GUARDA
       // como sin ubicar hasta que se elija un punto en el plano.
-      x: e.x != null ? Math.round(e.x * 10) / 10 : 50,
-      y: e.y != null ? Math.round(e.y * 10) / 10 : 50,
+      x: e.x != null ? Math.round(e.x * 100) / 100 : 50,
+      y: e.y != null ? Math.round(e.y * 100) / 100 : 50,
       ubicado: e.x != null && e.y != null,
       forma: e.forma ?? 'punto',
       ancho: e.ancho || (punto ? PUNTO_POR_DEFECTO : 0),
@@ -351,10 +361,15 @@ export function PlanoAcuerdos({
     )
   }
 
-  /** El punto (en % del plano) de un evento, siempre dentro de la imagen. */
+  /**
+   * El punto (en % del plano) de un evento, siempre dentro de la imagen.
+   *
+   * DOS DECIMALES (0,01 %): con el de antes (0,1 %) cada salto a 6× de
+   * zoom eran 6 px de pantalla y el cuadro no quedaba donde se quería.
+   */
   const puntoEn = (ev: { clientX: number; clientY: number }, caja: DOMRect) => ({
-    x: Math.min(100, Math.max(0, Math.round(((ev.clientX - caja.left) / caja.width) * 1000) / 10)),
-    y: Math.min(100, Math.max(0, Math.round(((ev.clientY - caja.top) / caja.height) * 1000) / 10))
+    x: Math.min(100, Math.max(0, Math.round(((ev.clientX - caja.left) / caja.width) * 10000) / 100)),
+    y: Math.min(100, Math.max(0, Math.round(((ev.clientY - caja.top) / caja.height) * 10000) / 100))
   })
 
   /**
@@ -415,13 +430,18 @@ export function PlanoAcuerdos({
   const arribaEnPlano = (ev: ReactPointerEvent<HTMLDivElement>) => {
     setPaneo(null)
     if (!trazo || !form) return
-    const p = puntoEn(ev, ev.currentTarget.getBoundingClientRect())
+    const caja = ev.currentTarget.getBoundingClientRect()
+    const p = puntoEn(ev, caja)
     const presion = trazo
     setTrazo(null)
 
-    const ancho = Math.round(Math.abs(p.x - presion.x1) * 10) / 10
-    const alto = Math.round(Math.abs(p.y - presion.y1) * 10) / 10
-    const arrastre = ancho >= TAMANO_MINIMO || alto >= TAMANO_MINIMO
+    const ancho = Math.round(Math.abs(p.x - presion.x1) * 100) / 100
+    const alto = Math.round(Math.abs(p.y - presion.y1) * 100) / 100
+    // Cuánto hay que arrastrar para que SEA una figura: 8 px de PANTALLA
+    // (lo que hace la mano), no un % del plano — a 6× de zoom un % fijo
+    // eran 60 px y las figuras chicas no se podían dibujar.
+    const umbral = (ARRASTRE_MINIMO_PX / caja.width) * 100
+    const arrastre = ancho >= umbral || alto >= umbral
 
     if (!arrastre) {
       // Clic: el punto queda donde se tocó; el cuadro/círculo arranca con
@@ -443,19 +463,19 @@ export function PlanoAcuerdos({
       return
     }
 
-    // Arrastre: centro + tamaño, con un piso mínimo para que se vea.
+    // Arrastre: centro + tamaño, con el mismo piso del umbral para que se vea.
     setForm((f) => {
       if (!f) return f
       const forma = f.forma === 'punto' ? 'rectangulo' : f.forma
-      const x = Math.round(((Math.min(presion.x1, p.x) + Math.max(presion.x1, p.x)) / 2) * 10) / 10
-      const y = Math.round(((Math.min(presion.y1, p.y) + Math.max(presion.y1, p.y)) / 2) * 10) / 10
+      const x = Math.round(((Math.min(presion.x1, p.x) + Math.max(presion.x1, p.x)) / 2) * 100) / 100
+      const y = Math.round(((Math.min(presion.y1, p.y) + Math.max(presion.y1, p.y)) / 2) * 100) / 100
       return {
         ...f,
         forma,
         x,
         y,
-        ancho: Math.max(ancho, TAMANO_MINIMO),
-        alto: Math.max(alto, TAMANO_MINIMO),
+        ancho: Math.max(ancho, umbral),
+        alto: Math.max(alto, umbral),
         ubicado: true
       }
     })
@@ -527,8 +547,13 @@ export function PlanoAcuerdos({
       dibujada.x + dibujada.ancho >= vista.x + vista.ancho - margen.x &&
       dibujada.y + dibujada.alto >= vista.y + vista.alto - margen.y &&
       // …y con la resolución del zoom actual: lo dibujado a 1× no sirve
-      // para mirarlo a 6× (se vería ampliado).
-      dibujada.escala >= escalaNecesaria
+      // para mirarlo a 6× (se vería ampliado)…
+      dibujada.escala >= escalaNecesaria &&
+      // …y con el MISMO ancho de marco con el que se dibujó: si el marco
+      // cambió (la ventana o la columna se redimensionaron), la escala
+      // vieja queda desalineada de la imagen y las figuras caen fuera de
+      // donde corresponden hasta que se vuelva a dibujar.
+      dibujada.marcoAncho === marco.w
     if (yaCubre || dibujandoRef.current) return
 
     const objetivo = {
@@ -536,7 +561,8 @@ export function PlanoAcuerdos({
       y: vista.y - margen.y,
       ancho: vista.ancho + margen.x * 2,
       alto: vista.alto + margen.y * 2,
-      escala: escalaNecesaria
+      escala: escalaNecesaria,
+      marcoAncho: marco.w
     }
     const espera = Math.max(0, INTERVALO_DIBUJO - (Date.now() - ultimoDibujoRef.current))
     const reloj = window.setTimeout(() => {
@@ -778,6 +804,17 @@ export function PlanoAcuerdos({
               >
                 <Eraser className="h-4 w-4" /> Limpiar puntos
               </Button>
+              {/* Sólo con plano en PDF: el escaneo no tiene trazos que leer. */}
+              {esPdf && plano ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => onExtraer()}
+                  className="h-10"
+                  title="Leer los cuadros del plano PDF y pasarlos a espacios de la sucursal"
+                >
+                  <Scan className="h-4 w-4" /> Extraer espacios
+                </Button>
+              ) : null}
             </>
           ) : null}
         </div>
@@ -916,12 +953,16 @@ export function PlanoAcuerdos({
             {/* El trazo en curso: un contorno punteado sobre la imagen. */}
             {trazo ? (
               <div
-                className="pointer-events-none absolute border-2 border-dashed border-primary bg-primary-100/40"
+                className="pointer-events-none absolute border-dashed border-primary bg-primary-100/40"
                 style={{
                   left: `${Math.min(trazo.x1, trazo.x2)}%`,
                   top: `${Math.min(trazo.y1, trazo.y2)}%`,
                   width: `${Math.abs(trazo.x2 - trazo.x1)}%`,
                   height: `${Math.abs(trazo.y2 - trazo.y1)}%`,
+                  // El borde NO se agranda con el zoom: 2 px de SIEMPRE.
+                  // Con el `border-2` de la clase, a 6× serían 12 px y la
+                  // línea tapaba lo que se estaba dibujando.
+                  borderWidth: 2 / visor.zoom,
                   borderRadius: form?.forma === 'circulo' ? '50%' : 6
                 }}
                 aria-hidden
@@ -1054,9 +1095,10 @@ export function PlanoAcuerdos({
           {/* LA TABLA DE ESPACIOS: cada dato en SU columna —antes iban
               «tipo · detalle» pegados—, ordenable al tocar el encabezado.
               Vive AL LADO del plano para que el hover siga cruzándose
-              (punto → fila, fila → punto). */}
+              (punto → fila, fila → punto). El 45 % es PROPORCIONAL: en una
+              pantalla angosta baja la suya y le da el resto al plano. */}
           <aside
-            className="w-full shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:w-[34rem]"
+            className="w-full shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:w-[45%]"
             aria-label="Espacios de la sucursal"
           >
             <div className="border-b border-slate-100 px-4 py-3">
@@ -1356,7 +1398,7 @@ export function PlanoAcuerdos({
                   type="number"
                   min={0}
                   max={100}
-                  step={0.1}
+                  step={0.01}
                   value={form.x}
                   onChange={(e) => setForm((f) => (f ? { ...f, x: Number(e.target.value), ubicado: true } : f))}
                 />
@@ -1366,7 +1408,7 @@ export function PlanoAcuerdos({
                   type="number"
                   min={0}
                   max={100}
-                  step={0.1}
+                  step={0.01}
                   value={form.y}
                   onChange={(e) => setForm((f) => (f ? { ...f, y: Number(e.target.value), ubicado: true } : f))}
                 />
@@ -1380,7 +1422,7 @@ export function PlanoAcuerdos({
                     type="number"
                     min={0.5}
                     max={100}
-                    step={0.1}
+                    step={0.01}
                     value={form.ancho}
                     onChange={(e) => setForm((f) => (f ? { ...f, ancho: Number(e.target.value) } : f))}
                   />
@@ -1390,7 +1432,7 @@ export function PlanoAcuerdos({
                     type="number"
                     min={0.5}
                     max={100}
-                    step={0.1}
+                    step={0.01}
                     value={form.alto}
                     onChange={(e) => setForm((f) => (f ? { ...f, alto: Number(e.target.value) } : f))}
                   />
@@ -1405,7 +1447,7 @@ export function PlanoAcuerdos({
                   type="number"
                   min={0.5}
                   max={100}
-                  step={0.1}
+                  step={0.01}
                   value={form.ancho}
                   onChange={(e) =>
                     setForm((f) => (f ? { ...f, ancho: Number(e.target.value), alto: Number(e.target.value) } : f))

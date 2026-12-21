@@ -29,9 +29,22 @@ export interface EspacioImportado {
   detalle: string
   categoria: 'SILVER' | 'GOLD' | null
   clase: 'FÍSICO' | 'DIGITAL' | null
-  /** % sobre el plano. Grilla calculada acá; si el espacio ya existía, la base lo ignora. */
+  /**
+   * % sobre el plano: el CENTRO de la forma (así lo dibuja el visor, con
+   * el `-translate-1/2`). Para el archivo, la grilla la calcula acá; si el
+   * espacio ya existía, la base ignora la posición.
+   */
   x: number
   y: number
+  /**
+   * La FORMA sobre el plano y su tamaño en % — sólo la trae la extracción
+   * del PDF (el archivo del sistema origen no la tiene). Con forma, la
+   * base sí le toca la geometria al espacio que ya existía: es lo que hace
+   * que un re-importar del plano corrija los que nacieron como puntos.
+   */
+  forma?: 'punto' | 'rectangulo' | 'circulo'
+  ancho?: number
+  alto?: number
 }
 
 /** Las filas que YA están en la base: a ellas sólo se les actualizan los datos. */

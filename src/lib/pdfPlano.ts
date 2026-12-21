@@ -61,17 +61,23 @@ function urlDeDatos(carpeta: string): string {
   return `${import.meta.env.BASE_URL}pdfjs/${carpeta}/`
 }
 
+/** pdf.js con SU worker cargado: lo usan los dos usos (dibujar y extraer). */
+async function pdfjsListo() {
+  const [pdfjs, worker] = await Promise.all([
+    import('pdfjs-dist'),
+    import('pdfjs-dist/build/pdf.worker.min.mjs?url')
+  ])
+  pdfjs.GlobalWorkerOptions.workerSrc = worker.default
+  return pdfjs
+}
+
 /**
  * Abre el PRIMER PDF y deja listo para dibujarlo. Corta con un mensaje
  * claro si el archivo no se puede leer: quien sube el plano no tiene por
  * qué saber qué es pdf.js.
  */
 export async function cargarPlanoPdf(datos: Blob): Promise<PlanoPdf> {
-  const [pdfjs, worker] = await Promise.all([
-    import('pdfjs-dist'),
-    import('pdfjs-dist/build/pdf.worker.min.mjs?url')
-  ])
-  pdfjs.GlobalWorkerOptions.workerSrc = worker.default
+  const pdfjs = await pdfjsListo()
 
   const tarea = pdfjs.getDocument({
     data: await datos.arrayBuffer(),
@@ -130,5 +136,153 @@ export async function cargarPlanoPdf(datos: Blob): Promise<PlanoPdf> {
     void tarea.destroy()
     if (e instanceof Error && e.message.includes('plano en PDF')) throw e
     throw new Error('No se pudo abrir el plano en PDF: probá con subirlo de nuevo.')
+  }
+}
+
+/* ==========================================================================
+ * LA EXTRACCIÓN DE CUADROS DEL PLANO
+ * ========================================================================== */
+
+/** Un cuadro del plano, en % de la página — las mismas coordenadas que los espacios. */
+export interface CuadroPlano {
+  x: number
+  y: number
+  ancho: number
+  alto: number
+}
+
+export interface ExtraccionPlano {
+  /** Los candidatos a espacios: tamaño y proporción razonables. */
+  cuadros: CuadroPlano[]
+  /** Los cerrados que se descartaron (marco de la hoja, tiras, puntitos). */
+  descartados: number
+  /** Todos los cerrados de 4 lados que traía el PDF. */
+  total: number
+}
+
+/**
+ * Los CUADROS cerrados del plano, en % de la página.
+ *
+ * Recorre la lista de operadores de pdf.js siguiendo el CTM (transform /
+ * save / restore: el dibujo viene rotado y escalado —éste está rotado
+ * 270°—), parsea cada `constructPath` (viene como DrawOPS: 0=moveTo,
+ * 1=lineTo, 2=curveTo, 3=quadratic, 4=closePath) y se queda con los
+ * CERRADOS DE CUATRO LADOS. Las coordenadas pasan por
+ * `viewport.convertToViewportPoint`, que aplica la rotación de la página.
+ *
+ * Filtro: ni el marco de la hoja (enorme) ni los puntitos — sólo lo que
+ * tiene área y proporción de un espacio real. Lo que se descarta se
+ * reporta para que la vista previa diga de dónde salió cada número.
+ *
+ * LÍMITE CONOCIDO: sólo sirve con PDF VECTORIALES (un escaneo no tiene
+ * trazos) y el plano no trae códigos por estante —los códigos se generan
+ * y se editan en la vista previa—.
+ */
+export async function extraerCuadrosPlano(datos: Blob): Promise<ExtraccionPlano> {
+  const pdfjs = await pdfjsListo()
+  const OPS = pdfjs.OPS
+  const tarea = pdfjs.getDocument({
+    data: await datos.arrayBuffer(),
+    cMapUrl: urlDeDatos('cmaps'),
+    cMapPacked: true,
+    standardFontDataUrl: urlDeDatos('standard_fonts'),
+    wasmUrl: urlDeDatos('wasm')
+  })
+
+  try {
+    const documento = await tarea.promise
+    const pagina = await documento.getPage(1)
+    const vp = pagina.getViewport({ scale: 1 })
+    const anchoPagina = vp.width
+    const altoPagina = vp.height
+
+    const mul = (a: number[], b: number[]) => [
+      a[0] * b[0] + a[1] * b[2],
+      a[0] * b[1] + a[1] * b[3],
+      a[2] * b[0] + a[3] * b[2],
+      a[2] * b[1] + a[3] * b[3],
+      a[4] * b[0] + a[5] * b[2] + b[4],
+      a[4] * b[1] + a[5] * b[3] + b[5]
+    ]
+    const aplicar = (m: number[], x: number, y: number) => [
+      m[0] * x + m[2] * y + m[4],
+      m[1] * x + m[3] * y + m[5]
+    ]
+
+    const op = await pagina.getOperatorList()
+    let ctm = [1, 0, 0, 1, 0, 0]
+    const pila: number[][] = []
+    const cerrados: CuadroPlano[] = []
+
+    for (let i = 0; i < op.fnArray.length; i++) {
+      const fn = op.fnArray[i]
+      const args = op.argsArray[i]
+      if (fn === OPS.save) pila.push(ctm.slice())
+      else if (fn === OPS.restore) ctm = pila.pop() || ctm
+      else if (fn === OPS.transform) ctm = mul(ctm, args as number[])
+      else if (fn === OPS.constructPath) {
+        // args = [tipo, datos, caja] — los datos anidados de a UNO (puede
+        // venir como TypedArray, que NO es Array: por eso el `length`).
+        const crudo = args[1] as ArrayLike<unknown>
+        const anidado = Array.isArray(crudo) && crudo.length === 1 ? crudo[0] : crudo
+        const d = (anidado && typeof (anidado as ArrayLike<unknown>).length === 'number'
+          ? anidado
+          : crudo) as ArrayLike<number>
+        if (!d || typeof d.length !== 'number') continue
+
+        const puntos: [number, number][] = []
+        for (let j = 0; j < d.length; ) {
+          const o = d[j++]
+          if (o === 0 || o === 1) {
+            const [ux, uy] = aplicar(ctm, d[j], d[j + 1])
+            j += 2
+            puntos.push(vp.convertToViewportPoint(ux, uy) as [number, number])
+          } else if (o === 2) j += 6
+          else if (o === 3) j += 4
+          else if (o === 4) continue
+          else break
+        }
+        if (puntos.length < 5) continue
+        const lados = puntos.length - 1
+        const cierra =
+          Math.abs(puntos[0][0] - puntos[lados][0]) < 0.01 &&
+          Math.abs(puntos[0][1] - puntos[lados][1]) < 0.01
+        if (lados !== 4 || !cierra) continue
+
+        const xs = puntos.map((p) => p[0])
+        const ys = puntos.map((p) => p[1])
+        const x = Math.min(...xs)
+        const y = Math.min(...ys)
+        const w = Math.max(...xs) - x
+        const h = Math.max(...ys) - y
+        if (w <= 0 || h <= 0) continue
+        cerrados.push({
+          x: (x / anchoPagina) * 100,
+          y: (y / altoPagina) * 100,
+          ancho: (w / anchoPagina) * 100,
+          alto: (h / altoPagina) * 100
+        })
+      }
+    }
+
+    const area = (c: CuadroPlano) => c.ancho * c.alto
+    const proporcion = (c: CuadroPlano) => Math.max(c.ancho / c.alto, c.alto / c.ancho)
+    // El marco de la hoja (enorme) y los puntitos (minúsculos) no son
+    // espacios: el área y la proporción los separan (probado con un plano
+    // real: 531 cerrados → 184 candidatos).
+    const candidatos = cerrados.filter((c) => area(c) >= 0.5 && area(c) <= 400 && proporcion(c) <= 4)
+
+    return {
+      cuadros: candidatos.map((c) => ({
+        x: Math.round(c.x * 100) / 100,
+        y: Math.round(c.y * 100) / 100,
+        ancho: Math.round(c.ancho * 100) / 100,
+        alto: Math.round(c.alto * 100) / 100
+      })),
+      descartados: cerrados.length - candidatos.length,
+      total: cerrados.length
+    }
+  } finally {
+    void tarea.destroy()
   }
 }

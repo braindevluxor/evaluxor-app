@@ -31,7 +31,9 @@ const mocks = vi.hoisted(() => {
     dibujos.push({ lienzo, d })
   })
   const cargarPlanoPdf = vi.fn(async () => ({ ancho: 842, alto: 595, dibujar, destruir: vi.fn() }))
-  return { dibujos, dibujar, cargarPlanoPdf }
+  // El clic de «Extraer espacios» abre la pantalla hija (con SU ruta).
+  const onExtraer = vi.fn()
+  return { dibujos, dibujar, cargarPlanoPdf, onExtraer }
 })
 
 vi.mock('../../lib/pdfPlano', () => ({ cargarPlanoPdf: mocks.cargarPlanoPdf }))
@@ -110,7 +112,13 @@ function acuerdo(espacioId: string, inicio: string, fin: string): AcuerdoConRela
 let container: HTMLDivElement | undefined
 let root: Root | undefined
 
-async function montar(espacios: Espacio[] = [], acuerdos: AcuerdoConRelacion[] = []) {
+async function montar(
+  espacios: Espacio[] = [],
+  acuerdos: AcuerdoConRelacion[] = [],
+  // `any` a propósito: el test sólo mira x/y/ancho/alto del guardado.
+  onGuardar: (entrada: any) => Promise<void> = async () => undefined,
+  planos: PlanoSucursal[] = PLANOS
+) {
   const div = document.createElement('div')
   document.body.appendChild(div)
   const raiz = createRoot(div)
@@ -122,7 +130,7 @@ async function montar(espacios: Espacio[] = [], acuerdos: AcuerdoConRelacion[] =
         sucursales={[SUCURSAL]}
         sucursalId="s1"
         onSucursal={vi.fn()}
-        planos={PLANOS}
+        planos={planos}
         espacios={espacios}
         tipos={TIPOS}
         acuerdos={acuerdos}
@@ -130,9 +138,10 @@ async function montar(espacios: Espacio[] = [], acuerdos: AcuerdoConRelacion[] =
         puedeGestionar
         onRecargar={vi.fn()}
         onRecargarEspacios={vi.fn(async () => undefined)}
+        onExtraer={mocks.onExtraer}
         tipoDe={() => 'Cabezal'}
         onBorrarEspacio={vi.fn()}
-        onGuardarEspacio={vi.fn(async () => undefined)}
+        onGuardarEspacio={onGuardar}
       />
     )
   })
@@ -151,6 +160,8 @@ async function desmontar() {
     root?.unmount()
   })
   container?.remove()
+  // El hueco de la cabecera que crea el test del arrastre.
+  document.getElementById('acciones-vista')?.remove()
   root = undefined
   container = undefined
 }
@@ -171,6 +182,7 @@ beforeEach(() => {
   mocks.dibujar.mockClear()
   mocks.cargarPlanoPdf.mockClear()
   mocks.dibujos.length = 0
+  mocks.onExtraer.mockClear()
 })
 
 afterEach(async () => {
@@ -202,6 +214,33 @@ describe('PlanoAcuerdos · el plano en PDF', () => {
 
     expect(container?.querySelector('canvas')).toBeNull()
     expect(container?.textContent).toContain('No se pudo abrir el plano en PDF')
+  })
+
+  it('«Extraer espacios» existe sólo con plano en PDF y abre la pantalla hija', async () => {
+    // El hueco de la cabecera, para que el botón se portalice.
+    const hueco = document.createElement('div')
+    hueco.id = 'acciones-vista'
+    document.body.appendChild(hueco)
+
+    await montar()
+    await asentar()
+
+    const boton = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Extraer espacios'))
+    expect(boton).toBeTruthy()
+    await act(async () => {
+      boton!.click()
+    })
+    expect(mocks.onExtraer).toHaveBeenCalledTimes(1)
+
+    // Con un plano que es una IMAGEN no hay trazos que leer: no aparece.
+    await desmontar()
+    await montar([], [], undefined, [{ sucursal_id: 's1', imagen: 'planos/s1/123.png' }])
+    await asentar()
+
+    const sinBoton = [...document.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Extraer espacios')
+    )
+    expect(sinBoton).toBeUndefined()
   })
 
   it('los puntos se miden en % DEL PLANO: el de la importación al tamaño por defecto y el tuyo al que le pediste', async () => {
@@ -285,5 +324,89 @@ describe('PlanoAcuerdos · el plano en PDF', () => {
     expect(celdas[2]).toBe('Cabezal LV1')
     expect(celdas[4]).toBe('FÍSICO')
     expect(celdas.join(' ')).not.toContain('·')
+  })
+
+  it('un arrastre angosto a máximo zoom NO se infla: el piso es de PANTALLA, no del plano', async () => {
+    // El hueco de la cabecera, para que el botón «Espacio» se portalice.
+    const hueco = document.createElement('div')
+    hueco.id = 'acciones-vista'
+    document.body.appendChild(hueco)
+    // jsdom no mide: el marco mide como si estuviera a 6× (6000 px).
+    const medida = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 6000,
+      height: 4200,
+      left: 0,
+      top: 0,
+      right: 6000,
+      bottom: 4200,
+      x: 0,
+      y: 0,
+      toJSON: () => ({})
+    } as DOMRect)
+
+    try {
+      // El `void` es para que el parámetro se use (lint) y quede tipeado:
+      // de ahí salen las coordenadas que se mandan a guardar.
+      const guardar = vi.fn(async (entrada: Record<string, unknown>) => {
+        void entrada
+      })
+      await montar([], [], guardar)
+      await asentar()
+
+      // «Espacio» (en la barra) → el modal…
+      const botonEspacio = [...document.querySelectorAll('button')].find((b) =>
+        b.textContent?.includes('Espacio')
+      )
+      expect(botonEspacio).toBeTruthy()
+      await act(async () => {
+        botonEspacio!.click()
+      })
+
+      // …«Elegir en el plano» → modo dibujo…
+      const elegir = [...document.querySelectorAll('button')].find((b) =>
+        b.textContent?.includes('Elegir en el plano')
+      )
+      expect(elegir).toBeTruthy()
+      await act(async () => {
+        elegir!.click()
+      })
+
+      // …y el arrastre: 33 px sobre 6000 (0,55 %) de ancho y 2000 px
+      // sobre 4200 (47,62 %) de alto. Con el piso VIEJO —1 % del plano—
+      // el ancho se hubiera inflado al doble de lo dibujado.
+      const plano = container!.querySelector('[style*="scale"]') as HTMLElement
+      expect(plano).toBeTruthy()
+      await act(async () => {
+        plano.dispatchEvent(new MouseEvent('pointerdown', { clientX: 1000, clientY: 500, bubbles: true }))
+      })
+      await act(async () => {
+        plano.dispatchEvent(new MouseEvent('pointerup', { clientX: 1033, clientY: 2500, bubbles: true }))
+      })
+
+      // El modal vuelve con el tamaño calculado: lo mandamos a guardar.
+      const formulario = document.getElementById('form-espacio') as HTMLFormElement | null
+      expect(formulario).toBeTruthy()
+      await act(async () => {
+        formulario!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+
+      expect(guardar).toHaveBeenCalledTimes(1)
+      const entrada = guardar.mock.calls[0][0] as {
+        ancho: number
+        alto: number
+        x: number
+        y: number
+        forma: string
+      }
+      // EL ANCHO ES EL DEL ARRASTRE (0,55 %), no un piso del 1 %…
+      expect(entrada.ancho).toBeCloseTo(0.55, 2)
+      expect(entrada.alto).toBeCloseTo(47.62, 2)
+      // …con el centro del arrastre, y el gesto convierte el punto en cuadro.
+      expect(entrada.x).toBeCloseTo(16.95, 2)
+      expect(entrada.y).toBeCloseTo(35.71, 2)
+      expect(entrada.forma).toBe('rectangulo')
+    } finally {
+      medida.mockRestore()
+    }
   })
 })

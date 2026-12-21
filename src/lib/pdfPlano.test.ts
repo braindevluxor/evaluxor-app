@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { cargarPlanoPdf } from './pdfPlano'
+import { cargarPlanoPdf, extraerCuadrosPlano } from './pdfPlano'
 
 /**
  * EL PLANO EN PDF → DIBUJO POR PORCIÓN
@@ -24,7 +24,9 @@ const pdf = vi.hoisted(() => ({
 }))
 vi.mock('pdfjs-dist', () => ({
   getDocument: pdf.getDocument,
-  GlobalWorkerOptions: pdf.GlobalWorkerOptions
+  GlobalWorkerOptions: pdf.GlobalWorkerOptions,
+  // Los códigos reales de pdf.js (los mismos que espera el extractor).
+  OPS: { save: 10, restore: 11, transform: 12, constructPath: 91 }
 }))
 vi.mock('pdfjs-dist/build/pdf.worker.min.mjs?url', () => ({ default: '/pdfjs/worker.js' }))
 
@@ -221,5 +223,75 @@ describe('pdfPlano · dibujar la porción visible', () => {
         dpr: 1
       })
     ).rejects.toThrow(/no puede dibujar el plano/)
+  })
+})
+
+describe('pdfPlano · extraer los cuadros del plano', () => {
+  /** Una página sintética de 1000×500, sin rotación (identidad). */
+  function paginaCon(operatorList: { fnArray: number[]; argsArray: unknown[] }) {
+    return {
+      getViewport: ({ scale }: { scale: number }) => ({
+        width: 1000 * scale,
+        height: 500 * scale,
+        convertToViewportPoint: (x: number, y: number) => [x, y]
+      }),
+      getOperatorList: async () => operatorList
+    }
+  }
+
+  function mockear(pagina: ReturnType<typeof paginaCon>) {
+    pdf.getDocument.mockImplementation(() => ({
+      promise: Promise.resolve({ getPage: async () => pagina }),
+      destroy: vi.fn(async () => undefined)
+    }))
+  }
+
+  /**
+   * Un rectángulo en DrawOPS (0=mv, 1=ln, 4=close): así lo entrega pdf.js,
+   * NO como coordenadas crudas.
+   */
+  function rect(x: number, y: number, w: number, h: number) {
+    return [0, x, y, 1, x + w, y, 1, x + w, y + h, 1, x, y + h, 1, x, y, 4]
+  }
+
+  it('se queda con los cerrados de 4 lados en tamaño razonable, siguiendo el CTM', async () => {
+    // El CTM escala ×2 antes de dibujar: el primer cuadro pasa de
+    // (10,20)-(110,70) a (20,40)-(220,140) sobre 1000×500 = 2 %, 8 %, 20 %, 20 %.
+    mockear(
+      paginaCon({
+        fnArray: [10, 12, 91, 91, 91, 91, 11],
+        argsArray: [
+          [],
+          [2, 0, 0, 2, 0, 0],
+          [0, rect(10, 20, 100, 50), null],
+          [0, [0, 10, 20, 1, 110, 20], null],
+          [0, rect(0, 0, 1000, 500), null],
+          [0, rect(0, 0, 1, 1), null],
+          []
+        ]
+      })
+    )
+
+    const r = await extraerCuadrosPlano(new Blob(['%PDF'], { type: 'application/pdf' }))
+
+    // Sólo el cuadro pasa: el ABIERTO no tiene 4 lados, el marco mide
+    // 100 % × 100 % (10000 %²) y el puntito 0,08 %².
+    expect(r.total).toBe(3)
+    expect(r.cuadros).toHaveLength(1)
+    expect(r.descartados).toBe(2)
+    expect(r.cuadros[0]).toEqual({ x: 2, y: 8, ancho: 20, alto: 20 })
+  })
+
+  it('un plano sin cuadros devuelve vacío (no tira)', async () => {
+    mockear(
+      paginaCon({
+        fnArray: [91],
+        argsArray: [[0, [0, 10, 20, 1, 110, 20], null]]
+      })
+    )
+
+    const r = await extraerCuadrosPlano(new Blob(['%PDF'], { type: 'application/pdf' }))
+    expect(r.cuadros).toEqual([])
+    expect(r.total).toBe(0)
   })
 })

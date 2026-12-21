@@ -549,9 +549,19 @@ describe('acuerdos comerciales · el tamaño de los puntos y las figuras', () =>
     expect(pantalla).toContain('Tamaño del punto (% del plano)')
   })
 
-  it('un arrastre chico ya se dibuja: el mínimo bajó (con zoom, 2 % se comía el gesto)', () => {
-    expect(pantalla).toContain('const TAMANO_MINIMO = 1')
+  it('un arrastre chico ya se dibuja: el umbral es de PANTALLA, no del plano', () => {
+    // 8 px de la mano, no un % del plano: a 6× un % fijo eran 60 px y las
+    // figuras chicas no se podían dibujar.
+    expect(pantalla).toContain('const ARRASTRE_MINIMO_PX = 8')
+    expect(pantalla).toContain('ARRASTRE_MINIMO_PX / caja.width')
     expect(pantalla).toContain('min={0.5}')
+    // Y las coordenadas llevan DOS decimales: a 6×, 0,1 % eran 6 px de
+    // salto — el cuadro no quedaba donde se quería.
+    expect(pantalla).toContain('* 10000) / 100')
+    // Los campos aceptan esa precisión: con step 0,1 el valor de dos
+    // decimales quedaría inválido y el formulario no enviaría.
+    expect(pantalla).not.toContain('step={0.1}')
+    expect(pantalla).toContain('step={0.01}')
   })
 })
 
@@ -630,13 +640,119 @@ describe('acuerdos comerciales · la tabla de proveedores', () => {
     expect(pagina).toContain('POR_PAGINA_PROVEEDORES = 50')
     expect(pagina).toContain('Página {paginaVisible + 1} de {paginasProv}')
     expect(pagina).toContain('Mostrando ${desdeFila + 1}')
-    // La tabla ocupa TODO el ancho: sin tope de mínimos…
-    expect(pagina).not.toContain('min-w-[')
+    // La tabla ocupa TODO el ancho: sin el tope mínimo que la cortaba…
+    expect(pagina).not.toContain('min-w-[76rem]')
     // …y la consola le abre el `max-w-7xl` en su ruta.
     expect(consola).toContain("pathname === '/acuerdos/proveedores'")
-    // El botón de alta sube a la barra de la tarjeta y se va el mensaje
-    // de arriba (el que ocupaba media fila explicando la tabla).
+    // El botón de alta sube a la barra de la cabecera (igual que
+    // «Nuevo acuerdo» del Historial) y la tarjeta se queda con el
+    // contador y el buscador.
+    expect(pagina).toMatch(/<PortalCabecera destino="centro-cabecera">[\s\S]{0,3000}Nuevo proveedor/)
     expect(pagina).not.toContain('Tocá un proveedor para abrir')
-    expect(pagina).toContain('Nuevo proveedor')
+    // Los tags de completitud: los que traen todo y los que falta UN dato.
+    expect(pagina).toContain("'Completa'")
+    expect(pagina).toContain("'Falta sólo teléfono'")
+    expect(pagina).toContain("'Falta sólo correo'")
+    expect(pagina).toContain("'Falta sólo contacto'")
+    // La quinta cierra los números: la que falta en 2 o más campos.
+    expect(pagina).toContain("'Falta 2 o más'")
+    // Se cuentan sobre el conjunto completo (no sobre lo filtrado).
+    expect(pagina).toContain('}, [proveedores])')
+    expect(pagina).toContain("vista === 'proveedores' ? (")
+  })
+})
+
+describe('acuerdos comerciales · el plano aprovecha el ancho de la pantalla', () => {
+  const consola = fuente('../components/layouts/ConsoleLayout.tsx')
+  const pantalla = fuente('../pages/acuerdos/PlanoAcuerdos.tsx')
+
+  it('la consola le abre el tope de 1280px y la tabla es proporcional al plano', () => {
+    // Sin esto, en una pantalla ancha el plano quedaba chico y la tabla de
+    // espacios cortada: el <main> aplica `max-w-7xl` salvo para estas rutas.
+    expect(consola).toContain("pathname === '/acuerdos/planos'")
+    // La tabla lleva 45 % y el plano el resto —proporcional: en una
+    // pantalla angosta baja la suya en vez de comerse al plano.
+    expect(pantalla).toContain('lg:w-[45%]')
+  })
+})
+
+describe('acuerdos comerciales · dibujar con precisión sobre el plano', () => {
+  const pantalla = fuente('../pages/acuerdos/PlanoAcuerdos.tsx')
+
+  it('el borde del trazo no se agranda con el zoom (2 px de siempre)', () => {
+    // Con el `border-2` de la clase, a 6× la línea medía 12 px y tapaba
+    // lo que se estaba dibujando: el ancho se contrarresta con el zoom.
+    expect(pantalla).toContain('borderWidth: 2 / visor.zoom')
+    expect(pantalla).not.toContain('border-2 border-dashed')
+  })
+
+  it('al ABRIR un espacio se redondea con la MISMA precisión con la que se dibuja', () => {
+    // abrirEdit redondeaba a 0,1 % (6 px de salto a 6×): se guardaba a
+    // 0,01 y al reabrir quedaba más grueso. Ahora igual que el trazo.
+    expect(pantalla).toContain('Math.round(e.x * 100) / 100')
+    expect(pantalla).not.toContain('Math.round(e.x * 10) / 10')
+  })
+
+  it('si el marco cambió, el dibujo viejo no sirve: se vuelve a dibujar', () => {
+    // El lienzo recuerda con QUÉ ancho de marco se dibujó…
+    expect(pantalla).toContain('marcoAncho: marco.w')
+    // …y si el marco cambió, la escala vieja queda desalineada de la
+    // imagen y las figuras caen fuera de donde corresponde.
+    expect(pantalla).toContain('dibujada.marcoAncho === marco.w')
+  })
+})
+
+describe('acuerdos comerciales · extraer los cuadros del plano PDF', () => {
+  const pagina = fuente('../pages/acuerdos/AcuerdosComerciales.tsx')
+  const consola = fuente('../components/layouts/ConsoleLayout.tsx')
+  const visor = fuente('../pages/acuerdos/PlanoAcuerdos.tsx')
+  const extraccion = fuente('../lib/pdfPlano.ts')
+  const pantalla = fuente('../pages/acuerdos/ExtraerCuadros.tsx')
+
+  it('la vista existe, con SU ruta, su título y el ancho de la pantalla entera', () => {
+    expect(pagina).toContain("extraer: '/acuerdos/planos/extraer'")
+    expect(pagina).toContain("vista === 'extraer'")
+    expect(pagina).toContain('<ExtraerCuadros')
+    expect(consola).toContain("'/acuerdos/planos/extraer': {")
+    // Es una pantalla hija de Planos: con el tope de 1280 el plano y la
+    // tabla lado a lado se cortaban (mismo caso que el visor).
+    expect(consola).toContain("pathname === '/acuerdos/planos/extraer'")
+  })
+
+  it('el botón lo ofrece el visor y SÓLO con plano en PDF', () => {
+    // Sin PDF no hay trazos que leer: el escaneo no ofrece la extracción.
+    expect(visor).toMatch(/esPdf && plano \?[\s\S]{0,400}Extraer espacios/)
+    expect(visor).toContain('onExtraer')
+  })
+
+  it('la extracción sigue el CTM y se queda con los cuadros en tamaño razonable', () => {
+    expect(extraccion).toContain('export async function extraerCuadrosPlano')
+    // El plano viene rotado y escalado: sin el CTM las coordenadas salen mal.
+    expect(extraccion).toContain('OPS.transform')
+    expect(extraccion).toContain('convertToViewportPoint')
+    // El marco de la hoja (enorme) y los puntitos (chiquitos) no son espacios.
+    expect(extraccion).toContain('area(c) >= 0.5')
+    expect(extraccion).toContain('proporcion(c) <= 4')
+  })
+
+  it('la confirmación muestra los códigos y escribe recién al final', () => {
+    // Lee primero, muestra, y sólo el botón manda a la base.
+    expect(pantalla).toContain('extraerCuadrosPlano')
+    expect(pantalla).toContain('importarEspaciosDelXlsx')
+    expect(pantalla).toContain('ESP-')
+    // Sin permiso no hay extracción (la RPC también la corta del lado del servidor).
+    expect(pantalla).toContain('Sólo el Coordinador extrae')
+    // Un código que ya existe se actualiza sin mover su posición.
+    expect(pantalla).toContain('existentes.has')
+    // Con su FORMA y su tamaño — y en el CENTRO del cuadro, que es como lo
+    // dibuja el plano: sin esto entrarían como puntos de 2 % y todos los
+    // cuadros del salón se apilarían unos sobre otros.
+    expect(pantalla).toContain("forma: 'rectangulo'")
+    expect(pantalla).toContain('f.x + f.ancho / 2')
+    // Y la base los recibe: la RPC los inserta y sólo se los queda (con su
+    // geometría) si la fila los trae.
+    const sql = bloqueSql('acuerdos-comerciales.sql')
+    expect(sql).toContain("coalesce(nullif(v_fila->>'forma', ''), 'punto')")
+    expect(sql).toContain('case when excluded.ancho > 0')
   })
 })

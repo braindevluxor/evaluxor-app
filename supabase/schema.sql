@@ -10204,7 +10204,7 @@ begin
     -- `on conflict`: la fila devuelta trae esa columna del sistema.
     with nueva as (
       insert into public.acuerdo_espacio
-        (sucursal_id, tipo_id, codigo, detalle, x, y, categoria, clase)
+        (sucursal_id, tipo_id, codigo, detalle, x, y, categoria, clase, forma, ancho, alto)
       values (
         (v_fila->>'sucursal_id')::uuid,
         (v_fila->>'tipo_id')::uuid,
@@ -10213,13 +10213,26 @@ begin
         (v_fila->>'x')::numeric,
         (v_fila->>'y')::numeric,
         nullif(v_fila->>'categoria', ''),
-        nullif(v_fila->>'clase', '')
+        nullif(v_fila->>'clase', ''),
+        coalesce(nullif(v_fila->>'forma', ''), 'punto'),
+        coalesce((v_fila->>'ancho')::numeric, 0),
+        coalesce((v_fila->>'alto')::numeric, 0)
       )
       on conflict (sucursal_id, codigo) do update
         set detalle = excluded.detalle,
             tipo_id = excluded.tipo_id,
             categoria = excluded.categoria,
             clase = excluded.clase,
+            -- LA GEOMETRÍA DEL PLANO sólo se toca si la fila la TRAE
+            -- (`ancho > 0`): el archivo del sistema origen no la tiene y la
+            -- posición de un espacio acomodado a mano no se pierde — pero
+            -- la extracción del PDF trae el cuadro exacto, y un re-importar
+            -- así corrige los que habían nacido como puntos.
+            x = case when excluded.ancho > 0 then excluded.x else acuerdo_espacio.x end,
+            y = case when excluded.ancho > 0 then excluded.y else acuerdo_espacio.y end,
+            forma = case when excluded.ancho > 0 then excluded.forma else acuerdo_espacio.forma end,
+            ancho = case when excluded.ancho > 0 then excluded.ancho else acuerdo_espacio.ancho end,
+            alto = case when excluded.ancho > 0 then excluded.alto else acuerdo_espacio.alto end,
             updated_at = now()
       returning (xmax = 0) as insertado
     )

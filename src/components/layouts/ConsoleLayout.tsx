@@ -228,6 +228,10 @@ const titulosVista: Record<string, { titulo: string; subtitulo: string }> = {
     titulo: 'Planos de piso',
     subtitulo: 'Espacios de cada sucursal: disponible, ocupado o con cobros pendientes'
   },
+  '/acuerdos/planos/extraer': {
+    titulo: 'Extraer espacios del plano',
+    subtitulo: 'Los cuadros del plano en PDF, uno a uno, para pasarlos a espacios de la sucursal'
+  },
   '/acuerdos/proveedores': {
     titulo: 'Proveedores',
     subtitulo: 'Registro de quienes alquilan espacios: RIF, contacto, teléfono y correo'
@@ -308,7 +312,14 @@ function ConsoleLayoutInterna() {
     // La tabla de proveedores tiene NUEVE columnas con su contenido: el
     // tope de 1280px la cortaba y forzaba un scroll horizontal mientras
     // sobraba pantalla a los lados (mismo caso que /helpdesk).
-    pathname === '/acuerdos/proveedores'
+    pathname === '/acuerdos/proveedores' ||
+    // El plano con su tabla de espacios: la imagen grande a la izquierda
+    // y las ocho columnas a la derecha necesitan el ancho de la pantalla
+    // entera (con el tope, el plano quedaba chico y la tabla cortada).
+    pathname === '/acuerdos/planos' ||
+    // La extracción de cuadros del plano: la vista previa del plano y la
+    // tabla de candidatos, lado a lado (con el tope, el plano queda chico).
+    pathname === '/acuerdos/planos/extraer'
   const puedeEvaluar = profile?.rol === 'EVALUADOR' || profile?.rol === 'LIDER'
   const navRef = useRef<HTMLElement | null>(null)
   const cuentaRef = useRef<HTMLDivElement | null>(null)

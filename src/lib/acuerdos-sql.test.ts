@@ -564,6 +564,54 @@ describe('acuerdos-comerciales.sql · la importación del archivo', () => {
     await expect(importar(COOR, malas)).rejects.toThrow(/sucursal que ya no existe/i)
     expect(await contar(`select count(*)::int as n from public.acuerdo_espacio`)).toBe(antes)
   })
+
+  it('la extracción del plano trae la FORMA: nace como cuadro y un re-importar lo realinea', async () => {
+    const tipo = await tipoDe('Cabezal')
+    // Tal cual lo manda la extracción: la esquina del cuadro ya convertida
+    // a CENTRO (el criterio con el que el plano dibuja), con su tamaño.
+    const cuadro = {
+      sucursal_id: SUCURSAL,
+      tipo_id: tipo,
+      codigo: 'G-01',
+      detalle: '',
+      x: 33,
+      y: 43,
+      forma: 'rectangulo',
+      ancho: 6,
+      alto: 6,
+      categoria: null,
+      clase: null
+    }
+    const geometry = async () => {
+      const r = await db.query<{ forma: string; ancho: number; alto: number; x: number; y: number }>(
+        `select forma, ancho::float8 as ancho, alto::float8 as alto, x::float8 as x, y::float8 as y
+           from public.acuerdo_espacio where codigo = 'G-01'`
+      )
+      return r.rows[0]
+    }
+
+    // Si no entrara con la forma, el plano lo pintaría como un punto de
+    // 2 % y los 184 cuadros del salón se apilarían unos sobre otros.
+    expect(await importar(COOR, [cuadro])).toEqual({ insertados: 1, actualizados: 0 })
+    expect(await geometry()).toEqual({ forma: 'rectangulo', ancho: 6, alto: 6, x: 33, y: 43 })
+
+    // Re-importar con OTRA geometría la actualiza: es lo que corrige a los
+    // que habían nacido como puntos.
+    expect(await importar(COOR, [{ ...cuadro, x: 50, y: 60, ancho: 10, alto: 4 }])).toEqual({
+      insertados: 0,
+      actualizados: 1
+    })
+    expect(await geometry()).toEqual({ forma: 'rectangulo', ancho: 10, alto: 4, x: 50, y: 60 })
+
+    // …y el archivo del sistema origen, que NO trae forma, deja la
+    // geometría como está (ése es el contrato de la re-importación).
+    expect(
+      await importar(COOR, [{ ...cuadro, forma: undefined, ancho: undefined, alto: undefined, detalle: 'v2' }])
+    ).toEqual({ insertados: 0, actualizados: 1 })
+    expect(await geometry()).toEqual({ forma: 'rectangulo', ancho: 10, alto: 4, x: 50, y: 60 })
+    expect((await db.query<{ detalle: string }>(`select detalle from public.acuerdo_espacio where codigo = 'G-01'`))
+      .rows[0].detalle).toBe('v2')
+  })
 })
 
 /**

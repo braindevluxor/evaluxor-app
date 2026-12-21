@@ -42,6 +42,7 @@ import {
 } from '../../lib/data/acuerdos'
 import { PlanoAcuerdos } from './PlanoAcuerdos'
 import { ImportarEspacios } from './ImportarEspacios'
+import { ExtraerCuadros } from './ExtraerCuadros'
 import { CalendarioAcuerdos } from './CalendarioAcuerdos'
 import { DashboardAcuerdos } from './DashboardAcuerdos'
 import { DetalleProveedor } from './DetalleProveedor'
@@ -50,7 +51,15 @@ import { datosDeContrato, descargarContratoAcuerdo } from '../../lib/pdf/acuerdo
 import { SelectorRango } from './SelectorRango'
 import { ChevronLeft, ChevronRight, Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
 
-type Vista = 'dashboard' | 'planos' | 'proveedores' | 'proveedor' | 'calendario' | 'historial' | 'importar'
+type Vista =
+  | 'dashboard'
+  | 'planos'
+  | 'extraer'
+  | 'proveedores'
+  | 'proveedor'
+  | 'calendario'
+  | 'historial'
+  | 'importar'
 
 /** `/acuerdos/proveedores/<id>`: la vista propia de UN proveedor. */
 const RUTA_PROVEEDOR = /^\/acuerdos\/proveedores\/([^/]+)$/
@@ -67,6 +76,10 @@ const RUTA_PROVEEDOR = /^\/acuerdos\/proveedores\/([^/]+)$/
 const RUTAS_VISTA: Record<Vista, string> = {
   dashboard: '/acuerdos',
   planos: '/acuerdos/planos',
+  // La extracción de cuadros del plano: una pantalla HIJA de Planos, con
+  // su propia URL (recargable) — no un modal, porque necesita el ancho
+  // entero para el plano y la tabla lado a lado.
+  extraer: '/acuerdos/planos/extraer',
   proveedores: '/acuerdos/proveedores',
   proveedor: '/acuerdos/proveedores/:id',
   calendario: '/acuerdos/calendario',
@@ -230,6 +243,28 @@ export function AcuerdosPage() {
   const paginaVisible = Math.min(paginaProv, paginasProv - 1)
   const desdeFila = paginaVisible * POR_PAGINA_PROVEEDORES
   const proveedoresVisibles = proveedoresFiltrados.slice(desdeFila, desdeFila + POR_PAGINA_PROVEEDORES)
+
+  /**
+   * Cuántos proveedores traen TODO (contacto, teléfono y correo) y a
+   * cuáles les falta UN solo dato: los tags de arriba de la tabla, para
+   * saber de un vistazo qué falta cargar. Es el resumen del CONJUNTO
+   * completo —no se filtra con la búsqueda—.
+   */
+  const completitud = useMemo(() => {
+    const r = { completa: 0, sinTelefono: 0, sinCorreo: 0, sinContacto: 0, incompleta: 0 }
+    for (const p of proveedores) {
+      const hayContacto = Boolean(p.contacto.trim())
+      const hayTelefono = Boolean(p.telefono.trim())
+      const hayCorreo = Boolean(p.correo.trim())
+      const faltan = Number(!hayContacto) + Number(!hayTelefono) + Number(!hayCorreo)
+      if (faltan === 0) r.completa++
+      else if (faltan > 1) r.incompleta++
+      else if (!hayTelefono) r.sinTelefono++
+      else if (!hayCorreo) r.sinCorreo++
+      else r.sinContacto++
+    }
+    return r
+  }, [proveedores])
   const [planos, setPlanos] = useState<PlanoSucursal[]>([])
   const [acuerdos, setAcuerdos] = useState<AcuerdoConRelacion[]>([])
   const [cobros, setCobros] = useState<CobroConAcuerdo[]>([])
@@ -657,6 +692,23 @@ export function AcuerdosPage() {
               <span>Nuevo acuerdo</span>
             </button>
           ) : null}
+
+          {/* El ALTA DE PROVEEDOR también sube a la barra (igual que la de
+              acuerdo): la tarjeta se queda sólo con el contador y el
+              buscador. */}
+          {puedeGestionar && vista === 'proveedores' ? (
+            <button
+              type="button"
+              onClick={() => {
+                setEditandoProveedor(null)
+                setFormProveedor({ ...FORM_PROVEEDOR })
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-primary-700 cursor-pointer"
+            >
+              <Plus className="h-4 w-4 stroke-[2.5]" />
+              <span>Nuevo proveedor</span>
+            </button>
+          ) : null}
         </div>
       </PortalCabecera>
 
@@ -687,6 +739,7 @@ export function AcuerdosPage() {
           puedeGestionar={puedeGestionar}
           onRecargar={() => void cargar()}
           onRecargarEspacios={async () => setEspacios(await listarEspaciosTodos())}
+          onExtraer={() => navigate(RUTAS_VISTA.extraer)}
           tipoDe={tipoDe}
           onBorrarEspacio={setABorrarEspacio}
           onGuardarEspacio={async (entrada) => {
@@ -694,6 +747,18 @@ export function AcuerdosPage() {
             avisar('Espacio guardado.')
             setEspacios(await listarEspaciosTodos())
           }}
+        />
+      ) : null}
+
+      {/* ===================== VISTA: EXTRAER CUADROS DEL PLANO ===================== */}
+      {vista === 'extraer' ? (
+        <ExtraerCuadros
+          // La misma regla que el visor: el plano de la sucursal seleccionada.
+          ruta={planos.find((p) => p.sucursal_id === sucursalId)?.imagen ?? ''}
+          sucursalId={sucursalId}
+          puedeGestionar={puedeGestionar}
+          onVolver={() => navigate(RUTAS_VISTA.planos)}
+          onRecargarEspacios={async () => setEspacios(await listarEspaciosTodos())}
         />
       ) : null}
 
@@ -708,6 +773,37 @@ export function AcuerdosPage() {
       {/* ===================== VISTA: PROVEEDORES ===================== */}
       {vista === 'proveedores' ? (
         <section className="space-y-4">
+          {/* LOS TAGS DE COMPLETITUD: de un vistazo, cuántos traen todo y
+              a cuáles les falta UN solo dato (para saber qué falta
+              cargar). Cuentan el conjunto completo, sin filtrar. */}
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            {(
+              [
+                { color: '#16a34a', texto: 'Completa', total: completitud.completa },
+                { color: '#eab308', texto: 'Falta sólo teléfono', total: completitud.sinTelefono },
+                { color: '#eab308', texto: 'Falta sólo correo', total: completitud.sinCorreo },
+                { color: '#eab308', texto: 'Falta sólo contacto', total: completitud.sinContacto },
+                { color: '#dc2626', texto: 'Falta 2 o más', total: completitud.incompleta }
+              ] as const
+            ).map((tag) => (
+              <span
+                key={tag.texto}
+                title={`${tag.texto}: ${tag.total}`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white py-1 pl-2.5 pr-1.5 font-semibold text-slate-600"
+              >
+                <span
+                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: tag.color }}
+                  aria-hidden
+                />
+                {tag.texto}
+                <b className="min-w-[1.75rem] rounded-full bg-slate-100 px-1.5 py-px text-center font-bold tabular-nums text-slate-700">
+                  {tag.total}
+                </b>
+              </span>
+            ))}
+          </div>
+
           {proveedores.length === 0 ? (
             <EmptyState
               title="Sin proveedores"
@@ -736,16 +832,6 @@ export function AcuerdosPage() {
                     aria-label="Buscar proveedor"
                     className="w-full max-w-xs rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-700 placeholder:text-slate-400 focus:border-primary-500 focus:outline-none"
                   />
-                  {puedeGestionar ? (
-                    <Button
-                      onClick={() => {
-                        setEditandoProveedor(null)
-                        setFormProveedor({ ...FORM_PROVEEDOR })
-                      }}
-                    >
-                      <Plus className="h-4 w-4" /> Nuevo proveedor
-                    </Button>
-                  ) : null}
                 </div>
               </div>
 
