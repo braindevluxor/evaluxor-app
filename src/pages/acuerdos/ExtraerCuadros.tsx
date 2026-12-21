@@ -360,13 +360,13 @@ export function ExtraerCuadros({
           />
           <p className="px-1 pt-2 text-[11px] text-slate-400">
             <span className="mr-3 inline-flex items-center gap-1">
-              <span className="inline-block h-2 w-2 rounded-sm bg-emerald-500" /> entra
+              <span className="inline-block h-2 w-2 bg-emerald-500" /> entra
             </span>
             <span className="mr-3 inline-flex items-center gap-1">
-              <span className="inline-block h-2 w-2 rounded-sm bg-slate-400" /> desmarcado
+              <span className="inline-block h-2 w-2 bg-slate-400" /> desmarcado
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="inline-block h-2 w-2 rounded-sm bg-blue-600" /> resaltado
+              <span className="inline-block h-2 w-2 bg-blue-600" /> resaltado
             </span>
           </p>
         </div>

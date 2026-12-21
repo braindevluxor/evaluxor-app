@@ -700,6 +700,13 @@ describe('acuerdos comerciales · dibujar con precisión sobre el plano', () => 
     // imagen y las figuras caen fuera de donde corresponde.
     expect(pantalla).toContain('dibujada.marcoAncho === marco.w')
   })
+
+  it('el CUADRO va con esquina viva: sin redondeo (sólo el círculo y el punto son redondos)', () => {
+    // La forma que queda guardada es la que se pinta: el cuadro no tiene
+    // «bordes suaves» — ni el trazo en curso ni el espacio ya ubicado.
+    expect(pantalla).toContain("forma === 'circulo' ? 'rounded-full' : ''")
+    expect(pantalla).toContain("borderRadius: form?.forma === 'circulo' ? '50%' : 0")
+  })
 })
 
 describe('acuerdos comerciales · extraer los cuadros del plano PDF', () => {

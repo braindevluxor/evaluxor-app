@@ -963,7 +963,9 @@ export function PlanoAcuerdos({
                   // Con el `border-2` de la clase, a 6× serían 12 px y la
                   // línea tapaba lo que se estaba dibujando.
                   borderWidth: 2 / visor.zoom,
-                  borderRadius: form?.forma === 'circulo' ? '50%' : 6
+                  // Esquina viva en el cuadro: el mismo dibujo que después
+                  // queda guardado (sólo el círculo es redondo).
+                  borderRadius: form?.forma === 'circulo' ? '50%' : 0
                 }}
                 aria-hidden
               />
@@ -1003,7 +1005,10 @@ export function PlanoAcuerdos({
                         esPunto
                           ? '-translate-x-1/2 -translate-y-1/2 rounded-full'
                           : `-translate-x-1/2 -translate-y-1/2 ${
-                              forma === 'circulo' ? 'rounded-full' : 'rounded-md'
+                              // El CUADRO va SIN redondeo: esquina viva, como
+                              // en la extracción (el círculo sí es redondo
+                              // porque es círculo y el punto también).
+                              forma === 'circulo' ? 'rounded-full' : ''
                             }`
                       } ${
                         // Resaltado desde la leyenda: se agranda y se enciende
