@@ -4,6 +4,7 @@ import {
   COLORES_ESTADO,
   colorDe,
   colorLibre,
+  colorOscuro,
   diasDelMes,
   enMora,
   estadoEspacio,
@@ -176,13 +177,26 @@ describe('el semáforo del plano', () => {
     expect(new Set(Object.values(COLORES_ESTADO)).size).toBe(3)
   })
 
-  it('el neón lleva el color del estado en tres capas, con halo blanco por afuera', () => {
+  it('el neón lleva el color del estado en tres capas, con un anillo FINO del mismo color más oscuro', () => {
     const n = neon('#16a34a')
     // Tres capas del MISMO color, de corta a difusa: 3px → 14px → 34px.
     expect(n.match(/#16a34a/g)).toHaveLength(3)
-    expect(n).toBe('#ffffff 0 0 0 2px, #16a34a 0 0 3px, #16a34a 0 0 14px, #16a34a 0 0 34px')
-    // El blanco es el anillo que separa el halo del fondo de la foto.
-    expect(n.startsWith('#ffffff')).toBe(true)
+    expect(n).toBe('#0d622c 0 0 0 1px, #16a34a 0 0 3px, #16a34a 0 0 14px, #16a34a 0 0 34px')
+    // El anillo va en el color del estado OSCURECIDO y de 1 px: el blanco
+    // de 2 px era más ancho que un cuadro chico y lo inflaba.
+    expect(n.startsWith(colorOscuro('#16a34a'))).toBe(true)
+    expect(n).not.toContain('#ffffff')
+    expect(n).toContain('0 0 0 1px')
+    expect(n).not.toContain('0 0 0 2px')
+  })
+
+  it('oscurecer baja los tres canales y deja igual lo que no es hex de seis cifras', () => {
+    expect(colorOscuro('#dc2626')).toBe('#841717')
+    expect(colorOscuro('#16a34a')).toBe('#0d622c')
+    expect(colorOscuro('#eab308')).toBe('#8c6b05')
+    // Más oscuro, no distinto: el orden de los canales se conserva.
+    expect(colorOscuro('rgb(1, 2, 3)')).toBe('rgb(1, 2, 3)')
+    expect(colorOscuro('#abc')).toBe('#abc')
   })
 })
 

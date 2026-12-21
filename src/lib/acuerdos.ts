@@ -239,17 +239,33 @@ export function colorLibre(enUso: (string | null | undefined)[]): string {
 }
 
 /**
- * El NEÓN del contorno de un espacio: tres capas de `box-shadow` con el
- * MISMO color del estado, de la más corta a la más difusa, más un halo
- * blanco por afuera del borde.
+ * El MISMO color, más oscuro: sirve para el contorno del resaltado, que
+ * tiene que leerse sobre la forma (del mismo color) sin agrandarla.
+ * Si el color no es un hex de seis cifras, se devuelve tal cual.
+ */
+export function colorOscuro(color: string, factor = 0.6): string {
+  const hex = /^#([0-9a-f]{6})$/i.exec(color.trim())
+  if (!hex) return color
+  const n = parseInt(hex[1], 16)
+  const canal = (v: number) => Math.round(v * factor).toString(16).padStart(2, '0')
+  return `#${canal((n >> 16) & 255)}${canal((n >> 8) & 255)}${canal(n & 255)}`
+}
+
+/**
+ * El NEÓN del contorno de un espacio: un anillo FINO en el color del
+ * estado más OSCURO, y tres capas de `box-shadow` con el MISMO color del
+ * estado, de la más corta a la más difusa.
  *
  * Se aplica SÓLO cuando el espacio está resaltado (mouseover en la leyenda
  * o en el plano): en reposo las formas van sin borde ni brillo, sólo el
- * color plano del estado. El blanco de afuera es lo que hace que el halo
- * se lea sobre cualquier fondo de la foto del piso.
+ * color plano del estado.
+ *
+ * El anillo era BLANCO y de 2 px: en un cuadro chico (5 px) lo duplicaba
+ * y se leía como un borde gordo ajeno al espacio. Con el color del estado
+ * oscurecido y 1 px, el énfasis es el mismo y el tamaño no se infla.
  */
 export function neon(color: string): string {
-  return `#ffffff 0 0 0 2px, ${color} 0 0 3px, ${color} 0 0 14px, ${color} 0 0 34px`
+  return `${colorOscuro(color)} 0 0 0 1px, ${color} 0 0 3px, ${color} 0 0 14px, ${color} 0 0 34px`
 }
 
 /** El % de un anillo del medidor: el valor sobre SU base. */
