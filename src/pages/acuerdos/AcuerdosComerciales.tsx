@@ -599,8 +599,12 @@ export function AcuerdosPage() {
     try {
       // Sólo se le quita la POSICIÓN: el espacio sigue en la lista (sin
       // ubicar) y sus acuerdos y cobros ni se enteran.
-      await quitarDelPlano(aBorrarEspacio.id)
-      avisar('Espacio quitado del plano: sigue en la lista, sin ubicar.')
+      const quitados = await quitarDelPlano([aBorrarEspacio.id])
+      avisar(
+        quitados
+          ? 'Espacio quitado del plano: sigue en la lista, sin ubicar.'
+          : 'Ese espacio ya estaba sin ubicar.'
+      )
       setABorrarEspacio(null)
       setEspacios(await listarEspaciosTodos())
     } catch (e) {

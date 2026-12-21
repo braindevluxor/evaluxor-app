@@ -402,20 +402,23 @@ export async function guardarEspacio(entrada: {
 }
 
 /**
- * QUITA LA POSICIÓN de UN espacio: se saca del plano, pero sigue
- * existiendo —con sus datos, sus acuerdos y sus cobros— y la lista lo
- * muestra como «sin ubicar».
+ * QUITA LA POSICIÓN de UNO o VARIOS espacios: se sacan del plano, pero
+ * siguen existiendo —con sus datos, sus acuerdos y sus cobros— y la lista
+ * los muestra como «sin ubicar».
  *
- * Es el mismo gesto que «Limpiar puntos», de a uno (x/y a NULL). NO es
- * una baja: antes ponía `activo = false` y el espacio desaparecía también
- * de la lista, sin forma de traerlo de vuelta desde la app.
+ * Es el mismo gesto que «Limpiar puntos», elegido a mano (Ctrl + clic en
+ * el plano). NO es una baja: antes ponía `activo = false` y el espacio
+ * desaparecía también de la lista, sin forma de traerlo de vuelta desde
+ * la app. Devuelve cuántos tenían posición.
  */
-export async function quitarDelPlano(id: string): Promise<void> {
-  const { error } = await supabase
+export async function quitarDelPlano(ids: string[]): Promise<number> {
+  const { data, error } = await supabase
     .from('acuerdo_espacio')
     .update({ x: null, y: null, updated_at: new Date().toISOString() })
-    .eq('id', id)
+    .in('id', ids)
+    .select('id')
   if (error) throw error
+  return data?.length ?? 0
 }
 
 /**

@@ -521,6 +521,21 @@ describe('acuerdos comerciales · limpiar los puntos y volver a ubicarlos', () =
     expect(pagina).toContain('Sigue en la lista: sólo se le quita la posición')
   })
 
+  it('la selección múltiple (Ctrl + clic) saca del plano a los ELEGIDOS, de una sola vez', () => {
+    // El gesto en el plano: Ctrl (o Cmd) + clic suma o saca de la selección.
+    expect(pantalla).toContain('ev.ctrlKey || ev.metaKey')
+    expect(pantalla).toContain('alternarSeleccion(esp.id)')
+    // Los elegidos se distinguen con SU anillo (no con el neón del estado).
+    expect(pantalla).toContain('const COLOR_SELECCION')
+    expect(pantalla).toContain('sombraDe(esp.id, color)')
+    // La capa recibe TODOS los ids en UN update (no un llamado por espacio).
+    expect(datos).toContain("update({ x: null, y: null")
+    expect(datos).toContain(".in('id', ids)")
+    // La barra decide y la confirmación es UNA sola.
+    expect(pantalla).toContain('espacio seleccionado')
+    expect(pantalla).toContain('textoConfirmar="Quitar del plano"')
+  })
+
   it('lo sin ubicar no se pinta y el listado lo marca', () => {
     // Sólo entran al plano los que traen posición…
     expect(pantalla).toContain('const enElPlano = espacios.filter((e) => e.x != null && e.y != null)')

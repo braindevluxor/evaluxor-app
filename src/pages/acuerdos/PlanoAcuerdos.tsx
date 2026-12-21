@@ -7,6 +7,7 @@ import { estadoEspacio, COLORES_ESTADO, neon, vigente } from '../../lib/acuerdos
 import {
   descargarPlano,
   limpiarPosiciones,
+  quitarDelPlano,
   subirPlano,
   urlFirmada,
   type AcuerdoConRelacion,
@@ -61,6 +62,14 @@ const PUNTO_POR_DEFECTO = 2
  * la maquinaria del plano). Al resaltar, sí: al 100 % con el neón encima.
  */
 const OPACIDAD_ESPACIO = 0.8
+
+/**
+ * El anillo de la SELECCIÓN múltiple (Ctrl + clic en el plano). Azul, a
+ * propósito: no es ninguno de los tres colores del semáforo ni el color
+ * del plano, así se distingue de un espacio resaltado (que va con el
+ * brillo de SU estado).
+ */
+const COLOR_SELECCION = '#1d4ed8'
 
 /**
  * Techo del ALTO del plano, en unidades de viewport: la imagen es grande y
@@ -296,6 +305,10 @@ export function PlanoAcuerdos({
   const [subiendo, setSubiendo] = useState(false)
   /** Pidiendo confirmación para quitar TODOS los puntos del plano. */
   const [limpiando, setLimpiando] = useState(false)
+  /** Los espacios elegidos con Ctrl + clic, para sacarlos del plano de una. */
+  const [seleccion, setSeleccion] = useState<Set<string>>(new Set())
+  /** Pidiendo confirmación para quitar los ESPACIOS SELECCIONADOS. */
+  const [quitandoSeleccion, setQuitandoSeleccion] = useState(false)
   /** El listado de la derecha: a las filas se las lleva a la vista. */
   const listaRef = useRef<HTMLDivElement | null>(null)
   /** La columna por la que está ordenada la tabla de espacios. */
@@ -701,6 +714,57 @@ export function PlanoAcuerdos({
     }
   }
 
+  // Cambió de sucursal: lo seleccionado era de la de antes (los ids no
+  // existen acá y la barra se quedaría contando fantasmas).
+  useEffect(() => {
+    setSeleccion((s) => (s.size ? new Set() : s))
+  }, [sucursalId])
+
+  /**
+   * LA SELECCIÓN MÚLTIPLE: Ctrl + clic sobre un espacio del plano lo suma
+   * o lo saca de la selección (el clic SOLO sigue abriendo el formulario).
+   * Sirve para elegir varios de una y sacarlos del plano juntos.
+   */
+  const alternarSeleccion = (id: string) =>
+    setSeleccion((s) => {
+      const nueva = new Set(s)
+      if (nueva.has(id)) nueva.delete(id)
+      else nueva.add(id)
+      return nueva
+    })
+
+  /**
+   * El BRILLO de un espacio: el neón de SU estado cuando está resaltado
+   * (mouse encima) y el anillo azul cuando está elegido con Ctrl + clic.
+   * Pueden estar las dos a la vez, y por eso van apiladas.
+   */
+  const sombraDe = (id: string, color: string): string | undefined => {
+    const capas = [
+      resaltado === id ? neon(color) : null,
+      seleccion.has(id) ? `${COLOR_SELECCION} 0 0 0 2px` : null
+    ].filter((c): c is string => c != null)
+    return capas.length ? capas.join(', ') : undefined
+  }
+
+  /** Saca del plano TODOS los seleccionados: «Limpiar puntos», pero de los elegidos. */
+  const quitarSeleccionados = async () => {
+    const ids = [...seleccion]
+    if (!ids.length) return
+    setQuitandoSeleccion(false)
+    try {
+      const n = await quitarDelPlano(ids)
+      avisar(
+        n
+          ? `${n} ${n === 1 ? 'espacio quedó' : 'espacios quedaron'} sin ubicar: siguen en la lista.`
+          : 'Los seleccionados ya estaban sin ubicar.'
+      )
+      setSeleccion(new Set())
+      await onRecargarEspacios()
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudieron quitar los espacios.', 'error')
+    }
+  }
+
   /** Los que SÍ traen posición: sólo éstos se pintan sobre la imagen. */
   const enElPlano = espacios.filter((e) => e.x != null && e.y != null)
   /** Los que faltan acomodar (el listado los marca y el plano no los pinta). */
@@ -871,6 +935,26 @@ export function PlanoAcuerdos({
             </div>
           ) : null}
 
+          {/* LA SELECCIÓN MÚLTIPLE: Ctrl + clic en el plano suma o saca
+              espacios; ésta es la barra donde se decide qué hacer con los
+              elegidos (no se borra NADA: sólo se les quita la posición). */}
+          {seleccion.size > 0 && puedeGestionar ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-blue-50 px-4 py-2">
+              <p className="text-sm font-semibold text-blue-900">
+                {seleccion.size} {seleccion.size === 1 ? 'espacio seleccionado' : 'espacios seleccionados'}
+                <span className="font-normal"> (Ctrl + clic en el plano para agregar o sacar)</span>
+              </p>
+              <div className="ml-auto flex gap-2">
+                <Button variant="ghost" onClick={() => setSeleccion(new Set())}>
+                  Cancelar
+                </Button>
+                <Button variant="danger" onClick={() => setQuitandoSeleccion(true)}>
+                  Quitar del plano
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
           {/* PLANO a la izquierda + LEYENDA a la derecha: el código del
               espacio en la imagen a veces ni se lee, así que la lista lo
               muestra entero y el resaltado va EN LOS DOS SENTIDOS. */}
@@ -1005,7 +1089,15 @@ export function PlanoAcuerdos({
                       onBlur={() => setResaltado((r) => (r === esp.id ? null : r))}
                       onClick={(ev) => {
                         ev.stopPropagation()
-                        if (puedeGestionar && !eligiendo) abrirEdit(esp)
+                        if (!puedeGestionar || eligiendo) return
+                        // Ctrl + clic = sumar o sacar de la SELECCIÓN (para
+                        // sacar varios del plano de una). El clic solo
+                        // sigue abriendo el formulario.
+                        if (ev.ctrlKey || ev.metaKey) {
+                          alternarSeleccion(esp.id)
+                          return
+                        }
+                        abrirEdit(esp)
                       }}
                       className={`absolute transition-all duration-150 ${
                         esPunto
@@ -1039,8 +1131,8 @@ export function PlanoAcuerdos({
                               aspectRatio: '1',
                               // Casi opaco: el plano se lee debajo del color.
                               opacity: activo ? 1 : OPACIDAD_ESPACIO,
-                              // El neón sólo cuando hay énfasis.
-                              boxShadow: activo ? neon(color) : undefined
+                              // Neón si está resaltado; anillo azul si está elegido.
+                              boxShadow: sombraDe(esp.id, color)
                             }
                           : {
                               left: `${esp.x}%`,
@@ -1049,7 +1141,7 @@ export function PlanoAcuerdos({
                               width: `${esp.ancho}%`,
                               height: `${esp.alto}%`,
                               opacity: activo ? 1 : OPACIDAD_ESPACIO,
-                              boxShadow: activo ? neon(color) : undefined
+                              boxShadow: sombraDe(esp.id, color)
                             }
                       }
                     >
@@ -1124,6 +1216,7 @@ export function PlanoAcuerdos({
               </p>
               <p className="mt-0.5 text-[11px] text-slate-500">
                 Pasá el mouse por uno para verlo en el plano; tocá un encabezado para ordenar.
+                {puedeGestionar ? ' Ctrl + clic sobre un espacio para seleccionar varios.' : ''}
               </p>
             </div>
 
@@ -1496,6 +1589,16 @@ export function PlanoAcuerdos({
           </form>
         ) : null}
       </Modal>
+
+      <Confirmar
+        open={quitandoSeleccion}
+        texto={`¿Quitar del plano los ${seleccion.size} ${
+          seleccion.size === 1 ? 'espacio seleccionado' : 'espacios seleccionados'
+        }? Siguen en la lista, sin ubicar.`}
+        textoConfirmar="Quitar del plano"
+        onConfirm={() => void quitarSeleccionados()}
+        onCancel={() => setQuitandoSeleccion(false)}
+      />
 
       <Confirmar
         open={limpiando}

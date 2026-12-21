@@ -33,7 +33,10 @@ const mocks = vi.hoisted(() => {
   const cargarPlanoPdf = vi.fn(async () => ({ ancho: 842, alto: 595, dibujar, destruir: vi.fn() }))
   // El clic de «Extraer espacios» abre la pantalla hija (con SU ruta).
   const onExtraer = vi.fn()
-  return { dibujos, dibujar, cargarPlanoPdf, onExtraer }
+  // La capa que quita posiciones (un espacio, varios, o todos).
+  const quitarDelPlano = vi.fn(async (ids: string[]) => ids.length)
+  const recargarEspacios = vi.fn(async () => undefined)
+  return { dibujos, dibujar, cargarPlanoPdf, onExtraer, quitarDelPlano, recargarEspacios }
 })
 
 vi.mock('../../lib/pdfPlano', () => ({ cargarPlanoPdf: mocks.cargarPlanoPdf }))
@@ -42,7 +45,8 @@ vi.mock('../../lib/data/acuerdos', () => ({
   descargarPlano: vi.fn(async () => new Blob(['%PDF-1.4'], { type: 'application/pdf' })),
   urlFirmada: vi.fn(async () => 'https://ejemplo.test/planos/s1/1.pdf'),
   subirPlano: vi.fn(),
-  limpiarPosiciones: vi.fn(async () => 0)
+  limpiarPosiciones: vi.fn(async () => 0),
+  quitarDelPlano: mocks.quitarDelPlano
 }))
 
 /** jsdom no tiene ResizeObserver: éste avisa una vez con el elemento. */
@@ -137,7 +141,7 @@ async function montar(
         cobros={[] as CobroConAcuerdo[]}
         puedeGestionar
         onRecargar={vi.fn()}
-        onRecargarEspacios={vi.fn(async () => undefined)}
+        onRecargarEspacios={mocks.recargarEspacios}
         onExtraer={mocks.onExtraer}
         tipoDe={() => 'Cabezal'}
         onBorrarEspacio={vi.fn()}
@@ -183,6 +187,8 @@ beforeEach(() => {
   mocks.cargarPlanoPdf.mockClear()
   mocks.dibujos.length = 0
   mocks.onExtraer.mockClear()
+  mocks.quitarDelPlano.mockClear()
+  mocks.recargarEspacios.mockClear()
 })
 
 afterEach(async () => {
@@ -408,5 +414,80 @@ describe('PlanoAcuerdos · el plano en PDF', () => {
     } finally {
       medida.mockRestore()
     }
+  })
+})
+
+describe('PlanoAcuerdos · la selección múltiple (Ctrl + clic)', () => {
+  /** Dos espacios CON posición (sin x/y no se pintan en el plano). */
+  const dos = () => [espacio({ id: 'e1', codigo: 'A1' }), espacio({ id: 'e2', codigo: 'A2' })]
+
+  async function clicEnPlano(codigo: string, ctrl: boolean) {
+    const boton = container!.querySelector(`button[aria-label^="${codigo}"]`) as HTMLButtonElement | null
+    expect(boton).toBeTruthy()
+    await act(async () => {
+      boton!.dispatchEvent(new MouseEvent('click', { ctrlKey: ctrl, bubbles: true }))
+    })
+    return boton!
+  }
+
+  it('Ctrl + clic suma a la selección, con su anillo azul, y NO abre el formulario', async () => {
+    await montar(dos())
+    await asentar()
+
+    await clicEnPlano('A1', true)
+    expect(document.body.textContent).toContain('1 espacio seleccionado')
+    // El clic con Ctrl es de SELECCIÓN: el formulario no se abre.
+    expect(document.getElementById('form-espacio')).toBeNull()
+
+    await clicEnPlano('A2', true)
+    expect(document.body.textContent).toContain('2 espacios seleccionados')
+
+    // Los elegidos llevan el anillo AZUL (el resaltado va con el neón de
+    // SU estado: son las dos cosas distintas y pueden estar a la vez).
+    const a1 = container!.querySelector('button[aria-label^="A1"]') as HTMLElement
+    expect(a1.style.boxShadow).toContain('#1d4ed8')
+
+    // Ctrl + clic otra vez sobre el mismo lo SACA de la selección.
+    await clicEnPlano('A1', true)
+    expect(document.body.textContent).toContain('1 espacio seleccionado')
+  })
+
+  it('el clic sin Ctrl sigue abriendo el formulario del espacio', async () => {
+    await montar(dos())
+    await asentar()
+
+    await clicEnPlano('A1', false)
+    expect(document.getElementById('form-espacio')).toBeTruthy()
+  })
+
+  it('«Quitar del plano» les quita la POSICIÓN a los elegidos (no los borra)', async () => {
+    await montar(dos())
+    await asentar()
+    await clicEnPlano('A1', true)
+    await clicEnPlano('A2', true)
+
+    const barra = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Quitar del plano'))
+    expect(barra).toBeTruthy()
+    await act(async () => {
+      barra!.click()
+    })
+
+    // UNA sola confirmación, que dice lo que importa…
+    const dialogo = [...document.querySelectorAll('div')].find((d) => d.className.includes('z-[130]'))
+    expect(dialogo).toBeTruthy()
+    expect(dialogo!.textContent).toContain('2 espacios seleccionados')
+    expect(dialogo!.textContent).toContain('Siguen en la lista, sin ubicar')
+    const confirmar = [...dialogo!.querySelectorAll('button')].find((b) => b.textContent?.includes('Quitar del plano'))
+    expect(confirmar).toBeTruthy()
+    await act(async () => {
+      confirmar!.click()
+    })
+
+    // …y recién ahí se escribe: con los DOS ids, sin borrar nada.
+    expect(mocks.quitarDelPlano).toHaveBeenCalledTimes(1)
+    expect(mocks.quitarDelPlano).toHaveBeenCalledWith(['e1', 'e2'])
+    expect(mocks.recargarEspacios).toHaveBeenCalledTimes(1)
+    // La selección se limpia: la barra desaparece.
+    expect(document.body.textContent).not.toContain('espacios seleccionados')
   })
 })
