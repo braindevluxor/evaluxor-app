@@ -490,6 +490,7 @@ describe('acuerdos comerciales · el plano en PDF', () => {
 
 describe('acuerdos comerciales · limpiar los puntos y volver a ubicarlos', () => {
   const pantalla = fuente('../pages/acuerdos/PlanoAcuerdos.tsx')
+  const pagina = fuente('../pages/acuerdos/AcuerdosComerciales.tsx')
   const datos = fuente('./data/acuerdos.ts')
   const sql = bloqueSql('acuerdos-comerciales.sql')
 
@@ -503,6 +504,21 @@ describe('acuerdos comerciales · limpiar los puntos y volver a ubicarlos', () =
     expect(datos).toContain('update({ x: null, y: null')
     expect(datos).toContain(".eq('sucursal_id', sucursalId)")
     expect(datos).not.toMatch(/export async function limpiarPosiciones[\s\S]{0,600}\.delete\(/)
+  })
+
+  it('«Quitar del plano» (de UN espacio) sólo le quita la posición: no lo da de baja', () => {
+    // La capa: el MISMO gesto que «Limpiar puntos», de a uno — x/y a NULL.
+    expect(datos).toContain('export async function quitarDelPlano')
+    expect(datos).toMatch(/export async function quitarDelPlano[\s\S]{0,300}update\(\{ x: null, y: null/)
+    expect(datos).not.toMatch(/export async function quitarDelPlano[\s\S]{0,300}\.delete\(/)
+    // Antes era una BAJA lógica (activo = false): el espacio desaparecía
+    // también de la lista y desde la app no había forma de traerlo.
+    expect(datos).not.toContain('export async function eliminarEspacio')
+    expect(pagina).toContain('quitarDelPlano')
+    expect(pagina).not.toContain('eliminarEspacio')
+    // Una sola confirmación (la de la página), con el mensaje que importa.
+    expect(pantalla).not.toContain('¿Quitar el espacio ${borrar?.codigo}')
+    expect(pagina).toContain('Sigue en la lista: sólo se le quita la posición')
   })
 
   it('lo sin ubicar no se pinta y el listado lo marca', () => {

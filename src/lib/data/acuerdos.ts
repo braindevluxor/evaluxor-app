@@ -401,9 +401,20 @@ export async function guardarEspacio(entrada: {
   }
 }
 
-/** Baja lógica: el espacio queda fuera del plano pero su historial sigue. */
-export async function eliminarEspacio(id: string): Promise<void> {
-  const { error } = await supabase.from('acuerdo_espacio').update({ activo: false }).eq('id', id)
+/**
+ * QUITA LA POSICIÓN de UN espacio: se saca del plano, pero sigue
+ * existiendo —con sus datos, sus acuerdos y sus cobros— y la lista lo
+ * muestra como «sin ubicar».
+ *
+ * Es el mismo gesto que «Limpiar puntos», de a uno (x/y a NULL). NO es
+ * una baja: antes ponía `activo = false` y el espacio desaparecía también
+ * de la lista, sin forma de traerlo de vuelta desde la app.
+ */
+export async function quitarDelPlano(id: string): Promise<void> {
+  const { error } = await supabase
+    .from('acuerdo_espacio')
+    .update({ x: null, y: null, updated_at: new Date().toISOString() })
+    .eq('id', id)
   if (error) throw error
 }
 

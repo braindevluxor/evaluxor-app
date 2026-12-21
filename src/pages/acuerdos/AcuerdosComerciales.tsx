@@ -13,7 +13,6 @@ import {
   darDeBajaAcuerdo,
   deshacerCobro,
   eliminarAcuerdo,
-  eliminarEspacio,
   eliminarProveedor,
   guardarAcuerdo,
   guardarEspacio,
@@ -29,6 +28,7 @@ import {
   registrarCobro,
   subirContrato,
   quitarContrato,
+  quitarDelPlano,
   urlFirmada,
   type AcuerdoConRelacion,
   type ClaseCatalogo,
@@ -597,8 +597,10 @@ export function AcuerdosPage() {
   const borrarEspacio = async () => {
     if (!aBorrarEspacio) return
     try {
-      await eliminarEspacio(aBorrarEspacio.id)
-      avisar('Espacio fuera del plano (su historial sigue).')
+      // Sólo se le quita la POSICIÓN: el espacio sigue en la lista (sin
+      // ubicar) y sus acuerdos y cobros ni se enteran.
+      await quitarDelPlano(aBorrarEspacio.id)
+      avisar('Espacio quitado del plano: sigue en la lista, sin ubicar.')
       setABorrarEspacio(null)
       setEspacios(await listarEspaciosTodos())
     } catch (e) {
@@ -1515,7 +1517,7 @@ export function AcuerdosPage() {
       />
       <Confirmar
         open={!!aBorrarEspacio}
-        texto={`¿Quitar el espacio ${aBorrarEspacio?.codigo} del plano? Su historial de rentas se conserva.`}
+        texto={`¿Quitar el espacio ${aBorrarEspacio?.codigo} del plano? Sigue en la lista: sólo se le quita la posición.`}
         textoConfirmar="Quitar del plano"
         onConfirm={() => void borrarEspacio()}
         onCancel={() => setABorrarEspacio(null)}

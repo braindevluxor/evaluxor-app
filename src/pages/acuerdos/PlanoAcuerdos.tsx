@@ -296,7 +296,6 @@ export function PlanoAcuerdos({
   const [subiendo, setSubiendo] = useState(false)
   /** Pidiendo confirmación para quitar TODOS los puntos del plano. */
   const [limpiando, setLimpiando] = useState(false)
-  const [borrar, setBorrar] = useState<Espacio | null>(null)
   /** El listado de la derecha: a las filas se las lleva a la vista. */
   const listaRef = useRef<HTMLDivElement | null>(null)
   /** La columna por la que está ordenada la tabla de espacios. */
@@ -1312,7 +1311,12 @@ export function PlanoAcuerdos({
                 variant="danger"
                 onClick={() => {
                   const actual = espacios.find((e) => e.id === editandoId)
-                  if (actual) setBorrar(actual)
+                  if (!actual) return
+                  // Se cierra el formulario y la CONFIRMACIÓN la abre la
+                  // página (una sola, con el mensaje completo).
+                  setForm(null)
+                  setEditandoId(null)
+                  onBorrarEspacio(actual)
                 }}
               >
                 Quitar del plano
@@ -1492,16 +1496,6 @@ export function PlanoAcuerdos({
           </form>
         ) : null}
       </Modal>
-
-      <Confirmar
-        open={!!borrar}
-        texto={`¿Quitar el espacio ${borrar?.codigo} del plano?`}
-        onConfirm={() => {
-          if (borrar) onBorrarEspacio(borrar)
-          setBorrar(null)
-        }}
-        onCancel={() => setBorrar(null)}
-      />
 
       <Confirmar
         open={limpiando}
