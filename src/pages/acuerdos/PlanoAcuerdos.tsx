@@ -56,6 +56,13 @@ const ARRASTRE_MINIMO_PX = 8
 const PUNTO_POR_DEFECTO = 2
 
 /**
+ * Los espacios se pintan casi opacos pero NO del todo: con el color al
+ * 100 % tapaban lo que había debajo (el nombre del estante, el pasillo,
+ * la maquinaria del plano). Al resaltar, sí: al 100 % con el neón encima.
+ */
+const OPACIDAD_ESPACIO = 0.8
+
+/**
  * Techo del ALTO del plano, en unidades de viewport: la imagen es grande y
  * sin esto empuja la página entera (aparece scrollbar y el menú queda
  * arriba). El ancho máximo se calcula con la proporción de la foto.
@@ -1031,6 +1038,8 @@ export function PlanoAcuerdos({
                               // otra base y saldría una elipse).
                               width: `${esp.ancho || PUNTO_POR_DEFECTO}%`,
                               aspectRatio: '1',
+                              // Casi opaco: el plano se lee debajo del color.
+                              opacity: activo ? 1 : OPACIDAD_ESPACIO,
                               // El neón sólo cuando hay énfasis.
                               boxShadow: activo ? neon(color) : undefined
                             }
@@ -1040,6 +1049,7 @@ export function PlanoAcuerdos({
                               backgroundColor: color,
                               width: `${esp.ancho}%`,
                               height: `${esp.alto}%`,
+                              opacity: activo ? 1 : OPACIDAD_ESPACIO,
                               boxShadow: activo ? neon(color) : undefined
                             }
                       }

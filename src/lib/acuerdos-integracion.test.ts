@@ -707,6 +707,14 @@ describe('acuerdos comerciales · dibujar con precisión sobre el plano', () => 
     expect(pantalla).toContain("forma === 'circulo' ? 'rounded-full' : ''")
     expect(pantalla).toContain("borderRadius: form?.forma === 'circulo' ? '50%' : 0")
   })
+
+  it('los espacios son casi opacos: el plano se lee debajo del color', () => {
+    // Al 100 % el color tapaba el plano (el nombre del estante, el
+    // pasillo, la maquinaria); con un toque de transparencia se lee.
+    expect(pantalla).toContain('const OPACIDAD_ESPACIO = 0.8')
+    // Al resaltar, sí al 100 %: el neón se ve entero.
+    expect(pantalla).toContain('opacity: activo ? 1 : OPACIDAD_ESPACIO')
+  })
 })
 
 describe('acuerdos comerciales · extraer los cuadros del plano PDF', () => {
