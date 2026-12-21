@@ -51,7 +51,6 @@ import {
   Wifi,
   Printer,
   KeyRound,
-  ChevronRight,
   Lock,
   Inbox,
   ArrowLeft,
@@ -1944,12 +1943,11 @@ export function HelpdeskPage() {
                         <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                           <th className="py-3.5 px-4">ID</th>
                           <th className="py-3.5 px-4">Asunto del Caso</th>
+                          <th className="py-3.5 px-4">Solicitante</th>
                           <th className="py-3.5 px-4">Concepto</th>
                           <th className="py-3.5 px-4">Prioridad</th>
                           <th className="py-3.5 px-4">Estado</th>
                           <th className="py-3.5 px-4">Equipo</th>
-                          <th className="py-3.5 px-4 text-center">Comentarios</th>
-                          <th className="py-3.5 px-4 text-right">Atender</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
@@ -1965,6 +1963,11 @@ export function HelpdeskPage() {
                               : equipo.length === 1
                                 ? (atendedores.find((t) => t.id === equipo[0])?.name ?? '1 Dev')
                                 : `${equipo.length} Devs`;
+                          // El PROYECTO del caso (vacío si no tiene): lo que
+                          // estaba abajo del asunto —el comentario— se quitó
+                          // a pedido y acá va el proyecto.
+                          const proyecto =
+                            proyectos.find((p) => p.codigo === ticket.proyectoId)?.nombre ?? '';
                           return (
                             <tr
                               key={ticket.id}
@@ -1979,9 +1982,13 @@ export function HelpdeskPage() {
                                 <p className="font-bold text-slate-900 group-hover:text-primary-700 line-clamp-1">
                                   {ticket.title}
                                 </p>
-                                <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">
-                                  {ticket.description}
-                                </p>
+                                {proyecto ? (
+                                  <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">{proyecto}</p>
+                                ) : null}
+                              </td>
+
+                              <td className="py-3.5 px-4 whitespace-nowrap text-slate-600">
+                                {ticket.reporterName || '—'}
                               </td>
 
                               <td className="py-3.5 px-4 whitespace-nowrap">
@@ -2132,27 +2139,6 @@ export function HelpdeskPage() {
                                     {etiquetaEquipo}
                                   </span>
                                 )}
-                              </td>
-
-                              <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                                <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full">
-                                  <MessageSquare className="w-3.5 h-3.5 text-primary-700" />
-                                  {ticket.comentarios}
-                                </span>
-                              </td>
-
-                              <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleOpenTicketDetail(ticket.id);
-                                  }}
-                                  className="inline-flex items-center gap-1 text-xs font-bold text-primary-700 hover:text-white hover:bg-primary border border-primary-200 px-3 py-1.5 rounded-lg transition-all cursor-pointer"
-                                >
-                                  <span>Abrir</span>
-                                  <ChevronRight className="w-3.5 h-3.5" />
-                                </button>
                               </td>
                             </tr>
                           );
@@ -2667,8 +2653,11 @@ export function HelpdeskPage() {
       {/* ===================================================================== */}
       {isCreateModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="px-6 py-4 bg-white border-b border-slate-200 text-slate-800 flex items-center justify-between">
+          {/* EL TOPE DE ALTO: sin él, en pantallas chicas el alta se salía
+              por arriba y por abajo. Los campos scrollean DENTRO y los
+              botones quedan fijos abajo (igual que el Modal de la librería). */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="px-6 py-4 shrink-0 bg-white border-b border-slate-200 text-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-lg bg-primary-50 text-primary flex items-center justify-center">
                   <AlertCircle className="w-4 h-4" />
@@ -2691,7 +2680,8 @@ export function HelpdeskPage() {
               </button>
             </div>
 
-            <form onSubmit={handleCreateTicket} className="p-6 space-y-4">
+            <form onSubmit={handleCreateTicket} className="flex min-h-0 flex-1 flex-col">
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-6 space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
                   ¿Quién solicita el caso?
@@ -2949,7 +2939,10 @@ export function HelpdeskPage() {
                 />
               </div>
 
-              <div className="pt-2 flex items-center justify-end gap-2.5 border-t border-slate-100">
+              </div>
+
+              {/* PIE FIJO: los botones no se esconden scrolleando. */}
+              <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-slate-100 px-6 py-4">
                 <button
                   type="button"
                   onClick={() => setIsCreateModalOpen(false)}

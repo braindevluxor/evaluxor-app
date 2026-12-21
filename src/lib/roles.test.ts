@@ -367,20 +367,43 @@ describe('roles · el equipo Dev (Métricas Dev)', () => {
     expect(ayuda).not.toContain('t.assignedTo === tech.id')
   })
 
-  it('la columna de COMENTARIOS trae el conteo en la misma consulta (no 0)', () => {
+  it('el conteo de comentarios sigue saliendo de la misma consulta (no 0)', () => {
     const datos = fuente('../lib/data/helpdesk.ts')
     const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
 
     // La lista trae el COUNT de los mensajes, sin bajar el chat entero…
     expect(datos).toContain('mensajes:helpdesk_mensaje(count)')
     expect(datos).toContain('comentarios: number')
-    // …y la tabla lo muestra. Antes usaba `messages.length`, que en la
-    // lista viene VACÍO (el chat sólo se pide al abrir el detalle) y la
-    // columna decía0 aunque el caso tuviera comentarios.
-    expect(ayuda).toContain('{ticket.comentarios}')
+    // …y el dato sigue viniendo de AHÍ, no del arreglo de mensajes, que en
+    // la lista viene VACÍO (el chat sólo se pide al abrir el detalle) y
+    // daría 0. La columna COMENTARIOS se quitó de la tabla, pero el
+    // conteo no se rompe: sigue en la consulta y sube con cada comentario.
     expect(ayuda).not.toContain('{ticket.messages.length}')
-    // El conteo sube con cada comentario y con cada movimiento del sistema.
     expect(ayuda).toContain('comentarios: t.comentarios + 1')
+    expect(ayuda).not.toContain('{ticket.comentarios}')
+  })
+
+  it('el asunto va con el PROYECTO (no el comentario) y la tabla trae el solicitante', () => {
+    const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
+
+    // El comentario que iba debajo del asunto salió de la tabla…
+    expect(ayuda).not.toContain('{ticket.description}')
+    // …y en su lugar va el NOMBRE del proyecto, vacío si no tiene.
+    expect(ayuda).toContain("proyectos.find((p) => p.codigo === ticket.proyectoId)?.nombre ?? ''")
+    // Columna nueva: quién solicitó el caso.
+    expect(ayuda).toContain('>Solicitante<')
+    expect(ayuda).toContain("{ticket.reporterName || '—'}")
+  })
+
+  it('el alta no se desborda: el modal tiene tope, los campos scrollean y el pie queda fijo', () => {
+    const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
+
+    // El panel mide como máximo la pantalla (92 vh)…
+    expect(ayuda).toContain('max-h-[92vh] flex flex-col')
+    // …los campos scrollean DENTRO de él…
+    expect(ayuda).toContain('min-h-0 flex-1 overflow-y-auto')
+    // …y los botones quedan fijos abajo: no se esconden scrolleando.
+    expect(ayuda).toContain('flex shrink-0 items-center justify-end gap-2.5 border-t')
   })
 
   it('el alta tiene UN SOLO CONCEPTO (sin subcategoría) y deja escribir quién solicita', () => {
