@@ -347,10 +347,11 @@ describe('cierres · dónde vive', () => {
     // se teclea (la condición de sólo-lectura lo incluye).
     // El campo % declarado es de sólo lectura para los que NO se
     // teclean: automático, importado, API, formulario, fuente externa y
-    // (desde ahora) el desglose por sucursal. Va en varias líneas, por
-    // eso el regex y no un `toContain`.
+    // (desde ahora) el desglose por sucursal — SALVO en modo MODIFICAR,
+    // donde todos se vuelven campo (es lo que pide quien corrige un
+    // corte). Va en varias líneas, por eso el regex y no un `toContain`.
     expect(pagina).toMatch(
-      /esAutomatico\(i\) \|\|\s*importable \|\|\s*esApi \|\|\s*esFormulario \|\|\s*saleDeFuenteExterna \|\|\s*esDesgloseManual\(i\.clave\) \? \(/
+      /!modificando &&\s*\(esAutomatico\(i\) \|\|\s*importable \|\|\s*esApi \|\|\s*esFormulario \|\|\s*saleDeFuenteExterna \|\|\s*esDesgloseManual\(i\.clave\)\) \? \(/
     )
     // Y la fila DESPLEGABLE por localización —el mismo modelo del detalle
     // por sucursal de las conciliaciones—: SKU, unidades, no cumplen y
@@ -1135,6 +1136,12 @@ describe('cierres · modificar los valores, con el por qué escrito', () => {
     expect(pagina).toContain("cerrado ? 'Modificando un cierre cerrado.' : 'Modificando los valores declarados.'")
     // En un ABIERTO no hay nota que aplicar: sólo se guardan los %.
     expect(pagina).toContain('r.nota_nueva === null')
+
+    // EN MODO MODIFICAR todos los % son campo —hasta los de API, CSV o
+    // automático—: se puede pisar a mano lo que venga de una fuente.
+    expect(pagina).toContain('EN MODO MODIFICAR esto se')
+    // Y el valor manual NO lo pisa el automático en la siguiente carga.
+    expect(pagina).toContain('if (modificados.has(i.id)) continue')
 
     // Mientras se modifica, los % se editan EN MEMORIA: el blur no escribe
     // (el trigger no lo deja) y el punto de partida es lo GUARDADO.

@@ -1949,6 +1949,14 @@ export function CierresPage() {
       const crudo: Record<string, string> = {}
       for (const [id, valor] of Object.entries(estado.valores)) crudo[id] = String(valor)
 
+      // LAS MODIFICACIONES DE ESTE CORTE: si un punto se cambió a mano (con
+      // su comentario), el automático NO lo vuelve a pisar — ni en esta
+      // carga ni en ninguna otra. Va ANTES de los promedios por eso.
+      const modificados = new Set<string>()
+      const listaCambios = await listarCambiosCierre(p, d).catch(() => [] as CierreCambio[])
+      for (const c of listaCambios) for (const v of c.valores) modificados.add(v.indicador_id)
+      setCambios(listaCambios)
+
       // LOS PROMEDIOS: los puntos con módulo + ítem no se declaran a mano.
       // EL CATÁLOGO DE SUCURSALES va en la MISMA tanda: la tabla «Por
       // sucursal» lo usa para nombrar las filas y para cruzar contra él los
@@ -1969,6 +1977,8 @@ export function CierresPage() {
         const aEscribir: Promise<void>[] = []
         for (const i of inds) {
           if (!i.modulo && !i.modulos?.length) continue
+          // Lo que se cambió a MANO con comentario manda sobre el promedio.
+          if (modificados.has(i.id)) continue
           const auto = prom[i.clave]?.promedio
           if (auto === undefined || auto === null) continue
           if (Number(crudo[i.id]) === auto) continue
@@ -1996,7 +2006,7 @@ export function CierresPage() {
         const delivery = inds.find((x) => x.clave === 'delivery_red')
         if (delivery) {
           const valor = await valorDeOtroCierre(p, 'Mercadeo', 'delivery').catch(() => null)
-          if (valor !== null && crudo[delivery.id] !== String(valor)) {
+          if (valor !== null && !modificados.has(delivery.id) && crudo[delivery.id] !== String(valor)) {
             crudo[delivery.id] = String(valor)
             if (estado.cierre?.estado === 'ABIERTO') {
               aEscribirExternos.push(guardarValor(estado.cierre.id, delivery.id, valor).catch(() => undefined))
@@ -2013,7 +2023,7 @@ export function CierresPage() {
           // …y el resultado POR TIENDA queda para la página «Por sucursal».
           setMetasRed(meta?.resultado ?? null)
           const valor = meta?.resultado.porcentaje ?? null
-          if (valor !== null && crudo[metas.id] !== String(valor)) {
+          if (valor !== null && !modificados.has(metas.id) && crudo[metas.id] !== String(valor)) {
             crudo[metas.id] = String(valor)
             if (estado.cierre?.estado === 'ABIERTO') {
               aEscribirExternos.push(guardarValor(estado.cierre.id, metas.id, valor).catch(() => undefined))
@@ -2044,9 +2054,6 @@ export function CierresPage() {
       setValoresGuardados({ ...crudo })
       setModificando(false)
       setComentario('')
-      // LAS MODIFICACIONES REGISTRADAS: lo que lleva el papel al imprimir.
-      // Si no se pueden leer, el corte se imprime igual (sin esa línea).
-      setCambios(await listarCambiosCierre(p, d).catch(() => [] as CierreCambio[]))
 
       // LAS CAPTURAS de Diseño y publicidad: con CERO el punto pasa, así
       // que hay que saber cuántas hay AL ABRIR, no sólo al subir. Los demás
@@ -4357,19 +4364,22 @@ export function CierresPage() {
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {esAutomatico(i) ||
-                        importable ||
-                        esApi ||
-                        esFormulario ||
-                        saleDeFuenteExterna ||
-                        esDesgloseManual(i.clave) ? (
+                        {!modificando &&
+                        (esAutomatico(i) ||
+                          importable ||
+                          esApi ||
+                          esFormulario ||
+                          saleDeFuenteExterna ||
+                          esDesgloseManual(i.clave)) ? (
                           // SIN campo que tipear: el valor sale del promedio
                           // del período (automático), del resultado de la
                           // importación (CSV/Excel), de la consulta a la API,
                           // del FORMULARIO del punto, de SU FUENTE externa o
                           // —Reporte de monitores— del PROMEDIO de su lista
                           // por sucursal: es el que lee la nota y el que se
-                          // congela al cerrar.
+                          // congela al cerrar. EN MODO MODIFICAR esto se
+                          // vuelve campo: se puede pisar a mano, con el
+                          // comentario que lo justifica.
                           <span
                             className={cn(
                               'text-xs font-bold tabular-nums',
