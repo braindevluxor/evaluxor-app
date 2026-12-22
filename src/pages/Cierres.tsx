@@ -104,6 +104,7 @@ import {
   listarDepartamentosCierre,
   listarImagenesCierros,
   listarIndicadores,
+  modificarValoresCerrados,
   notaDeCierre,
   pagosPendientesDe,
   promediosDe,
@@ -145,7 +146,7 @@ import {
   DetalleRentabilidad,
   DistribucionPorComprador
 } from './CierresCompras'
-import { Badge, Button, Confirmar, EmptyState, Modal, Select, SkeletonFilas, cn } from '../components/ui'
+import { Badge, Button, Confirmar, EmptyState, Field, Modal, Select, SkeletonFilas, Textarea, cn } from '../components/ui'
 import { FormularioCierre, type CamposGrupo } from '../components/FormularioCierre'
 
 /** `2026-12-01T14:30:00+00:00` → `2026-12-01` (fecha LOCAL); vacío o inválido → hoy. */
@@ -1379,6 +1380,18 @@ export function CierresPage() {
   const [abriendo, setAbriendo] = useState(false)
   const [cerrando, setCerrando] = useState(false)
   const [confirmando, setConfirmando] = useState(false)
+  /**
+   * MODIFICAR UN CERRADO: los % se editan EN MEMORIA (el trigger no deja
+   * escribir en un cierre cerrado) y se guardan de una, con el comentario
+   * que justifica el cambio de nota. Se entra desde el menú de acciones.
+   */
+  const [modificando, setModificando] = useState(false)
+  /** Los % tal cual están GUARDADOS: contra esto se mide qué cambió. */
+  const [valoresGuardados, setValoresGuardados] = useState<Record<string, string>>({})
+  /** El comentario obligatorio que acompaña al cambio de nota. */
+  const [comentando, setComentando] = useState(false)
+  const [comentario, setComentario] = useState('')
+  const [guardandoCambio, setGuardandoCambio] = useState(false)
   const [editandoPesos, setEditandoPesos] = useState(false)
   /** Qué punto automático está DESPLEGADO mostrando su detalle por sucursal. */
   const [desplegado, setDesplegado] = useState<string | null>(null)
@@ -2022,6 +2035,11 @@ export function CierresPage() {
       }
 
       setValores(crudo)
+      // EL PUNTO DE PARTIDA de «Modificar valores»: lo que está GUARDADO,
+      // contra lo que se teclea se mide qué cambió (y se puede cancelar).
+      setValoresGuardados({ ...crudo })
+      setModificando(false)
+      setComentario('')
 
       // LAS CAPTURAS de Diseño y publicidad: con CERO el punto pasa, así
       // que hay que saber cuántas hay AL ABRIR, no sólo al subir. Los demás
@@ -2973,6 +2991,84 @@ export function CierresPage() {
     }
   }
 
+  /**
+   * LOS CAMBIOS contra lo GUARDADO: sólo éstos se mandan a la base —un %
+   * que se tecleó y se volvió a poner igual no es un cambio—. Tira si algún
+   * punto quedó sin número: en un cerrado no se puede dejar sin declarar
+   * (la RPC vuelve a cerrar con todos los indicadores cargados).
+   */
+  const cambiosPendientes = (): { indicador_id: string; porcentaje: number }[] => {
+    const cambios: { indicador_id: string; porcentaje: number }[] = []
+    for (const i of indicadores) {
+      const texto = (valores[i.id] ?? '').trim()
+      if (texto === (valoresGuardados[i.id] ?? '').trim()) continue
+      const porcentaje = leerPorcentaje(texto)
+      if (porcentaje === null) {
+        throw new Error(`«${i.nombre}» quedó sin %: un cierre cerrado no admite puntos sin declarar.`)
+      }
+      cambios.push({ indicador_id: i.id, porcentaje })
+    }
+    return cambios
+  }
+
+  /** Pide el COMENTARIO (obligatorio) antes de tocar un cerrado. */
+  const pedirModificacion = () => {
+    let cambios: { indicador_id: string; porcentaje: number }[] = []
+    try {
+      cambios = cambiosPendientes()
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pueden preparar los cambios.', 'aviso')
+      return
+    }
+    if (cambios.length === 0) {
+      avisar('No cambiaste ningún % declarado.', 'aviso')
+      return
+    }
+    setComentario('')
+    setComentando(true)
+  }
+
+  /**
+   * MANDA LOS CAMBIOS con su comentario: la RPC recalcula la nota con la
+   * MISMA cuenta que al cerrar, la vuelve a aplicar a los pagos pendientes
+   * y deja todo anotado en `cierre_cambio`.
+   */
+  const modificar = async () => {
+    if (!cierre || guardandoCambio) return
+    const motivo = comentario.trim()
+    if (motivo.length < 10) {
+      avisar('Dejá un comentario de al menos 10 caracteres explicando por qué cambia la nota.', 'aviso')
+      return
+    }
+    let cambios: { indicador_id: string; porcentaje: number }[] = []
+    try {
+      cambios = cambiosPendientes()
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pueden preparar los cambios.', 'aviso')
+      return
+    }
+    if (cambios.length === 0) {
+      setComentando(false)
+      return
+    }
+    setGuardandoCambio(true)
+    try {
+      const r = await modificarValoresCerrados(periodo, departamento, motivo, cambios)
+      setComentando(false)
+      setModificando(false)
+      await cargar(periodo, departamento)
+      avisar(
+        `Nota modificada: ${r.nota_anterior} → ${r.nota_nueva}. Se aplicó a ${r.pagos} pago${
+          r.pagos === 1 ? '' : 's'
+        } pendiente${r.pagos === 1 ? '' : 's'}.`
+      )
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudieron modificar los valores.', 'error')
+    } finally {
+      setGuardandoCambio(false)
+    }
+  }
+
   /** Peso y objetivo de un punto: sólo el Líder, y sólo mientras edita. */
   const guardarPeso = async (
     indicador: CierreIndicador,
@@ -3360,6 +3456,21 @@ export function CierresPage() {
                       </button>
                     </>
                   ) : null}
+                  {/* MODIFICAR UN CERRADO: entra desde acá; mientras se
+                      modifica, el candado vive en la barra de arriba. */}
+                  {cierre && cerrado && puedeCerrar && !modificando ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccionesAbiertas(false)
+                        setModificando(true)
+                      }}
+                      title="Cambiar el % declarado de un punto: pide un comentario obligatorio y recalcula la nota"
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Pencil className="h-4 w-4 shrink-0 text-slate-400" /> Modificar valores declarados
+                    </button>
+                  ) : null}
                   {!cierre && puedeCerrar ? (
                     <button
                       type="button"
@@ -3486,6 +3597,35 @@ export function CierresPage() {
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
               Los pesos suman {nota.pesosTotal} y deberían sumar 100.{' '}
               {puedeEditarPesos ? 'Ajustalos con «Pesos y objetivos».' : 'Pedile al Líder que los ajuste.'}
+            </div>
+          ) : null}
+
+          {/* MODIFICANDO UN CERRADO: los % se editan en memoria y se
+              guardan de una, con el comentario obligatorio. Va ARRIBA de la
+              tabla para que no se pierda al scrollear. */}
+          {modificando ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
+              <p className="min-w-0 text-xs leading-relaxed text-amber-900">
+                <b>Modificando un cierre cerrado.</b> Cambiá el % de los puntos que haga falta —se guardan en memoria— y
+                apretá <b>Guardar cambios</b>: ahí se pide el comentario que justifica el cambio de nota. La nota se
+                recalcula con la misma cuenta de siempre y se vuelve a aplicar a los pagos <b>pendientes</b>.
+              </p>
+              <div className="flex shrink-0 gap-2">
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setModificando(false)
+                    setValores({ ...valoresGuardados })
+                    setComentario('')
+                  }}
+                  disabled={guardandoCambio}
+                >
+                  Cancelar
+                </Button>
+                <Button onClick={pedirModificacion} disabled={guardandoCambio}>
+                  Guardar cambios
+                </Button>
+              </div>
             </div>
           ) : null}
 
@@ -4239,7 +4379,7 @@ export function CierresPage() {
                           >
                             {crudo || '—'}
                           </span>
-                        ) : cerrado ? (
+                        ) : cerrado && !modificando ? (
                           <span className="font-bold tabular-nums text-slate-800">{crudo || '—'}</span>
                         ) : (
                           <input
@@ -4255,7 +4395,12 @@ export function CierresPage() {
                               const texto = e.target.value
                               setValores((v) => ({ ...v, [i.id]: texto }))
                             }}
-                            onBlur={(e) => void declarar(i, e.target.value)}
+                            onBlur={(e) => {
+                              // En modo MODIFICAR el % vive sólo en MEMORIA:
+                              // se manda de una con el comentario, porque el
+                              // trigger no deja escribir en un cerrado.
+                              if (!modificando) void declarar(i, e.target.value)
+                            }}
                             disabled={!puedeCerrar}
                             className="w-24 rounded-lg border border-slate-200 px-2 py-1 text-right text-xs font-bold tabular-nums focus:border-primary focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
                           />
@@ -5266,6 +5411,44 @@ export function CierresPage() {
         onConfirm={() => void cerrar()}
         onCancel={() => setConfirmando(false)}
       />
+
+      {/* EL COMENTARIO OBLIGATORIO: sin el por qué, un cerrado no se toca
+          (lo mismo que exige la base, con el mismo mínimo de 10). */}
+      <Modal
+        open={comentando}
+        onClose={() => setComentando(false)}
+        title="Por qué cambia la nota"
+        footer={
+          <div className="flex items-center justify-between gap-2">
+            <Button variant="ghost" onClick={() => setComentando(false)} disabled={guardandoCambio}>
+              Cancelar
+            </Button>
+            <Button onClick={() => void modificar()} disabled={guardandoCambio || comentario.trim().length < 10}>
+              {guardandoCambio ? 'Guardando…' : 'Guardar y recalcular'}
+            </Button>
+          </div>
+        }
+      >
+        <p className="text-xs leading-relaxed text-slate-600">
+          Estás cambiando el % declarado del cierre de <b>{departamento}</b> en {etiquetaPeriodo(periodo)}. La nota se
+          recalcula con la misma cuenta de siempre y se vuelve a aplicar a los pagos <b>pendientes</b> (los que ya se
+          pagaron no se tocan). El comentario queda anotado en la historia del cierre, con los valores de antes y después.
+        </p>
+        <Field
+          label="Comentario (obligatorio)"
+          hint="Mínimo 10 caracteres: el por qué de la modificación. Ej.: «Se corrigió la conciliación de botes: faltaba una sucursal en el archivo»."
+          className="mt-4"
+        >
+          <Textarea
+            value={comentario}
+            onChange={(e) => setComentario(e.target.value)}
+            rows={3}
+            placeholder="Por qué cambia la nota…"
+            aria-label="Comentario de la modificación"
+            className="w-full resize-none text-xs"
+          />
+        </Field>
+      </Modal>
     </div>
   )
 }

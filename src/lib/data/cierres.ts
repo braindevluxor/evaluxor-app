@@ -633,6 +633,38 @@ export async function cerrarCierre(
   return { nota: Number(r.nota ?? 0), pagos: Number(r.pagos ?? 0) }
 }
 
+/**
+ * MODIFICAR LOS % DECLARADOS de un cierre CERRADO.
+ *
+ * Es la ÚNICA puerta para tocar un cerrado, y viene con dos condiciones:
+ * el COMENTARIO es obligatorio (mínimo 10 caracteres: el por qué cambia la
+ * nota) y todo se hace de una — la RPC recalcula la nota con la MISMA
+ * cuenta que al cerrar, la vuelve a aplicar a los pagos PENDIENTES y deja
+ * la movida anotada en `cierre_cambio` (antes/después, quién y cuándo).
+ *
+ * Devuelve la nota vieja, la nueva y a cuántos pagos se aplicó.
+ */
+export async function modificarValoresCerrados(
+  periodo: string,
+  departamento: string,
+  comentario: string,
+  valores: { indicador_id: string; porcentaje: number }[]
+): Promise<{ nota_anterior: number; nota_nueva: number; pagos: number }> {
+  const { data, error } = await supabase.rpc('cierre_modificar_valores', {
+    p_periodo: periodo,
+    p_departamento: departamento,
+    p_comentario: comentario,
+    p_valores: valores
+  })
+  if (error) throw new Error(mensajeDeError(error.message))
+  const r = (data ?? {}) as { nota_anterior?: number; nota_nueva?: number; pagos?: number }
+  return {
+    nota_anterior: Number(r.nota_anterior ?? 0),
+    nota_nueva: Number(r.nota_nueva ?? 0),
+    pagos: Number(r.pagos ?? 0)
+  }
+}
+
 /** El mensaje de la base, sin el prefijo técnico que a veces trae PostgREST. */
 function mensajeDeError(mensaje: string): string {
   const limpio = mensaje.replace(/^[^\s]+\([^)]*\):\s*/, '').trim()

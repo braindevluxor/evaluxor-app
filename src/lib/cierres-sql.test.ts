@@ -453,6 +453,102 @@ describe('cierres-indicadores.sql · el cierre', () => {
       ).rejects.toThrow(/permission denied/i)
     })
   })
+
+  it('MODIFICAR un cerrado pide el comentario, recalcula la nota y deja historia', async () => {
+    const idDe = async (clave: string): Promise<string> => {
+      const r = await db.query<{ id: string }>(
+        `select id from public.cierre_indicador where departamento = '${DEPTO}' and clave = '${clave}'`
+      )
+      return r.rows[0].id
+    }
+    const devoluciones = await idDe('devoluciones_25_dias')
+    const cambios = JSON.stringify([{ indicador_id: devoluciones, porcentaje: 100 }])
+    const motivo = 'Se corrigió el punto de devoluciones: el archivo venía incompleto.'
+
+    await conRol(EVALUADOR, async () => {
+      // SIN COMENTARIO (o con uno corto) no se toca nada.
+      await expect(
+        db.query(`select public.cierre_modificar_valores($1, $2, 'corto', $3)`, [PERIODO, DEPTO, cambios])
+      ).rejects.toThrow(/comentario/i)
+
+      const r = await db.query<{ r: { nota_anterior: number; nota_nueva: number; pagos: number } }>(
+        `select public.cierre_modificar_valores($1, $2, $3, $4) as r`,
+        [PERIODO, DEPTO, motivo, cambios]
+      )
+      // La nota era 60 (tres puntos aprobados); devoluciones_25_dias pasa
+      // de 50 a 100 —llega a su objetivo de 95— y suma su peso de 15.
+      expect(r.rows[0].r).toMatchObject({ nota_anterior: 60, nota_nueva: 75, pagos: 3 })
+    })
+
+    // Los PAGOS PENDIENTES reciben la nota nueva con la MISMA regla de la
+    // nota mínima que al cerrar (el de umbral 70 ya no queda en cero).
+    const pagos = await db.query<{ nota: string; monto: string }>(
+      `select nota::text as nota, monto::text as monto from public.bonos_pago
+        where periodo = '${PERIODO}' and departamento = '${DEPTO}' order by monto_base`
+    )
+    expect(pagos.rows.map((p) => ({ nota: Number(p.nota), monto: Number(p.monto) }))).toEqual([
+      { nota: 75, monto: 375 },
+      { nota: 75, monto: 600 },
+      { nota: 75, monto: 750 }
+    ])
+
+    // QUEDA LA HISTORIA: qué punto, de cuánto a cuánto, quién y por qué.
+    const historial = await db.query<{
+      comentario: string
+      nota_anterior: string
+      nota_nueva: string
+      valores: { indicador_id: string; antes: number; despues: number }[]
+      por: string
+    }>(
+      `select comentario, nota_anterior::text as nota_anterior, nota_nueva::text as nota_nueva,
+              valores, modificado_por::text as por
+         from public.cierre_cambio where cierre_id =
+           (select id from public.cierre where periodo = '${PERIODO}' and departamento = '${DEPTO}')`
+    )
+    expect(historial.rows).toHaveLength(1)
+    expect(historial.rows[0].comentario).toContain('devoluciones')
+    expect(Number(historial.rows[0].nota_anterior)).toBe(60)
+    expect(Number(historial.rows[0].nota_nueva)).toBe(75)
+    expect(historial.rows[0].por).toBe(EVALUADOR)
+    expect(historial.rows[0].valores).toEqual([{ indicador_id: devoluciones, antes: 50, despues: 100 }])
+
+    // La cerradura SIGUE vigente: la GUC que abre el trigger vive sólo en
+    // la transacción de la RPC, no se queda en la sesión.
+    await conRol(EVALUADOR, async () => {
+      await expect(
+        db.query(`update public.cierre set nota = 100 where periodo = '${PERIODO}'`)
+      ).rejects.toThrow(/cerrado/i)
+
+      // Y un cierre ABIERTO no pasa por acá: ése se edita directo.
+      await expect(
+        db.query(`select public.cierre_modificar_valores($1, $2, $3, $4)`, [
+          '2026-12',
+          DEPTO,
+          'Un comentario largo suficiente para pasar la guarda.',
+          cambios
+        ])
+      ).rejects.toThrow(/no está cerrado/i)
+    })
+  })
+
+  it('modificar un cerrado es de Líder y Evaluador: el Gerente TH y el anónimo no', async () => {
+    const ind = await db.query<{ id: string }>(
+      `select id from public.cierre_indicador where departamento = '${DEPTO}' limit 1`
+    )
+    const cuerpo = JSON.stringify([{ indicador_id: ind.rows[0].id, porcentaje: 99 }])
+    const motivo = 'Un comentario largo suficiente para pasar la guarda.'
+
+    await conRol(GERENTE_TH, async () => {
+      await expect(
+        db.query(`select public.cierre_modificar_valores($1, $2, $3, $4)`, [PERIODO, DEPTO, motivo, cuerpo])
+      ).rejects.toThrow(/permiso/i)
+    })
+    await conAnon(async () => {
+      await expect(
+        db.query(`select public.cierre_modificar_valores($1, $2, $3, $4)`, [PERIODO, DEPTO, motivo, cuerpo])
+      ).rejects.toThrow(/permission denied/i)
+    })
+  })
 })
 
 describe('cierres-indicadores.sql · los promedios', () => {

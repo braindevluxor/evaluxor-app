@@ -1121,3 +1121,36 @@ describe('cierre de Compras · la cara POR COMPRADOR', () => {
     expect(pagina).toContain('p.departamentos ?? []')
   })
 })
+
+describe('cierres · modificar un CERRADO, con el por qué escrito', () => {
+  it('la pantalla ofrece la modificación y exige el comentario', () => {
+    // Se entra desde el menú de acciones, sólo con el cierre cerrado.
+    expect(pagina).toContain('Modificar valores declarados')
+    expect(pagina).toContain('setModificando(true)')
+    expect(pagina).toContain('cierre && cerrado && puedeCerrar && !modificando')
+
+    // Mientras se modifica, los % se editan EN MEMORIA: el blur no escribe
+    // (el trigger no lo deja) y el punto de partida es lo GUARDADO.
+    expect(pagina).toContain('cerrado && !modificando')
+    expect(pagina).toContain('if (!modificando) void declarar')
+    expect(pagina).toContain('setValoresGuardados({ ...crudo })')
+
+    // El COMENTARIO es obligatorio, con el MISMO mínimo que la base.
+    expect(pagina).toContain('Por qué cambia la nota')
+    expect(pagina).toContain('comentario.trim().length < 10')
+    expect(pagina).toContain('modificarValoresCerrados')
+    expect(datos).toContain("rpc('cierre_modificar_valores'")
+  })
+
+  it('la base exige el comentario, recalcula la nota y deja la movida anotada', () => {
+    expect(sql).toContain('create or replace function public.cierre_modificar_valores(')
+    // Sin comentario de 10 caracteres no pasa ni el trigger.
+    expect(sql).toContain('length(trim(comentario)) >= 10')
+    expect(sql).toContain("current_setting('app.cierre_modificacion', true)")
+    // La nota se recalcula con la MISMA cuenta que al cerrar, y la historia
+    // guarda qué punto cambió y de cuánto a cuánto.
+    expect(sql).toContain('v_resultado := public.cerrar_indicadores(p_periodo, p_departamento);')
+    expect(sql).toContain('create table if not exists public.cierre_cambio')
+    expect(sql).toContain("'antes', v_antes")
+  })
+})

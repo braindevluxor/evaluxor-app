@@ -6049,11 +6049,19 @@ create policy cierre_valor_gestion on public.cierre_valor
 -- quien protege el respaldo es ESTE trigger: cualquier insert, update o
 -- delete sobre una cabecera CERRADA o sobre sus valores se rechaza.
 -- (`security definer` para leer `cierre` sin que sus políticas se interpongan.)
+--
+-- LA ÚNICA VACÍA: la RPC `cierre_modificar_valores` deja el MOTIVO de la
+-- modificación en una GUC de la transacción (`app.cierre_modificacion`).
+-- Con un comentario de 10 caracteres o más adentro, el trigger deja pasar
+-- los cambios — que además quedan auditados en `cierre_cambio`. Esa GUC no
+-- la puede setear un cliente: sólo se escribe desde la función, y sin ella
+-- el cerrado sigue cerrado.
 create or replace function public.cierre_cerrado()
 returns trigger language plpgsql security definer set search_path = public as $$
 declare
   v_id uuid;
   v_estado text;
+  v_motivo text;
 begin
   if TG_TABLE_NAME = 'cierre' then
     v_id := coalesce(new.id, old.id);
@@ -6061,7 +6069,8 @@ begin
     v_id := coalesce(new.cierre_id, old.cierre_id);
   end if;
   select estado into v_estado from public.cierre where id = v_id;
-  if v_estado = 'CERRADO' then
+  v_motivo := nullif(btrim(coalesce(current_setting('app.cierre_modificacion', true), '')), '');
+  if v_estado = 'CERRADO' and (v_motivo is null or length(v_motivo) < 10) then
     raise exception 'Ese cierre está cerrado: sus valores no se pueden modificar.';
   end if;
   return coalesce(new, old);
@@ -6193,6 +6202,160 @@ $$;
 
 revoke execute on function public.cierre_pagos_pendientes(text, text) from public, anon;
 grant  execute on function public.cierre_pagos_pendientes(text, text) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- MODIFICAR UN CIERRE CERRADO — CON EL POR QUÉ ESCRITO
+--
+-- Cerrar es plata: la nota se escribe en los pagos. Por eso un cerrado no
+-- se toca… salvo por ESTA vía, que exige el MOTIVO y deja constancia:
+--
+--   · el COMENTARIO es obligatorio (mínimo 10 caracteres);
+--   · los % nuevos entran de una, para un cierre que YA está cerrado;
+--   · la nota se recalcula con la MISMA cuenta que al cerrar —se reabre en
+--     la transacción y se vuelve a llamar a `cerrar_indicadores`— y se
+--     vuelve a aplicar a los pagos PENDIENTES (los ya pagados no se tocan);
+--   · todo queda anotado en `cierre_cambio`: quién, cuándo, qué punto, de
+--     cuánto a cuánto y con qué comentario.
+--
+-- Todo en UNA transacción: o se modifica con su comentario, su nota y su
+-- auditoría, o no se modifica nada.
+-- ---------------------------------------------------------------------------
+create table if not exists public.cierre_cambio (
+  id uuid primary key default gen_random_uuid(),
+  cierre_id uuid not null references public.cierre (id) on delete cascade,
+  -- EL POR QUÉ: sin esto no pasa el trigger ni entra la fila.
+  comentario text not null check (length(trim(comentario)) >= 10),
+  nota_anterior numeric(5,2),
+  nota_nueva numeric(5,2),
+  -- [{indicador_id, antes, despues}]: qué punto cambió y de cuánto a cuánto.
+  valores jsonb not null default '[]'::jsonb,
+  modificado_por uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_cierre_cambio_cierre on public.cierre_cambio (cierre_id, created_at);
+
+-- Misma cerradura de siempre: `anon` ni la lee, y `authenticated` SÓLO lee
+-- — la fila la escribe la RPC (security definer) y nadie más.
+revoke all on public.cierre_cambio from anon;
+grant select on public.cierre_cambio to authenticated;
+
+alter table public.cierre_cambio enable row level security;
+
+drop policy if exists cierre_cambio_select on public.cierre_cambio;
+create policy cierre_cambio_select on public.cierre_cambio
+  for select to authenticated
+  using (public.es_lider() or public.es_evaluador());
+
+create or replace function public.cierre_modificar_valores(
+  p_periodo text,
+  p_departamento text,
+  p_comentario text,
+  p_valores jsonb
+) returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_cierre_id uuid;
+  v_comentario text;
+  v_nota_anterior numeric;
+  v_resultado jsonb;
+  v_antes numeric;
+  v_cambios jsonb := '[]'::jsonb;
+  v_reg jsonb;
+begin
+  if not (public.es_lider() or public.es_evaluador()) then
+    raise exception 'No tenés permiso para modificar un cierre.';
+  end if;
+
+  -- EL COMENTARIO: lo que justifica que la nota cambie. Sin eso no se toca
+  -- nada — el mismo mínimo que pide el trigger.
+  v_comentario := btrim(coalesce(p_comentario, ''));
+  if length(v_comentario) < 10 then
+    raise exception 'Dejá un comentario de al menos 10 caracteres explicando por qué cambia la nota.';
+  end if;
+
+  if p_valores is null or jsonb_typeof(p_valores) <> 'array' or jsonb_array_length(p_valores) = 0 then
+    raise exception 'No hay ningún %% para modificar.';
+  end if;
+
+  select c.id, c.nota into v_cierre_id, v_nota_anterior
+    from public.cierre c
+   where c.periodo = p_periodo and c.departamento = p_departamento;
+  if v_cierre_id is null then
+    raise exception 'No existe el cierre de ese período para ese departamento.';
+  end if;
+  if not exists (select 1 from public.cierre c where c.id = v_cierre_id and c.estado = 'CERRADO') then
+    raise exception 'Ese cierre no está cerrado: los %% se editan directo en la pantalla.';
+  end if;
+
+  -- EL PERMISO DEL TRIGGER: el motivo viaja en una GUC de la transacción y
+  -- la mira `cierre_cerrado` para dejar pasar SÓLO esto. No se queda en la
+  -- sesión: al terminar la transacción, el cerrado sigue cerrado.
+  perform set_config('app.cierre_modificacion', v_comentario, true);
+
+  for v_reg in select * from jsonb_array_elements(p_valores) loop
+    if coalesce(v_reg->>'indicador_id', '') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+      raise exception 'La modificación viene con un indicador inválido.';
+    end if;
+    if coalesce(v_reg->>'porcentaje', '') !~ '^[0-9]{1,3}(\.[0-9]{1,2})?$'
+       or (v_reg->>'porcentaje')::numeric > 100 then
+      raise exception 'El %% declarado tiene que estar entre 0 y 100.';
+    end if;
+    if not exists (
+      select 1 from public.cierre_indicador i
+       where i.id = (v_reg->>'indicador_id')::uuid
+         and i.departamento = p_departamento
+         and i.activo
+    ) then
+      raise exception 'Hay un indicador que no corresponde a ese departamento.';
+    end if;
+
+    select v.porcentaje into v_antes
+      from public.cierre_valor v
+     where v.cierre_id = v_cierre_id and v.indicador_id = (v_reg->>'indicador_id')::uuid;
+
+    insert into public.cierre_valor (cierre_id, indicador_id, porcentaje, updated_at)
+    values (v_cierre_id, (v_reg->>'indicador_id')::uuid, (v_reg->>'porcentaje')::numeric, now())
+    on conflict (cierre_id, indicador_id)
+      do update set porcentaje = excluded.porcentaje, updated_at = now();
+
+    v_cambios := v_cambios || jsonb_build_array(jsonb_build_object(
+      'indicador_id', v_reg->>'indicador_id',
+      'antes', v_antes,
+      'despues', (v_reg->>'porcentaje')::numeric
+    ));
+  end loop;
+
+  -- Sin pagos PENDIENTES la nota no tendría dónde aplicarse: mejor cortar
+  -- acá (con el cierre todavía intacto) que cerrar una nota que nadie lee.
+  if not exists (
+    select 1 from public.bonos_pago b
+     where b.periodo = p_periodo and b.departamento = p_departamento and b.estado = 'PENDIENTE'
+  ) then
+    raise exception 'No hay pagos de bono pendientes para ese período y departamento: la nota no se podría aplicar.';
+  end if;
+
+  -- SE REABRE para recalcular con la MISMA cuenta que al cerrar, y la RPC
+  -- cierra de nuevo aplicando la nota nueva a los pagos pendientes.
+  update public.cierre
+     set estado = 'ABIERTO', nota = null, updated_at = now()
+   where id = v_cierre_id;
+
+  v_resultado := public.cerrar_indicadores(p_periodo, p_departamento);
+
+  insert into public.cierre_cambio
+    (cierre_id, comentario, nota_anterior, nota_nueva, valores, modificado_por)
+  values
+    (v_cierre_id, v_comentario, v_nota_anterior, (v_resultado->>'nota')::numeric, v_cambios, auth.uid());
+
+  return jsonb_build_object(
+    'nota_anterior', v_nota_anterior,
+    'nota_nueva', (v_resultado->>'nota')::numeric,
+    'pagos', (v_resultado->>'pagos')::int
+  );
+end $$;
+
+revoke execute on function public.cierre_modificar_valores(text, text, text, jsonb) from public, anon;
+grant  execute on function public.cierre_modificar_valores(text, text, text, jsonb) to authenticated;
 
 -- LOS SEIS DE INVENTARIO, precargados. Los pesos suman 100 y los objetivos
 -- son un PARTIDA DE EJEMPLO: el Líder los ajusta desde la pantalla de Cierres
