@@ -4,6 +4,7 @@ import {
   alcanzaElPunto,
   leerPorcentaje,
   sinObjetivo,
+  type CierreCambio,
   type CierreIndicador,
   type NotaCierre
 } from '../data/cierres'
@@ -59,6 +60,12 @@ export interface CierreKpiDatos {
   indicadores: readonly CierreIndicador[]
   /** El % de cada punto, como lo guarda la pantalla (texto crudo). */
   valores: Record<string, string>
+  /**
+   * Las MODIFICACIONES registradas (opcional): el por qué de cada cambio,
+   * con su fecha y su nota. Va AL PAPEL para que un corte cerrado no
+   * cambie en silencio.
+   */
+  cambios?: readonly CierreCambio[]
   /**
    * LA SEGUNDA CARA (opcional): la tabla POR SUCURSAL (Red) o POR
    * COMPRADOR (Compras) — se pinta en horizontal después del consolidado.
@@ -349,6 +356,22 @@ export function buildCierreKpi(datos: CierreKpiDatos): jsPDF {
     geo,
     { size: 9, gap: 8, color: GRIS }
   )
+
+  /* --- LAS MODIFICACIONES: el por qué de cada cambio. Van ANTES del
+       resumen: es lo primero que hay que leer en un corte que no quedó
+       como cerró. Sin `→` (jsPDF no lo escribe con WinAnsi). --- */
+  for (const c of datos.cambios ?? []) {
+    const nota =
+      c.nota_anterior !== null && c.nota_nueva !== null
+        ? ` (nota ${numero(c.nota_anterior)} a ${numero(c.nota_nueva)})`
+        : ''
+    geo.y = pintarTextoLinea(
+      pdf,
+      `Modificado el ${fechaCorta(c.created_at)}: ${c.comentario.trim()}${nota}.`,
+      geo,
+      { size: 9, gap: 6 }
+    )
+  }
 
   /* --- El resumen: la nota y cómo está compuesta --- */
   geo.y = pintarTituloSeccion(pdf, 'Resumen', geo)

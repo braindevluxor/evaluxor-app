@@ -100,6 +100,7 @@ import {
   guardarValor,
   leerCsvCierros,
   leerPorcentaje,
+  listarCambiosCierre,
   listarCierre,
   listarDepartamentosCierre,
   listarImagenesCierros,
@@ -115,6 +116,7 @@ import {
   verImagenCierros,
   valorDeOtroCierre,
   type Cierre,
+  type CierreCambio,
   type CierreIndicador,
   type PromedioAutomatico
 } from '../lib/data/cierres'
@@ -1388,6 +1390,8 @@ export function CierresPage() {
   const [modificando, setModificando] = useState(false)
   /** Los % tal cual están GUARDADOS: contra esto se mide qué cambió. */
   const [valoresGuardados, setValoresGuardados] = useState<Record<string, string>>({})
+  /** Las MODIFICACIONES registradas de este cierre: lo que lleva el papel. */
+  const [cambios, setCambios] = useState<CierreCambio[]>([])
   /** El comentario obligatorio que acompaña al cambio de nota. */
   const [comentando, setComentando] = useState(false)
   const [comentario, setComentario] = useState('')
@@ -2040,6 +2044,9 @@ export function CierresPage() {
       setValoresGuardados({ ...crudo })
       setModificando(false)
       setComentario('')
+      // LAS MODIFICACIONES REGISTRADAS: lo que lleva el papel al imprimir.
+      // Si no se pueden leer, el corte se imprime igual (sin esa línea).
+      setCambios(await listarCambiosCierre(p, d).catch(() => [] as CierreCambio[]))
 
       // LAS CAPTURAS de Diseño y publicidad: con CERO el punto pasa, así
       // que hay que saber cuántas hay AL ABRIR, no sólo al subir. Los demás
@@ -2310,6 +2317,7 @@ export function CierresPage() {
         cerradoEn: cierre.cerrado_en,
         indicadores,
         valores,
+        cambios,
         ...(conDesglose ? { porSucursal: matriz, puntosPorSucursal } : {}),
         ...(conComprador ? { porComprador } : {}),
         ...(conciliacion ? { conciliacion } : {})
@@ -3058,9 +3066,13 @@ export function CierresPage() {
       setModificando(false)
       await cargar(periodo, departamento)
       avisar(
-        `Nota modificada: ${r.nota_anterior} → ${r.nota_nueva}. Se aplicó a ${r.pagos} pago${
-          r.pagos === 1 ? '' : 's'
-        } pendiente${r.pagos === 1 ? '' : 's'}.`
+        // En un ABIERTO todavía no hay nota que aplicar: los % quedaron
+        // guardados con su comentario y la nota la congela el cierre.
+        r.nota_nueva === null
+          ? 'Valores modificados con el comentario anotado: la nota se recalcula al cerrar.'
+          : `Nota modificada: ${r.nota_anterior} → ${r.nota_nueva}. Se aplicó a ${r.pagos} pago${
+              r.pagos === 1 ? '' : 's'
+            } pendiente${r.pagos === 1 ? '' : 's'}.`
       )
     } catch (e) {
       avisar(e instanceof Error ? e.message : 'No se pudieron modificar los valores.', 'error')
@@ -3456,6 +3468,22 @@ export function CierresPage() {
                       </button>
                     </>
                   ) : null}
+                  {/* MODIFICAR LOS VALORES: con el cierre ABIERTO o
+                      CERRADO —siempre con su comentario—, porque el papel
+                      tiene que salir con lo que se modificó. */}
+                  {cierre && puedeCerrar && !modificando ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccionesAbiertas(false)
+                        setModificando(true)
+                      }}
+                      title="Cambiar el % declarado de un punto: pide un comentario obligatorio y recalcula la nota"
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Pencil className="h-4 w-4 shrink-0 text-slate-400" /> Modificar valores declarados
+                    </button>
+                  ) : null}
                   {!cierre && puedeCerrar ? (
                     <button
                       type="button"
@@ -3575,23 +3603,6 @@ export function CierresPage() {
               </p>
               <p className="text-[11px] text-slate-500">pendientes en {etiquetaPeriodo(periodo)}</p>
             </div>
-
-            {/* MODIFICAR UN CERRADO: A LA VISTA y pegado a la nota (que es
-                lo que cambia). Antes estaba adentro del desplegable
-                «Acciones» y no lo veía nadie. Mientras se modifica, el
-                candado vive en la barra que aparece sobre la tabla. */}
-            {cierre && cerrado && puedeCerrar && !modificando ? (
-              <div className="col-span-2 lg:col-span-1">
-                <Button
-                  variant="secondary"
-                  onClick={() => setModificando(true)}
-                  className="w-full"
-                  title="Cambiar el % declarado de un punto: pide un comentario obligatorio y recalcula la nota"
-                >
-                  <Pencil className="h-3.5 w-3.5" /> Modificar valores declarados
-                </Button>
-              </div>
-            ) : null}
           </div>
 
           {/* Los pesos tienen que sumar 100: si no, la nota no significa nada. */}
@@ -3608,9 +3619,12 @@ export function CierresPage() {
           {modificando ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
               <p className="min-w-0 text-xs leading-relaxed text-amber-900">
-                <b>Modificando un cierre cerrado.</b> Cambiá el % de los puntos que haga falta —se guardan en memoria— y
-                apretá <b>Guardar cambios</b>: ahí se pide el comentario que justifica el cambio de nota. La nota se
-                recalcula con la misma cuenta de siempre y se vuelve a aplicar a los pagos <b>pendientes</b>.
+                <b>{cerrado ? 'Modificando un cierre cerrado.' : 'Modificando los valores declarados.'}</b> Cambiá el %
+                de los puntos que haga falta —se guardan en memoria— y apretá <b>Guardar cambios</b>: ahí se pide el
+                comentario que justifica el cambio.{' '}
+                {cerrado
+                  ? 'La nota se recalcula con la misma cuenta de siempre y se vuelve a aplicar a los pagos pendientes.'
+                  : 'Con el cierre abierto la nota sigue en vivo y se congela recién al cerrar.'}
               </p>
               <div className="flex shrink-0 gap-2">
                 <Button

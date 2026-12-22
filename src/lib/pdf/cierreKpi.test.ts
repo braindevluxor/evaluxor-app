@@ -286,6 +286,30 @@ describe('buildCierreKpi · el papel', () => {
     expect(t).not.toContain('borrador')
   })
 
+  it('las MODIFICACIONES van al papel, antes del resumen', () => {
+    const t = texto(
+      buildCierreKpi(
+        datos({
+          cambios: [
+            {
+              comentario: 'Correccion de devoluciones',
+              nota_anterior: 60,
+              nota_nueva: 75,
+              valores: [],
+              created_at: '2026-12-22T10:00:00'
+            }
+          ]
+        })
+      )
+    )
+    // La fecha, el por qué y la nota salen ANTES del resumen: es lo
+    // primero que hay que leer en un corte que no quedó como cerró. La
+    // línea es corta a propósito (jsPDF parte los renglones largos).
+    expect(t).toContain('Modificado el 22/12/2026: Correccion de devoluciones (nota 60 a 75).')
+    // Sin modificaciones registradas, no aparece.
+    expect(texto(buildCierreKpi(datos()))).not.toContain('Modificado el')
+  })
+
   it('una nota que no suma 100 se avisa en el papel', () => {
     const roto = [CONCILIACION, SALDOS]
     const t = texto(

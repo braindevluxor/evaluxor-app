@@ -649,7 +649,7 @@ export async function modificarValoresCerrados(
   departamento: string,
   comentario: string,
   valores: { indicador_id: string; porcentaje: number }[]
-): Promise<{ nota_anterior: number; nota_nueva: number; pagos: number }> {
+): Promise<{ nota_anterior: number | null; nota_nueva: number | null; pagos: number; estado: string }> {
   const { data, error } = await supabase.rpc('cierre_modificar_valores', {
     p_periodo: periodo,
     p_departamento: departamento,
@@ -657,12 +657,52 @@ export async function modificarValoresCerrados(
     p_valores: valores
   })
   if (error) throw new Error(mensajeDeError(error.message))
-  const r = (data ?? {}) as { nota_anterior?: number; nota_nueva?: number; pagos?: number }
-  return {
-    nota_anterior: Number(r.nota_anterior ?? 0),
-    nota_nueva: Number(r.nota_nueva ?? 0),
-    pagos: Number(r.pagos ?? 0)
+  const r = (data ?? {}) as {
+    nota_anterior?: number | null
+    nota_nueva?: number | null
+    pagos?: number
+    estado?: string
   }
+  return {
+    // En un cierre ABIERTO las dos notas vienen en null: todavía no hay
+    // nota aplicada (la calcula la pantalla y se congela al cerrar).
+    nota_anterior: r.nota_anterior == null ? null : Number(r.nota_anterior),
+    nota_nueva: r.nota_nueva == null ? null : Number(r.nota_nueva),
+    pagos: Number(r.pagos ?? 0),
+    estado: String(r.estado ?? '')
+  }
+}
+
+/** Lo que trae una MODIFICACIÓN registrada: el por qué y los números. */
+export interface CierreCambio {
+  comentario: string
+  nota_anterior: number | null
+  nota_nueva: number | null
+  /** `[{indicador_id, antes, despues}]`: qué punto y de cuánto a cuánto. */
+  valores: { indicador_id: string; antes: number | null; despues: number }[]
+  created_at: string
+}
+
+/**
+ * Las MODIFICACIONES de un cierre, de la más reciente a la más vieja.
+ * Es lo que lleva el papel al imprimir: el corte cerrado no cambia en
+ * silencio.
+ */
+export async function listarCambiosCierre(
+  periodo: string,
+  departamento: string
+): Promise<CierreCambio[]> {
+  const { data, error } = await supabase
+    .from('cierre')
+    .select(
+      'cambios:cierre_cambio(comentario, nota_anterior, nota_nueva, valores, created_at)'
+    )
+    .eq('periodo', periodo)
+    .eq('departamento', departamento)
+    .maybeSingle()
+  if (error) throw error
+  const fila = data as { cambios: CierreCambio[] | null } | null
+  return (fila?.cambios ?? []).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
 }
 
 /** El mensaje de la base, sin el prefijo técnico que a veces trae PostgREST. */

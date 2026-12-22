@@ -6255,8 +6255,11 @@ create or replace function public.cierre_modificar_valores(
 ) returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   v_cierre_id uuid;
+  v_estado text;
   v_comentario text;
   v_nota_anterior numeric;
+  v_nota_nueva numeric;
+  v_pagos int := 0;
   v_resultado jsonb;
   v_antes numeric;
   v_cambios jsonb := '[]'::jsonb;
@@ -6267,7 +6270,8 @@ begin
   end if;
 
   -- EL COMENTARIO: lo que justifica que la nota cambie. Sin eso no se toca
-  -- nada — el mismo mínimo que pide el trigger.
+  -- nada — el mismo mínimo que pide el trigger. Vale para ABIERTO y para
+  -- CERRADO: la modificación siempre queda explicada.
   v_comentario := btrim(coalesce(p_comentario, ''));
   if length(v_comentario) < 10 then
     raise exception 'Dejá un comentario de al menos 10 caracteres explicando por qué cambia la nota.';
@@ -6277,19 +6281,17 @@ begin
     raise exception 'No hay ningún %% para modificar.';
   end if;
 
-  select c.id, c.nota into v_cierre_id, v_nota_anterior
+  select c.id, c.nota, c.estado into v_cierre_id, v_nota_anterior, v_estado
     from public.cierre c
    where c.periodo = p_periodo and c.departamento = p_departamento;
   if v_cierre_id is null then
     raise exception 'No existe el cierre de ese período para ese departamento.';
   end if;
-  if not exists (select 1 from public.cierre c where c.id = v_cierre_id and c.estado = 'CERRADO') then
-    raise exception 'Ese cierre no está cerrado: los %% se editan directo en la pantalla.';
-  end if;
 
   -- EL PERMISO DEL TRIGGER: el motivo viaja en una GUC de la transacción y
   -- la mira `cierre_cerrado` para dejar pasar SÓLO esto. No se queda en la
-  -- sesión: al terminar la transacción, el cerrado sigue cerrado.
+  -- sesión: al terminar la transacción, el cerrado sigue cerrado. (En un
+  -- ABIERTO la GUC no hace falta, pero tampoco estorba.)
   perform set_config('app.cierre_modificacion', v_comentario, true);
 
   for v_reg in select * from jsonb_array_elements(p_valores) loop
@@ -6325,32 +6327,42 @@ begin
     ));
   end loop;
 
-  -- Sin pagos PENDIENTES la nota no tendría dónde aplicarse: mejor cortar
-  -- acá (con el cierre todavía intacto) que cerrar una nota que nadie lee.
-  if not exists (
-    select 1 from public.bonos_pago b
-     where b.periodo = p_periodo and b.departamento = p_departamento and b.estado = 'PENDIENTE'
-  ) then
-    raise exception 'No hay pagos de bono pendientes para ese período y departamento: la nota no se podría aplicar.';
+  if v_estado = 'CERRADO' then
+    -- Sin pagos PENDIENTES la nota no tendría dónde aplicarse: mejor cortar
+    -- acá (con el cierre todavía intacto) que cerrar una nota que nadie lee.
+    if not exists (
+      select 1 from public.bonos_pago b
+       where b.periodo = p_periodo and b.departamento = p_departamento and b.estado = 'PENDIENTE'
+    ) then
+      raise exception 'No hay pagos de bono pendientes para ese período y departamento: la nota no se podría aplicar.';
+    end if;
+
+    -- SE REABRE para recalcular con la MISMA cuenta que al cerrar, y la
+    -- RPC cierra de nuevo aplicando la nota nueva a los pagos pendientes.
+    update public.cierre
+       set estado = 'ABIERTO', nota = null, updated_at = now()
+     where id = v_cierre_id;
+
+    v_resultado := public.cerrar_indicadores(p_periodo, p_departamento);
+    v_nota_nueva := (v_resultado->>'nota')::numeric;
+    v_pagos := (v_resultado->>'pagos')::int;
+  else
+    -- ABIERTO: los % quedan GUARDADOS y la nota sigue EN VIVO (la calcula
+    -- la pantalla con cada declaración). No se cierra nada ni se toca ningún
+    -- pago: eso recién pasa con «Cerrar y aplicar al bono».
+    v_nota_nueva := null;
   end if;
-
-  -- SE REABRE para recalcular con la MISMA cuenta que al cerrar, y la RPC
-  -- cierra de nuevo aplicando la nota nueva a los pagos pendientes.
-  update public.cierre
-     set estado = 'ABIERTO', nota = null, updated_at = now()
-   where id = v_cierre_id;
-
-  v_resultado := public.cerrar_indicadores(p_periodo, p_departamento);
 
   insert into public.cierre_cambio
     (cierre_id, comentario, nota_anterior, nota_nueva, valores, modificado_por)
   values
-    (v_cierre_id, v_comentario, v_nota_anterior, (v_resultado->>'nota')::numeric, v_cambios, auth.uid());
+    (v_cierre_id, v_comentario, v_nota_anterior, v_nota_nueva, v_cambios, auth.uid());
 
   return jsonb_build_object(
     'nota_anterior', v_nota_anterior,
-    'nota_nueva', (v_resultado->>'nota')::numeric,
-    'pagos', (v_resultado->>'pagos')::int
+    'nota_nueva', v_nota_nueva,
+    'pagos', v_pagos,
+    'estado', v_estado
   );
 end $$;
 

@@ -519,15 +519,28 @@ describe('cierres-indicadores.sql · el cierre', () => {
         db.query(`update public.cierre set nota = 100 where periodo = '${PERIODO}'`)
       ).rejects.toThrow(/cerrado/i)
 
-      // Y un cierre ABIERTO no pasa por acá: ése se edita directo.
-      await expect(
-        db.query(`select public.cierre_modificar_valores($1, $2, $3, $4)`, [
-          '2026-12',
-          DEPTO,
-          'Un comentario largo suficiente para pasar la guarda.',
-          cambios
-        ])
-      ).rejects.toThrow(/no está cerrado/i)
+      // Un cierre ABIERTO TAMBIÉN admite la modificación (con su
+      // comentario), pero no se cierra ni toca pagos: eso recién pasa
+      // con «Cerrar y aplicar al bono».
+      const abierto = await db.query<{
+        r: { nota_anterior: number | null; nota_nueva: number | null; pagos: number; estado: string }
+      }>(
+        `select public.cierre_modificar_valores($1, $2, $3, $4) as r`,
+        ['2026-12', DEPTO, 'Un comentario largo suficiente para pasar la guarda.', cambios]
+      )
+      expect(abierto.rows[0].r).toMatchObject({
+        nota_anterior: null,
+        nota_nueva: null,
+        pagos: 0,
+        estado: 'ABIERTO'
+      })
+
+      // Y el pago de ese período sigue SIN nota: nadie lo tocó.
+      const pago = await db.query<{ nota: string | null }>(
+        `select nota::text as nota from public.bonos_pago
+          where periodo = '2026-12' and departamento = '${DEPTO}'`
+      )
+      expect(pago.rows[0].nota).toBeNull()
     })
   })
 
