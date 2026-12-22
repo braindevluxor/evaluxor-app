@@ -300,6 +300,8 @@ export function PlanoAcuerdos({
   const [guardando, setGuardando] = useState(false)
   /** Subiendo o convirtiendo el plano: el botón lo dice mientras tanto. */
   const [subiendo, setSubiendo] = useState(false)
+  /** El input de archivo del plano: lo dispara el botón de la cabecera. */
+  const archivoRef = useRef<HTMLInputElement>(null)
   /** Pidiendo confirmación para quitar TODOS los puntos del plano. */
   const [limpiando, setLimpiando] = useState(false)
   /** Los espacios elegidos con Ctrl + clic, para sacarlos del plano de una. */
@@ -825,7 +827,9 @@ export function PlanoAcuerdos({
             value={sucursalId}
             onChange={(e) => onSucursal(e.target.value)}
             aria-label="Sucursal del plano"
-            className="h-10 w-auto min-w-[9.5rem] max-w-[11rem]"
+            // 44 px: la MISMA altura que los botones de al lado (si va en
+            // 40, la fila queda a dos alturas).
+            className="h-11 w-auto min-w-[9.5rem] max-w-[11rem]"
           >
             {sucursales.map((s) => (
               <option key={s.id} value={s.id}>
@@ -840,33 +844,36 @@ export function PlanoAcuerdos({
 
           {puedeGestionar ? (
             <>
-              <label
-                className={`inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
-                  subiendo
-                    ? 'border-primary-200 bg-primary-50 text-primary-700'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
+              {/* El input queda OCULTO detrás: subir plano es un Botón
+                  IGUAL que los demás (antes era un <label> a mano: otro
+                  radio, otro tamaño, otro color y no se podía enfocar con
+                  el teclado). Mientras sube, se deshabilita. */}
+              <input
+                ref={archivoRef}
+                type="file"
+                accept="image/*,.pdf,application/pdf"
+                className="hidden"
+                onChange={(e) => {
+                  void subir(e.target.files?.[0])
+                  e.target.value = ''
+                }}
+              />
+              <Button
+                variant="secondary"
+                onClick={() => archivoRef.current?.click()}
+                disabled={subiendo}
+                title={plano ? 'Subir otra imagen o PDF del plano' : 'Subir la imagen o el PDF del plano'}
               >
                 <Upload className="h-4 w-4" />
                 {subiendo ? 'Procesando…' : plano ? 'Cambiar plano' : 'Subir plano'}
-                <input
-                  type="file"
-                  accept="image/*,.pdf,application/pdf"
-                  className="hidden"
-                  onChange={(e) => {
-                    void subir(e.target.files?.[0])
-                    e.target.value = ''
-                  }}
-                />
-              </label>
-              <Button onClick={() => abrirNuevo()} disabled={!plano && !tipos.length} className="h-10">
+              </Button>
+              <Button onClick={() => abrirNuevo()} disabled={!plano && !tipos.length}>
                 <Plus className="h-4 w-4" /> Espacio
               </Button>
               <Button
                 variant="secondary"
                 onClick={() => setLimpiando(true)}
                 disabled={!espacios.length}
-                className="h-10"
                 title="Quitar todos los puntos de este plano: los espacios quedan guardados pero sin ubicar"
               >
                 <Eraser className="h-4 w-4" /> Limpiar puntos

@@ -803,3 +803,29 @@ describe('acuerdos comerciales · extraer los cuadros del plano PDF', () => {
     expect(sql).toContain('case when excluded.ancho > 0')
   })
 })
+
+describe('acuerdos comerciales · los botones de cabecera', () => {
+  const pagina = fuente('../pages/acuerdos/AcuerdosComerciales.tsx')
+  const visor = fuente('../pages/acuerdos/PlanoAcuerdos.tsx')
+  const ayuda = fuente('../pages/helpdesk/Helpdesk.tsx')
+
+  it('todos son el componente Button: ni clases a mano ni radios distintos', () => {
+    // Este bloque estaba COPIADO a mano en tres cabeceras («Nuevo acuerdo»,
+    // «Nuevo proveedor» y «Reportar Caso»): rounded-xl + text-xs bold, contra
+    // el rounded-full + text-sm semibold del Button — dos estéticas viviendo
+    // en la misma barra.
+    const aMano = 'rounded-xl bg-primary px-3.5 py-2 text-xs font-bold'
+    expect(pagina).not.toContain(aMano)
+    expect(ayuda).not.toContain(aMano)
+
+    // «Cambiar plano» era un <label> con su propio estilo (y ni se podía
+    // enfocar con el teclado): ahora es un Button secundario igual que
+    // «Limpiar puntos», con el input de archivo OCULTO detrás.
+    expect(visor).toContain('archivoRef.current?.click()')
+    expect(visor).not.toContain('cursor-pointer items-center gap-1.5 rounded-xl border')
+    // Y la fila entera va a la MISMA altura: el select, en 44 px como los
+    // botones (el `h-10` de antes era de 40 y la barra quedaba torcida).
+    expect(visor).toContain('h-11 w-auto min-w-[9.5rem]')
+    expect(visor).not.toContain('className="h-10"')
+  })
+})

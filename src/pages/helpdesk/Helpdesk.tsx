@@ -26,7 +26,7 @@ import {
   borrarEstadoHelpdesk,
   crearEstadoHelpdesk
 } from '../../lib/data/helpdesk';
-import { Modal, Confirmar } from '../../components/ui';
+import { Button, Modal, Confirmar } from '../../components/ui';
 import { enRango } from '../../lib/helpdeskFechas';
 import { COLORES_MODULOS, HEX_CUMPLE, HEX_NO_CUMPLE, HEX_RIESGO } from '../../lib/diseno';
 import {
@@ -1393,14 +1393,10 @@ export function HelpdeskPage() {
           </div>
         ) : null}
 
-        <button
-          type="button"
-          onClick={() => setIsCreateModalOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-primary-700 cursor-pointer"
-        >
+        <Button type="button" onClick={() => setIsCreateModalOpen(true)}>
           <Plus className="h-4 w-4 stroke-[2.5]" />
           <span>Reportar Caso</span>
-        </button>
+        </Button>
       </PortalCabecera>
 
       <div className="space-y-6">

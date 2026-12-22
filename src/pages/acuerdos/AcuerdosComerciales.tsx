@@ -689,31 +689,26 @@ export function AcuerdosPage() {
               apuntaba ya no existe). El Líder sólo ve, así que ni siquiera
               esto se le pinta. */}
           {puedeGestionar && vista === 'historial' ? (
-            <button
-              type="button"
-              onClick={() => abrirAcuerdo()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-primary-700 cursor-pointer"
-            >
+            <Button type="button" onClick={() => abrirAcuerdo()}>
               <Plus className="h-4 w-4 stroke-[2.5]" />
               <span>Nuevo acuerdo</span>
-            </button>
+            </Button>
           ) : null}
 
           {/* El ALTA DE PROVEEDOR también sube a la barra (igual que la de
               acuerdo): la tarjeta se queda sólo con el contador y el
               buscador. */}
           {puedeGestionar && vista === 'proveedores' ? (
-            <button
+            <Button
               type="button"
               onClick={() => {
                 setEditandoProveedor(null)
                 setFormProveedor({ ...FORM_PROVEEDOR })
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-primary-700 cursor-pointer"
             >
               <Plus className="h-4 w-4 stroke-[2.5]" />
               <span>Nuevo proveedor</span>
-            </button>
+            </Button>
           ) : null}
         </div>
       </PortalCabecera>
