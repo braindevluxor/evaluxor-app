@@ -1142,6 +1142,10 @@ describe('cierres · modificar los valores, con el por qué escrito', () => {
     expect(pagina).toContain('EN MODO MODIFICAR esto se')
     // Y el valor manual NO lo pisa el automático en la siguiente carga.
     expect(pagina).toContain('if (modificados.has(i.id)) continue')
+    // El efecto que sincroniza el % con el archivo NO pisa lo que se
+    // teclea mientras se modifica: ése era el que devolvía el 0 al tipear.
+    expect(pagina).toContain('mientras se está MODIFICANDO manda lo que se teclea')
+    expect(pagina).toContain('if (modificados.has(ind.id)) continue')
 
     // Mientras se modifica, los % se editan EN MEMORIA: el blur no escribe
     // (el trigger no lo deja) y el punto de partida es lo GUARDADO.

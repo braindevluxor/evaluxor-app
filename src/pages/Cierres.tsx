@@ -1907,16 +1907,24 @@ export function CierresPage() {
    *
    * `valores` va en las deps a propósito: al escribir, el efecto corre
    * otra vez, encuentra los números iguales y no vuelve a tocar nada.
+   *
+   * DOS FRENSOS: mientras se está MODIFICANDO manda lo que se teclea (sin
+   * esto, al escribir una cifra distinta del recálculo la devolvía a la
+   * original en el acto), y los puntos que ya se MODIFICARON A MANO con
+   * comentario no vuelven a ser pisados por el archivo.
    */
   useEffect(() => {
+    if (modificando) return
     if (!cierre || cierre.estado !== 'ABIERTO') return
     if (cierre.periodo !== periodo || cierre.departamento !== departamento) return
+    const modificados = new Set(cambios.flatMap((c) => c.valores.map((v) => v.indicador_id)))
     const aEscribir: Promise<void>[] = []
     for (const [clave, imp] of Object.entries(importes)) {
       const pct = imp.r.porcentaje
       if (pct === null) continue
       const ind = indicadoresRef.current.find((x) => x.clave === clave && x.departamento === departamento)
       if (!ind) continue
+      if (modificados.has(ind.id)) continue
       const guardado = leerPorcentaje(valores[ind.id] ?? '')
       const recalculado = leerPorcentaje(String(pct))
       if (guardado === recalculado) continue
@@ -1927,7 +1935,7 @@ export function CierresPage() {
       aEscribir.push(guardarValor(cierre.id, ind.id, recalculado).catch(() => undefined))
     }
     if (aEscribir.length) void Promise.all(aEscribir)
-  }, [importes, cierre, valores, periodo, departamento])
+  }, [importes, cierre, valores, periodo, departamento, modificando, cambios])
 
   const cargar = useCallback(async (p: string, d: string) => {
     // Se cierra el formulario abierto: cambiar de período o de departamento
@@ -1943,19 +1951,22 @@ export function CierresPage() {
     setCargando(true)
     setError(null)
     try {
-      const [inds, estado] = await Promise.all([listarIndicadores(d), listarCierre(p, d)])
+      const [inds, estado, listaCambios] = await Promise.all([
+        listarIndicadores(d),
+        listarCierre(p, d),
+        // LAS MODIFICACIONES DE ESTE CORTE: si un punto se cambió a mano
+        // (con su comentario), ni el automático ni el recálculo del archivo
+        // lo vuelven a pisar. Va en la MISMA tanda para que el efecto de
+        // sincronización las tenga apenas aparezca el cierre.
+        listarCambiosCierre(p, d).catch(() => [] as CierreCambio[])
+      ])
       setIndicadores(inds)
       setCierre(estado.cierre)
+      setCambios(listaCambios)
+      const modificados = new Set<string>()
+      for (const c of listaCambios) for (const v of c.valores) modificados.add(v.indicador_id)
       const crudo: Record<string, string> = {}
       for (const [id, valor] of Object.entries(estado.valores)) crudo[id] = String(valor)
-
-      // LAS MODIFICACIONES DE ESTE CORTE: si un punto se cambió a mano (con
-      // su comentario), el automático NO lo vuelve a pisar — ni en esta
-      // carga ni en ninguna otra. Va ANTES de los promedios por eso.
-      const modificados = new Set<string>()
-      const listaCambios = await listarCambiosCierre(p, d).catch(() => [] as CierreCambio[])
-      for (const c of listaCambios) for (const v of c.valores) modificados.add(v.indicador_id)
-      setCambios(listaCambios)
 
       // LOS PROMEDIOS: los puntos con módulo + ítem no se declaran a mano.
       // EL CATÁLOGO DE SUCURSALES va en la MISMA tanda: la tabla «Por
@@ -4405,6 +4416,12 @@ export function CierresPage() {
                           >
                             {crudo || '—'}
                           </span>
+                        ) : enGrupo ? (
+                          // La fila de GRUPO es el PROMEDIO de sus miembros:
+                          // no se teclea (se teclea en cada uno, con su
+                          // formulario), así que acá no hay campo — con uno
+                          // el número volvería al promedio apenas se tipea.
+                          <span className="font-bold tabular-nums text-slate-800">{crudo || '—'}</span>
                         ) : cerrado && !modificando ? (
                           <span className="font-bold tabular-nums text-slate-800">{crudo || '—'}</span>
                         ) : (
