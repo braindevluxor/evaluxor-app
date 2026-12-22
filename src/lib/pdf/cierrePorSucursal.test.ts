@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest'
+import { jsPDF } from 'jspdf'
 import type { CierreIndicador, PromedioAutomatico } from '../data/cierres'
 import type { ResultadoMetasSucursales } from '../cierresCompras'
 import type { ResultadoTH } from '../cierresTalento'
-import { matrizPorSucursal } from './cierrePorSucursal'
+import { matrizPorSucursal, pintarPaginaPorSucursal } from './cierrePorSucursal'
+
+/** El PDF crudo, con los paréntesis que jsPDF escapa (mismo truco que en cierreKpi). */
+function texto(pdf: jsPDF): string {
+  return pdf.output().replace(/\\\(/g, '(').replace(/\\\)/g, ')')
+}
 
 /**
  * LA TABLA POR SUCURSAL del cierre: una fila por tienda y una columna por
@@ -767,5 +773,59 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
       // …y la que no cargó, sin puntaje, al final.
       ['Zeta', null]
     ])
+  })
+})
+
+describe('pintarPaginaPorSucursal · la columna que no se imprime', () => {
+  const ROTACION = ind({
+    id: 'th1',
+    clave: 'rotacion',
+    nombre: 'Rotación de personal',
+    departamento: 'Talento Humano',
+    fuente: 'CSV',
+    objetivo: 95
+  })
+  const PRESUPUESTO = ind({
+    id: 'th2',
+    clave: 'presupuesto',
+    nombre: 'Control del presupuesto',
+    departamento: 'Talento Humano',
+    fuente: 'CSV',
+    peso: 15,
+    objetivo: 100
+  })
+
+  it('saca Control del presupuesto de los títulos y de las celdas, pero no de los totales', () => {
+    const m = matrizPorSucursal({
+      indicadores: [ROTACION, PRESUPUESTO],
+      // Los DOS llegan a su objetivo: 10 + 15 = 25 puntos en el pie.
+      valores: { th1: '100', th2: '100' },
+      promedios: {},
+      metas: null,
+      delivery: null,
+      sucursales: ['Luxor Central'],
+      porSucursal: {
+        rotacion: { 'Luxor Central': 100 },
+        presupuesto: { 'Luxor Central': 100 }
+      }
+    })
+
+    const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
+    pintarPaginaPorSucursal(pdf, m, {
+      departamento: 'Talento Humano',
+      periodo: '2026-11',
+      cerradoEn: null,
+      hoy: '22/12/2026'
+    })
+    const t = texto(pdf)
+
+    // La columna NO se pinta: ni su título ni sus celdas…
+    expect(t).not.toContain('100% / 15')
+    // …mientras la otra sigue igual.
+    expect(t).toContain('100% / 10')
+    expect(t).toContain('Puntos totales')
+    // Y el pie aclara que sus puntos SIGUEN en los totales: son la misma
+    // cuenta con la que sale la nota.
+    expect(t).toContain('no se muestra en esta cara')
   })
 })

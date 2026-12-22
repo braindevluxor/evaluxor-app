@@ -527,17 +527,29 @@ export function pintarPaginaPorSucursal(
     geo
   )
 
+  /**
+   * LA COLUMNA QUE NO SE IMPRIME: «Control del presupuesto» se pidió sacar
+   * de esta cara. Se quita de los TÍTULOS y de las CELDAS (que van por
+   * índice, hay que filtrarlas juntas), pero los TOTALES se quedan con
+   * sus puntos: son la MISMA cuenta con la que sale la nota.
+   */
+  const ocultas = new Set(['presupuesto'])
+  const ver = matriz.columnas.map((c) => !ocultas.has(c.clave))
+  const columnas = matriz.columnas.filter((_, k) => ver[k])
+  const celdasDe = (f: FilaPorSucursal) => f.celdas.filter((_, k) => ver[k])
+  const fuera = matriz.columnas.filter((_, k) => !ver[k])
+
   const anchoSucursal = 52
   // La ÚLTIMA columna es el TOTAL de la fila: entra en el reparto.
   const anchoColumna =
-    (geo.anchoUtil - anchoSucursal) / Math.max(matriz.columnas.length + 1, 1)
+    (geo.anchoUtil - anchoSucursal) / Math.max(columnas.length + 1, 1)
 
   autoTable(pdf, {
     ...ESTILO_TABLA,
-    head: [['Sucursal', ...matriz.columnas.map((c) => c.nombre), 'Puntos totales']],
+    head: [['Sucursal', ...columnas.map((c) => c.nombre), 'Puntos totales']],
     body: matriz.filas.map((f) => [
       { content: f.sucursal, styles: { fontStyle: 'bold' as const } },
-      ...f.celdas.map((celda) => {
+      ...celdasDe(f).map((celda) => {
         // UNA línea: «66% / 4» —el % de la tienda y, después de la barra,
         // los PUNTOS que ese % vale para este indicador. El % se agrega
         // sólo si la celda no lo trae ya (Compras lo imprime con).
@@ -561,7 +573,7 @@ export function pintarPaginaPorSucursal(
     foot: [
       [
         { content: 'Corte (declarado)', styles: { fontStyle: 'bold' as const } },
-        ...matriz.columnas.map((c) => ({
+        ...columnas.map((c) => ({
           content:
             c.declarado === null || c.puntos === null
               ? // El pie dice «S/D» en las columnas que se cargan por tienda,
@@ -592,10 +604,10 @@ export function pintarPaginaPorSucursal(
     columnStyles: {
       0: { cellWidth: anchoSucursal },
       ...Object.fromEntries(
-        matriz.columnas.map((_, i) => [i + 1, { cellWidth: anchoColumna, halign: 'right' as const }])
+        columnas.map((_, i) => [i + 1, { cellWidth: anchoColumna, halign: 'right' as const }])
       ),
       // La columna del TOTAL, al final.
-      [matriz.columnas.length + 1]: { cellWidth: anchoColumna, halign: 'right' as const }
+      [columnas.length + 1]: { cellWidth: anchoColumna, halign: 'right' as const }
     }
   })
 
@@ -614,8 +626,16 @@ export function pintarPaginaPorSucursal(
     'Las columnas de evaluación salen del promedio de las tiendas; las de API, de su fila por tienda.',
     'La última columna («Puntos totales») suma los puntos de esa fila: las celdas sin dato no aportan nada, y en la fila del pie es la misma cuenta con la que sale la nota.'
   ].filter(Boolean)
+  // LO QUE NO SE MUESTRA en esta cara, para que los totales se entiendan:
+  // la columna sale, pero sus puntos siguen adentro de la suma.
+  const fueraDeEstaCara: string[] = []
+  if (fuera.length) {
+    fueraDeEstaCara.push(
+      `${fuera.map((c) => `«${c.nombre}»`).join(', ')} no se muestra en esta cara: sus puntos sí entran en los totales, porque es parte de la nota.`
+    )
+  }
   let notaY = y + 5
-  for (const nota of notas) {
+  for (const nota of [...notas, ...fueraDeEstaCara]) {
     const lineas = pdf.splitTextToSize(nota, geo.anchoUtil)
     pdf.text(lineas, MARGEN, notaY)
     notaY += lineas.length * 3.4

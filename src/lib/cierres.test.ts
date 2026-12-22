@@ -949,9 +949,12 @@ describe('PDF por sucursal · la segunda cara del cierre', () => {
 
     const tabla = fuente('./pdf/cierrePorSucursal.ts')
     expect(tabla).toContain("pdf.addPage('a4', 'landscape')")
-    expect(tabla).toContain(
-      "head: [['Sucursal', ...matriz.columnas.map((c) => c.nombre), 'Puntos totales']]"
-    )
+    expect(tabla).toContain("head: [['Sucursal', ...columnas.map((c) => c.nombre), 'Puntos totales']]")
+    // «Control del presupuesto» no sale en esta cara: se filtra al pintar
+    // (títulos Y celdas, que van por índice), pero los totales siguen con
+    // sus puntos — son la cuenta de la nota.
+    expect(tabla).toContain("const ocultas = new Set(['presupuesto'])")
+    expect(tabla).toContain('const celdasDe = (f: FilaPorSucursal)')
   })
 
   it('el catálogo de sucursales se carga en TODOS los departamentos', () => {
