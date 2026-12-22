@@ -745,7 +745,6 @@ export function AcuerdosPage() {
           puedeGestionar={puedeGestionar}
           onRecargar={() => void cargar()}
           onRecargarEspacios={async () => setEspacios(await listarEspaciosTodos())}
-          onExtraer={() => navigate(RUTAS_VISTA.extraer)}
           tipoDe={tipoDe}
           onBorrarEspacio={setABorrarEspacio}
           onGuardarEspacio={async (entrada) => {

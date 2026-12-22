@@ -18,7 +18,7 @@ import {
   type TipoEspacio
 } from '../../lib/data/acuerdos'
 import { cargarPlanoPdf, type PlanoPdf } from '../../lib/pdfPlano'
-import { Eraser, MapPin, Plus, Scan, Upload } from 'lucide-react'
+import { Eraser, MapPin, Plus, Upload } from 'lucide-react'
 
 /** Las columnas ordenables de la tabla de espacios. */
 type OrdenEspacio = 'codigo' | 'tipo' | 'detalle' | 'categoria' | 'clase' | 'estado' | 'proveedor' | 'ubicacion'
@@ -153,7 +153,6 @@ export function PlanoAcuerdos({
   puedeGestionar,
   onRecargar,
   onRecargarEspacios,
-  onExtraer,
   tipoDe,
   onBorrarEspacio,
   onGuardarEspacio
@@ -171,8 +170,6 @@ export function PlanoAcuerdos({
   /** Recarga TODO el módulo (la se sube una imagen nueva). */
   onRecargar: () => void
   onRecargarEspacios: () => Promise<void>
-  /** Abre la pantalla de extracción de los cuadros del plano PDF. */
-  onExtraer: () => void
   tipoDe: (id: string) => string
   onBorrarEspacio: (e: Espacio) => void
   onGuardarEspacio: (entrada: {
@@ -874,17 +871,6 @@ export function PlanoAcuerdos({
               >
                 <Eraser className="h-4 w-4" /> Limpiar puntos
               </Button>
-              {/* Sólo con plano en PDF: el escaneo no tiene trazos que leer. */}
-              {esPdf && plano ? (
-                <Button
-                  variant="secondary"
-                  onClick={() => onExtraer()}
-                  className="h-10"
-                  title="Leer los cuadros del plano PDF y pasarlos a espacios de la sucursal"
-                >
-                  <Scan className="h-4 w-4" /> Extraer espacios
-                </Button>
-              ) : null}
             </>
           ) : null}
         </div>

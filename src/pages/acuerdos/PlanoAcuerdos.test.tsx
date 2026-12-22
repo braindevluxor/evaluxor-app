@@ -31,12 +31,10 @@ const mocks = vi.hoisted(() => {
     dibujos.push({ lienzo, d })
   })
   const cargarPlanoPdf = vi.fn(async () => ({ ancho: 842, alto: 595, dibujar, destruir: vi.fn() }))
-  // El clic de «Extraer espacios» abre la pantalla hija (con SU ruta).
-  const onExtraer = vi.fn()
   // La capa que quita posiciones (un espacio, varios, o todos).
   const quitarDelPlano = vi.fn(async (ids: string[]) => ids.length)
   const recargarEspacios = vi.fn(async () => undefined)
-  return { dibujos, dibujar, cargarPlanoPdf, onExtraer, quitarDelPlano, recargarEspacios }
+  return { dibujos, dibujar, cargarPlanoPdf, quitarDelPlano, recargarEspacios }
 })
 
 vi.mock('../../lib/pdfPlano', () => ({ cargarPlanoPdf: mocks.cargarPlanoPdf }))
@@ -142,7 +140,6 @@ async function montar(
         puedeGestionar
         onRecargar={vi.fn()}
         onRecargarEspacios={mocks.recargarEspacios}
-        onExtraer={mocks.onExtraer}
         tipoDe={() => 'Cabezal'}
         onBorrarEspacio={vi.fn()}
         onGuardarEspacio={onGuardar}
@@ -186,7 +183,6 @@ beforeEach(() => {
   mocks.dibujar.mockClear()
   mocks.cargarPlanoPdf.mockClear()
   mocks.dibujos.length = 0
-  mocks.onExtraer.mockClear()
   mocks.quitarDelPlano.mockClear()
   mocks.recargarEspacios.mockClear()
 })
@@ -222,8 +218,11 @@ describe('PlanoAcuerdos · el plano en PDF', () => {
     expect(container?.textContent).toContain('No se pudo abrir el plano en PDF')
   })
 
-  it('«Extraer espacios» existe sólo con plano en PDF y abre la pantalla hija', async () => {
-    // El hueco de la cabecera, para que el botón se portalice.
+  it('«Extraer espacios» NO está en la barra: el visor no ofrece la extracción', async () => {
+    // Se quitó el botón a pedido. La pantalla sigue existiendo en SU ruta
+    // (/acuerdos/planos/extraer), pero desde el plano ya no se llega.
+    // El hueco de la cabecera hace falta: sin él el portal no pinta nada
+    // y el test pasaría de cualquier manera.
     const hueco = document.createElement('div')
     hueco.id = 'acciones-vista'
     document.body.appendChild(hueco)
@@ -232,21 +231,10 @@ describe('PlanoAcuerdos · el plano en PDF', () => {
     await asentar()
 
     const boton = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Extraer espacios'))
-    expect(boton).toBeTruthy()
-    await act(async () => {
-      boton!.click()
-    })
-    expect(mocks.onExtraer).toHaveBeenCalledTimes(1)
-
-    // Con un plano que es una IMAGEN no hay trazos que leer: no aparece.
-    await desmontar()
-    await montar([], [], undefined, [{ sucursal_id: 's1', imagen: 'planos/s1/123.png' }])
-    await asentar()
-
-    const sinBoton = [...document.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Extraer espacios')
-    )
-    expect(sinBoton).toBeUndefined()
+    expect(boton).toBeUndefined()
+    // Los demás siguen: limpiar puntos es de este visor.
+    const limpiar = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Limpiar puntos'))
+    expect(limpiar).toBeTruthy()
   })
 
   it('los puntos se miden en % DEL PLANO: el de la importación al tamaño por defecto y el tuyo al que le pediste', async () => {

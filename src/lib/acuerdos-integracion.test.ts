@@ -765,10 +765,11 @@ describe('acuerdos comerciales · extraer los cuadros del plano PDF', () => {
     expect(consola).toContain("pathname === '/acuerdos/planos/extraer'")
   })
 
-  it('el botón lo ofrece el visor y SÓLO con plano en PDF', () => {
-    // Sin PDF no hay trazos que leer: el escaneo no ofrece la extracción.
-    expect(visor).toMatch(/esPdf && plano \?[\s\S]{0,400}Extraer espacios/)
-    expect(visor).toContain('onExtraer')
+  it('el visor NO ofrece el botón de extracción (se quitó a pedido)', () => {
+    // La pantalla sigue en SU ruta, pero desde el plano ya no se llega:
+    // ni el botón ni el prop que lo abría.
+    expect(visor).not.toContain('Extraer espacios')
+    expect(visor).not.toContain('onExtraer')
   })
 
   it('la extracción sigue el CTM y se queda con los cuadros en tamaño razonable', () => {
