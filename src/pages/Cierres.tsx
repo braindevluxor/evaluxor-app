@@ -3456,21 +3456,6 @@ export function CierresPage() {
                       </button>
                     </>
                   ) : null}
-                  {/* MODIFICAR UN CERRADO: entra desde acá; mientras se
-                      modifica, el candado vive en la barra de arriba. */}
-                  {cierre && cerrado && puedeCerrar && !modificando ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAccionesAbiertas(false)
-                        setModificando(true)
-                      }}
-                      title="Cambiar el % declarado de un punto: pide un comentario obligatorio y recalcula la nota"
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-50"
-                    >
-                      <Pencil className="h-4 w-4 shrink-0 text-slate-400" /> Modificar valores declarados
-                    </button>
-                  ) : null}
                   {!cierre && puedeCerrar ? (
                     <button
                       type="button"
@@ -3590,6 +3575,23 @@ export function CierresPage() {
               </p>
               <p className="text-[11px] text-slate-500">pendientes en {etiquetaPeriodo(periodo)}</p>
             </div>
+
+            {/* MODIFICAR UN CERRADO: A LA VISTA y pegado a la nota (que es
+                lo que cambia). Antes estaba adentro del desplegable
+                «Acciones» y no lo veía nadie. Mientras se modifica, el
+                candado vive en la barra que aparece sobre la tabla. */}
+            {cierre && cerrado && puedeCerrar && !modificando ? (
+              <div className="col-span-2 lg:col-span-1">
+                <Button
+                  variant="secondary"
+                  onClick={() => setModificando(true)}
+                  className="w-full"
+                  title="Cambiar el % declarado de un punto: pide un comentario obligatorio y recalcula la nota"
+                >
+                  <Pencil className="h-3.5 w-3.5" /> Modificar valores declarados
+                </Button>
+              </div>
+            ) : null}
           </div>
 
           {/* Los pesos tienen que sumar 100: si no, la nota no significa nada. */}
