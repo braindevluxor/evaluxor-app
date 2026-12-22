@@ -52,7 +52,9 @@ export function GastoTrackLayout() {
       <div className="min-h-screen bg-slate-100 text-slate-800">
         <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
           <div className="flex h-16 items-center gap-2 px-4 lg:px-6">
-            <img src="/isotipo.webp" alt="" className="h-9 w-9 shrink-0 object-contain" />
+            {/* El isotipo azul se pinta de blanco en modo OSCURO: la
+                cabecera es `bg-white`, que en oscuro se va a casi negro. */}
+            <img src="/isotipo.webp" alt="" className="h-9 w-9 shrink-0 object-contain logo-invitado" />
             <div className="min-w-0">
               <p className="truncate text-base font-extrabold leading-tight text-primary-900">GastoTrack</p>
               <p className="hidden truncate text-xs leading-tight text-slate-500 sm:block">

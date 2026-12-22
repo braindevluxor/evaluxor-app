@@ -663,9 +663,16 @@ input[type='date'] {
    entre la tarjeta y la fila blanca, como en claro. */
 .dark .bg-white\/95 { background-color: rgb(16 26 46 / 0.95); }
 .dark .bg-white\/60 { background-color: rgb(255 255 255 / 0.03); }
-/* El logo completo lleva la palabra en navy: sobre la cabecera oscura de la
-   conciliación pública se perdía, así que en oscuro se pinta de blanco
-   (mismo truco que el isotipo de la barra móvil). */
+/* LAS MARCAS AZULES sobre una superficie que se OSCURECE: la palabra del
+   logo completo es navy (se perdía en la cabecera de la conciliación
+   pública) y el isotipo es azul (se perdía en la barra lateral, en el
+   shell de acceso y en GastoTrack —todas `bg-white` o `bg-slate-50`, que
+   en oscuro se van a casi negro—). En oscuro se pintan de blanco con el
+   mismo truco que el isotipo de la barra móvil: `brightness(0)` lo vuelve
+   todo negro y `invert(1)` lo pasa a blanco, respetando el canal alfa (no
+   aparece un cuadro sólido detrás). La clase se llama `logo-invitado`
+   porque nació en esa pantalla y hoy la lleva cualquier marca; en claro la
+   regla no aplica. */
 .dark .logo-invitado { filter: brightness(0) invert(1); }
 
 /* Superficies del modo de evaluación: `.sup` / `.sup-anidada` escriben el

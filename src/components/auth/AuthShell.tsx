@@ -33,9 +33,13 @@ export const hintAuth = ''
  * mostraba sólo el wordmark sobre un lienzo 16:9 y hacía falta recortarlo en
  * pantalla con las medidas escritas a mano, que era frágil y dejaba un hueco
  * invisible entre el logo y el formulario.
+ *
+ * `logo-invitado`: el shell es `bg-white`, que en modo OSCURO se va a casi
+ * negro, y la palabra del logo es navy — sin el filtro no se leía. En claro
+ * la regla no aplica y el logo queda tal cual.
  */
 export function LogoAuth({ alt, className }: { alt: string; className?: string }) {
-  return <img src="/completo.webp" alt={alt} className={cn('h-auto', className)} />
+  return <img src="/completo.webp" alt={alt} className={cn('h-auto logo-invitado', className)} />
 }
 
 /**

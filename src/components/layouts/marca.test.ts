@@ -50,6 +50,38 @@ describe('marca en la barra del evaluador', () => {
   })
 })
 
+describe('la marca en modo OSCURO', () => {
+  /**
+   * En oscuro las superficies `bg-white` / `bg-slate-50` se van a casi
+   * negro, y las marcas son AZULES: sin el filtro, la palabra del logo y
+   * el isotipo quedaban sobre su mismo tono y no se leían. La clase es
+   * una sola y sólo aplica en oscuro (en claro no hace nada).
+   */
+  it('toda marca sobre una superficie que se oscurece lleva el filtro', () => {
+    expect(fuente('../../index.css')).toContain('.dark .logo-invitado { filter: brightness(0) invert(1); }')
+
+    // Consola: el logo completo y el chip del isotipo (`bg-slate-50`).
+    const consola = fuente('./ConsoleLayout.tsx')
+    expect(consola).toContain('src="/completo.webp" alt="" className="h-auto w-40 max-w-full logo-invitado"')
+    expect(consola).toContain("'hidden h-10 w-10 rounded-full bg-slate-50 object-contain p-1 logo-invitado'")
+
+    // Acceso (login y registro): el shell entero es `bg-white`.
+    expect(fuente('../auth/AuthShell.tsx')).toContain("'h-auto logo-invitado'")
+
+    // GastoTrack: la cabecera y la tarjeta de acceso, las dos `bg-white`.
+    expect(fuente('../../pages/gastotrack/GastoTrackLayout.tsx')).toContain('object-contain logo-invitado')
+    expect(fuente('../../pages/gastotrack/GastoTrackLogin.tsx')).toContain('object-contain logo-invitado')
+
+    // La conciliación pública ya lo traía: de ahí salió la clase.
+    expect(fuente('../../pages/publico/Invitado.tsx')).toContain('logo-invitado')
+
+    // La barra móvil va en blanco SIEMPRE (es azul en los dos modos), por
+    // filtro propio — no por esta clase.
+    expect(fuente('./MobileLayout.tsx')).toContain('brightness-0 invert')
+    expect(fuente('./MobileLayout.tsx')).not.toContain('logo-invitado')
+  })
+})
+
 describe('favicon', () => {
   const html = fuente('../../../index.html')
 

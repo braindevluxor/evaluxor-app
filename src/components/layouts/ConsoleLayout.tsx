@@ -586,15 +586,24 @@ function ConsoleLayoutInterna() {
               desaparezca del árbol accesible. */}
           <h1 className="sr-only">EvaLuxor</h1>
           <div className={cn(colapsado && 'lg:hidden')}>
-            <img src="/completo.webp" alt="" className="h-auto w-40 max-w-full" />
+            {/* `logo-invitado`: en modo OSCURO la palabra del logo (navy)
+                se pintaba sobre la barra también oscura y no se leía —
+                el mismo filtro con el que ya va el isotipo de la barra
+                móvil. En claro no hace nada. */}
+            <img src="/completo.webp" alt="" className="h-auto w-40 max-w-full logo-invitado" />
             <p className="mt-1 text-xs text-slate-500">Indicadores de gestión</p>
           </div>
           {/* El isotipo cerrado es el ancla visual de la barra: en su círculo,
-              arriba del todo, como en cualquier barra de atajos. */}
+              arriba del todo, como en cualquier barra de atajos. El chip es
+              `bg-slate-50`, que en oscuro se va a casi negro, así que el
+              isotipo también se pinta de blanco. */}
           <img
             src="/isotipo.webp"
             alt=""
-            className={cn('hidden h-10 w-10 rounded-full bg-slate-50 object-contain p-1', colapsado && 'lg:block')}
+            className={cn(
+              'hidden h-10 w-10 rounded-full bg-slate-50 object-contain p-1 logo-invitado',
+              colapsado && 'lg:block'
+            )}
           />
           <button onClick={() => setAbierto(false)} className="grid h-9 w-9 place-items-center rounded-full text-slate-400 hover:bg-slate-100 lg:hidden"><X className="h-5 w-5" /></button>
         </div>

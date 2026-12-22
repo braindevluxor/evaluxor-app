@@ -61,7 +61,9 @@ export function GastoTrackLogin() {
       <div className="w-full max-w-sm">
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
           <div className="mb-6 flex flex-col items-center text-center">
-            <img src="/isotipo.webp" alt="" className="h-14 w-14 object-contain" />
+            {/* El isotipo azul se pinta de blanco en modo OSCURO: la
+                tarjeta es `bg-white`, que en oscuro se va a casi negro. */}
+            <img src="/isotipo.webp" alt="" className="h-14 w-14 object-contain logo-invitado" />
             <h1 className="mt-3 text-2xl font-black tracking-tight text-primary-900">GastoTrack</h1>
             <p className="mt-1 text-sm text-slate-500">
               Registro de gastos por departamento
