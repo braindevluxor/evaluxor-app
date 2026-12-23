@@ -624,6 +624,34 @@ describe('cierres-indicadores.sql · el cierre', () => {
       { indicador_id: botes, despues: 90 }
     ])
   })
+
+  it('el MISMO % modificado otra vez reemplaza la fila vieja: un comentario por valor', async () => {
+    const r = await db.query<{ id: string }>(
+      `select id from public.cierre_indicador
+        where departamento = '${DEPTO}' and clave = 'transferencias_abiertas'`
+    )
+    const id = r.rows[0].id
+    const una = JSON.stringify([
+      { indicador_id: id, porcentaje: 40, comentario: 'Primer comentario de prueba del corte.' }
+    ])
+    const otra = JSON.stringify([
+      { indicador_id: id, porcentaje: 80, comentario: 'Segundo comentario: el que queda.' }
+    ])
+
+    await conRol(EVALUADOR, async () => {
+      await db.query(`select public.cierre_modificar_valores($1, $2, $3)`, [PERIODO, DEPTO, una])
+      await db.query(`select public.cierre_modificar_valores($1, $2, $3)`, [PERIODO, DEPTO, otra])
+    })
+
+    const filas = await db.query<{ comentario: string }>(
+      `select comentario from public.cierre_cambio
+        where cierre_id = (select id from public.cierre where periodo = '${PERIODO}' and departamento = '${DEPTO}')
+          and valores @> jsonb_build_array(jsonb_build_object('indicador_id', '${id}'))`
+    )
+    // UNA SOLA FILA para ese valor, y es la del ÚLTIMO comentario.
+    expect(filas.rows).toHaveLength(1)
+    expect(filas.rows[0].comentario).toBe('Segundo comentario: el que queda.')
+  })
 })
 
 describe('cierres-indicadores.sql · los promedios', () => {

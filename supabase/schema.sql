@@ -6358,9 +6358,14 @@ begin
 
   -- UNA FILA POR VALOR MODIFICADO, cada una con SU comentario: la
   -- historia se lee valor por valor (y el papel imprime una línea por
-  -- cada una). El objeto que queda en `valores` es el cambio, sin el
-  -- comentario — ese va en su columna.
+  -- cada una). Si ese punto ya se modificó, la fila VIEJA se reemplaza:
+  -- un valor, un comentario (el del último cambio). El objeto que queda
+  -- en `valores` es el cambio, sin el comentario — ese va en su columna.
   for v_item in select * from jsonb_array_elements(v_cambios) loop
+    delete from public.cierre_cambio
+     where cierre_id = v_cierre_id
+       and valores @> jsonb_build_array(jsonb_build_object('indicador_id', v_item->>'indicador_id'));
+
     insert into public.cierre_cambio
       (cierre_id, comentario, nota_anterior, nota_nueva, valores, modificado_por)
     values

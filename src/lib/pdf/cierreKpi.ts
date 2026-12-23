@@ -357,22 +357,6 @@ export function buildCierreKpi(datos: CierreKpiDatos): jsPDF {
     { size: 9, gap: 8, color: GRIS }
   )
 
-  /* --- LAS MODIFICACIONES: el por qué de cada cambio. Van ANTES del
-       resumen: es lo primero que hay que leer en un corte que no quedó
-       como cerró. Sin `→` (jsPDF no lo escribe con WinAnsi). --- */
-  for (const c of datos.cambios ?? []) {
-    const nota =
-      c.nota_anterior !== null && c.nota_nueva !== null
-        ? ` (nota ${numero(c.nota_anterior)} a ${numero(c.nota_nueva)})`
-        : ''
-    geo.y = pintarTextoLinea(
-      pdf,
-      `Modificado el ${fechaCorta(c.created_at)}: ${c.comentario.trim()}${nota}.`,
-      geo,
-      { size: 9, gap: 6 }
-    )
-  }
-
   /* --- El resumen: la nota y cómo está compuesta --- */
   geo.y = pintarTituloSeccion(pdf, 'Resumen', geo)
   // EL PROMEDIO POR SUCURSAL va como5ª celda sólo si viene de la tabla:
@@ -523,6 +507,24 @@ export function buildCierreKpi(datos: CierreKpiDatos): jsPDF {
     geo,
     { size: 9, color: GRIS }
   )
+
+  /* --- LAS MODIFICACIONES: el por qué de cada cambio. Van DESPUÉS de las
+       firmas A PROPÓSITO: son unos milímetros que, puestos antes del
+       Resumen, empujaban el bloque de firmas a una segunda hoja. Acá no
+       tocan a nadie (la cara siguiente arranca con su propia hoja) y van
+       compactas para que quepan en ésta. Sin `→`: jsPDF no lo escribe. --- */
+  for (const c of datos.cambios ?? []) {
+    const nota =
+      c.nota_anterior !== null && c.nota_nueva !== null
+        ? ` (nota ${numero(c.nota_anterior)} a ${numero(c.nota_nueva)})`
+        : ''
+    geo.y = pintarTextoLinea(
+      pdf,
+      `Modificado el ${fechaCorta(c.created_at)}: ${c.comentario.trim()}${nota}.`,
+      geo,
+      { size: 8.5, gap: 4 }
+    )
+  }
 
   /* --- LA SEGUNDA CARA: la misma tabla, POR SUCURSAL o POR COMPRADOR --- */
   if (datos.porSucursal && datos.porSucursal.filas.length > 0) {
