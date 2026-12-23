@@ -1344,6 +1344,14 @@ function ImportacionMasiva({
  * Empezamos con el departamento de Inventario, con sus seis puntos ya
  * precargados en el SQL.
  */
+/** Un % que cambió: lo que muestra el modal y lo que se manda a la base. */
+type CambioPendiente = {
+  indicador_id: string
+  porcentaje: number
+  /** El % que tenía antes de tocarlo (para mostrar «0 → 5»). */
+  antes: number | null
+}
+
 export function CierresPage() {
   const { profile } = useAuth()
   const rol = profile?.rol ?? 'SIN_ROL'
@@ -1394,7 +1402,10 @@ export function CierresPage() {
   const [cambios, setCambios] = useState<CierreCambio[]>([])
   /** El comentario obligatorio que acompaña al cambio de nota. */
   const [comentando, setComentando] = useState(false)
-  const [comentario, setComentario] = useState('')
+  /** El COMENTARIO DE CADA % modificado: indicador → texto. */
+  const [comentarios, setComentarios] = useState<Record<string, string>>({})
+  /** Los cambios que ve el modal: los MISMOS que se van a mandar. */
+  const [cambiosSel, setCambiosSel] = useState<CambioPendiente[]>([])
   const [guardandoCambio, setGuardandoCambio] = useState(false)
   const [editandoPesos, setEditandoPesos] = useState(false)
   /** Qué punto automático está DESPLEGADO mostrando su detalle por sucursal. */
@@ -2064,7 +2075,7 @@ export function CierresPage() {
       // contra lo que se teclea se mide qué cambió (y se puede cancelar).
       setValoresGuardados({ ...crudo })
       setModificando(false)
-      setComentario('')
+      setComentarios({})
 
       // LAS CAPTURAS de Diseño y publicidad: con CERO el punto pasa, así
       // que hay que saber cuántas hay AL ABRIR, no sólo al subir. Los demás
@@ -3023,23 +3034,28 @@ export function CierresPage() {
    * punto quedó sin número: en un cerrado no se puede dejar sin declarar
    * (la RPC vuelve a cerrar con todos los indicadores cargados).
    */
-  const cambiosPendientes = (): { indicador_id: string; porcentaje: number }[] => {
-    const cambios: { indicador_id: string; porcentaje: number }[] = []
+  const cambiosPendientes = (): CambioPendiente[] => {
+    const cambios: CambioPendiente[] = []
     for (const i of indicadores) {
       const texto = (valores[i.id] ?? '').trim()
-      if (texto === (valoresGuardados[i.id] ?? '').trim()) continue
+      const previo = (valoresGuardados[i.id] ?? '').trim()
+      if (texto === previo) continue
       const porcentaje = leerPorcentaje(texto)
       if (porcentaje === null) {
         throw new Error(`«${i.nombre}» quedó sin %: un cierre cerrado no admite puntos sin declarar.`)
       }
-      cambios.push({ indicador_id: i.id, porcentaje })
+      cambios.push({ indicador_id: i.id, porcentaje, antes: leerPorcentaje(previo) })
     }
     return cambios
   }
 
-  /** Pide el COMENTARIO (obligatorio) antes de tocar un cerrado. */
+  /** TODOS los cambios traen SU comentario, de al menos 10 caracteres. */
+  const comentariosListos = (lista: CambioPendiente[]) =>
+    lista.length > 0 && lista.every((c) => (comentarios[c.indicador_id] ?? '').trim().length >= 10)
+
+  /** Pide EL COMENTARIO DE CADA CAMBIO antes de escribir. */
   const pedirModificacion = () => {
-    let cambios: { indicador_id: string; porcentaje: number }[] = []
+    let cambios: CambioPendiente[] = []
     try {
       cambios = cambiosPendientes()
     } catch (e) {
@@ -3050,36 +3066,35 @@ export function CierresPage() {
       avisar('No cambiaste ningún % declarado.', 'aviso')
       return
     }
-    setComentario('')
+    // Los cambios se CONGELAN acá: el modal muestra exactamente lo que se
+    // va a mandar — cada uno con SU comentario.
+    setCambiosSel(cambios)
+    setComentarios(Object.fromEntries(cambios.map((c) => [c.indicador_id, ''])))
     setComentando(true)
   }
 
   /**
-   * MANDA LOS CAMBIOS con su comentario: la RPC recalcula la nota con la
-   * MISMA cuenta que al cerrar, la vuelve a aplicar a los pagos pendientes
-   * y deja todo anotado en `cierre_cambio`.
+   * MANDA LOS CAMBIOS, cada uno con SU comentario: la RPC recalcula la
+   * nota con la MISMA cuenta que al cerrar, la vuelve a aplicar a los
+   * pagos pendientes y deja UNA FILA POR VALOR en `cierre_cambio`.
    */
   const modificar = async () => {
-    if (!cierre || guardandoCambio) return
-    const motivo = comentario.trim()
-    if (motivo.length < 10) {
-      avisar('Dejá un comentario de al menos 10 caracteres explicando por qué cambia la nota.', 'aviso')
-      return
-    }
-    let cambios: { indicador_id: string; porcentaje: number }[] = []
-    try {
-      cambios = cambiosPendientes()
-    } catch (e) {
-      avisar(e instanceof Error ? e.message : 'No se pueden preparar los cambios.', 'aviso')
-      return
-    }
-    if (cambios.length === 0) {
-      setComentando(false)
+    if (!cierre || guardandoCambio || cambiosSel.length === 0) return
+    if (!comentariosListos(cambiosSel)) {
+      avisar('Cada % modificado necesita su propio comentario (mínimo 10 caracteres).', 'aviso')
       return
     }
     setGuardandoCambio(true)
     try {
-      const r = await modificarValoresCerrados(periodo, departamento, motivo, cambios)
+      const r = await modificarValoresCerrados(
+        periodo,
+        departamento,
+        cambiosSel.map((c) => ({
+          indicador_id: c.indicador_id,
+          porcentaje: c.porcentaje,
+          comentario: (comentarios[c.indicador_id] ?? '').trim()
+        }))
+      )
       setComentando(false)
       setModificando(false)
       await cargar(periodo, departamento)
@@ -3087,7 +3102,7 @@ export function CierresPage() {
         // En un ABIERTO todavía no hay nota que aplicar: los % quedaron
         // guardados con su comentario y la nota la congela el cierre.
         r.nota_nueva === null
-          ? 'Valores modificados con el comentario anotado: la nota se recalcula al cerrar.'
+          ? 'Valores modificados con su comentario: la nota se recalcula al cerrar.'
           : `Nota modificada: ${r.nota_anterior} → ${r.nota_nueva}. Se aplicó a ${r.pagos} pago${
               r.pagos === 1 ? '' : 's'
             } pendiente${r.pagos === 1 ? '' : 's'}.`
@@ -3650,7 +3665,7 @@ export function CierresPage() {
                   onClick={() => {
                     setModificando(false)
                     setValores({ ...valoresGuardados })
-                    setComentario('')
+                    setComentarios({})
                   }}
                   disabled={guardandoCambio}
                 >
@@ -5455,42 +5470,69 @@ export function CierresPage() {
         onCancel={() => setConfirmando(false)}
       />
 
-      {/* EL COMENTARIO OBLIGATORIO: sin el por qué, un cerrado no se toca
-          (lo mismo que exige la base, con el mismo mínimo de 10). */}
+      {/* CADA CAMBIO CON SU COMENTARIO: sin el por qué de cada punto, no
+          se escribe nada (lo mismo que exige la base, mínimo 10). */}
       <Modal
         open={comentando}
         onClose={() => setComentando(false)}
-        title="Por qué cambia la nota"
+        title="Por qué cambia cada valor"
         footer={
           <div className="flex items-center justify-between gap-2">
             <Button variant="ghost" onClick={() => setComentando(false)} disabled={guardandoCambio}>
               Cancelar
             </Button>
-            <Button onClick={() => void modificar()} disabled={guardandoCambio || comentario.trim().length < 10}>
-              {guardandoCambio ? 'Guardando…' : 'Guardar y recalcular'}
+            <Button
+              onClick={() => void modificar()}
+              disabled={guardandoCambio || !comentariosListos(cambiosSel)}
+            >
+              {guardandoCambio
+                ? 'Guardando…'
+                : `Guardar ${cambiosSel.length} cambio${cambiosSel.length === 1 ? '' : 's'}`}
             </Button>
           </div>
         }
       >
         <p className="text-xs leading-relaxed text-slate-600">
-          Estás cambiando el % declarado del cierre de <b>{departamento}</b> en {etiquetaPeriodo(periodo)}. La nota se
-          recalcula con la misma cuenta de siempre y se vuelve a aplicar a los pagos <b>pendientes</b> (los que ya se
-          pagaron no se tocan). El comentario queda anotado en la historia del cierre, con los valores de antes y después.
+          Cada % que cambió lleva <b>su propio comentario</b> (mínimo 10 caracteres): es lo que queda en la historia
+          del corte y en el papel. La nota se recalcula con la misma cuenta de siempre y, si el cierre está cerrado,
+          se vuelve a aplicar a los pagos <b>pendientes</b> (los que ya se pagaron no se tocan).
         </p>
-        <Field
-          label="Comentario (obligatorio)"
-          hint="Mínimo 10 caracteres: el por qué de la modificación. Ej.: «Se corrigió la conciliación de botes: faltaba una sucursal en el archivo»."
-          className="mt-4"
-        >
-          <Textarea
-            value={comentario}
-            onChange={(e) => setComentario(e.target.value)}
-            rows={3}
-            placeholder="Por qué cambia la nota…"
-            aria-label="Comentario de la modificación"
-            className="w-full resize-none text-xs"
-          />
-        </Field>
+        <div className="mt-3 space-y-3">
+          {cambiosSel.map((c) => {
+            const ind = indicadores.find((x) => x.id === c.indicador_id)
+            const comentario = comentarios[c.indicador_id] ?? ''
+            const corto = comentario.trim().length > 0 && comentario.trim().length < 10
+            return (
+              <div key={c.indicador_id} className="rounded-xl border border-slate-200 p-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-xs font-bold text-slate-800">{ind?.nombre ?? c.indicador_id}</p>
+                  <p className="text-xs font-bold tabular-nums text-slate-600">
+                    {c.antes ?? '—'} % → {c.porcentaje} %
+                  </p>
+                </div>
+                <Field
+                  label="Comentario (obligatorio)"
+                  hint="Mínimo 10 caracteres: por qué cambia ESTE valor."
+                  className="mt-2"
+                >
+                  <Textarea
+                    value={comentario}
+                    onChange={(e) => setComentarios((m) => ({ ...m, [c.indicador_id]: e.target.value }))}
+                    rows={2}
+                    placeholder="Por qué cambia…"
+                    aria-label={`Comentario de ${ind?.nombre ?? c.indicador_id}`}
+                    className="w-full resize-none text-xs"
+                  />
+                </Field>
+                {corto ? (
+                  <p className="mt-1 text-[11px] font-semibold text-amber-600">
+                    Faltan {10 - comentario.trim().length} caracteres para el mínimo.
+                  </p>
+                ) : null}
+              </div>
+            )
+          })}
+        </div>
       </Modal>
     </div>
   )

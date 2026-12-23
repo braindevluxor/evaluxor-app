@@ -1156,10 +1156,13 @@ describe('cierres · modificar los valores, con el por qué escrito', () => {
     expect(pagina).toContain('if (!modificando) void declarar')
     expect(pagina).toContain('setValoresGuardados({ ...crudo })')
 
-    // El COMENTARIO es obligatorio, con el MISMO mínimo que la base.
-    expect(pagina).toContain('Por qué cambia la nota')
+    // CADA CAMBIO con SU propio comentario, con el MISMO mínimo que la base.
+    expect(pagina).toContain('Por qué cambia cada valor')
+    expect(pagina).toContain('comentariosListos')
     expect(pagina).toContain('comentario.trim().length < 10')
+    expect(pagina).toContain('setComentarios(Object.fromEntries')
     expect(pagina).toContain('modificarValoresCerrados')
+    expect(pagina).toContain('comentario: (comentarios[c.indicador_id]')
     expect(datos).toContain("rpc('cierre_modificar_valores'")
 
     // Y las modificaciones se LEEN para llevarlas al papel.
@@ -1169,8 +1172,11 @@ describe('cierres · modificar los valores, con el por qué escrito', () => {
 
   it('la base exige el comentario y deja la movida anotada', () => {
     expect(sql).toContain('create or replace function public.cierre_modificar_valores(')
-    // Sin comentario de 10 caracteres no pasa ni el trigger.
+    // CADA % modificado necesita SU comentario (mismo mínimo que la tabla)
+    // y queda en SU propia fila de la historia.
     expect(sql).toContain('length(trim(comentario)) >= 10')
+    expect(sql).toContain('Cada %% modificado necesita su propio comentario')
+    expect(sql).toContain('UNA FILA POR VALOR MODIFICADO')
     expect(sql).toContain("current_setting('app.cierre_modificacion', true)")
     // Con el CERRADO recalcula con la MISMA cuenta que al cerrar y reaplica
     // a los pagos; con el ABIERTO sólo guarda los %.

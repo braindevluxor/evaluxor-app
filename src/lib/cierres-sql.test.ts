@@ -462,18 +462,21 @@ describe('cierres-indicadores.sql · el cierre', () => {
       return r.rows[0].id
     }
     const devoluciones = await idDe('devoluciones_25_dias')
-    const cambios = JSON.stringify([{ indicador_id: devoluciones, porcentaje: 100 }])
     const motivo = 'Se corrigió el punto de devoluciones: el archivo venía incompleto.'
+    /** Cada % va con SU comentario (así lo manda la pantalla). */
+    const valor = (comentario: string) =>
+      JSON.stringify([{ indicador_id: devoluciones, porcentaje: 100, comentario }])
 
     await conRol(EVALUADOR, async () => {
-      // SIN COMENTARIO (o con uno corto) no se toca nada.
+      // SIN COMENTARIO (o con uno corto) no se toca nada: cada % modificado
+      // tiene que traer el SUYO.
       await expect(
-        db.query(`select public.cierre_modificar_valores($1, $2, 'corto', $3)`, [PERIODO, DEPTO, cambios])
+        db.query(`select public.cierre_modificar_valores($1, $2, $3)`, [PERIODO, DEPTO, valor('corto')])
       ).rejects.toThrow(/comentario/i)
 
       const r = await db.query<{ r: { nota_anterior: number; nota_nueva: number; pagos: number } }>(
-        `select public.cierre_modificar_valores($1, $2, $3, $4) as r`,
-        [PERIODO, DEPTO, motivo, cambios]
+        `select public.cierre_modificar_valores($1, $2, $3) as r`,
+        [PERIODO, DEPTO, valor(motivo)]
       )
       // La nota era 60 (tres puntos aprobados); devoluciones_25_dias pasa
       // de 50 a 100 —llega a su objetivo de 95— y suma su peso de 15.
@@ -525,8 +528,18 @@ describe('cierres-indicadores.sql · el cierre', () => {
       const abierto = await db.query<{
         r: { nota_anterior: number | null; nota_nueva: number | null; pagos: number; estado: string }
       }>(
-        `select public.cierre_modificar_valores($1, $2, $3, $4) as r`,
-        ['2026-12', DEPTO, 'Un comentario largo suficiente para pasar la guarda.', cambios]
+        `select public.cierre_modificar_valores($1, $2, $3) as r`,
+        [
+          '2026-12',
+          DEPTO,
+          JSON.stringify([
+            {
+              indicador_id: devoluciones,
+              porcentaje: 100,
+              comentario: 'Un comentario largo suficiente para pasar la guarda.'
+            }
+          ])
+        ]
       )
       expect(abierto.rows[0].r).toMatchObject({
         nota_anterior: null,
@@ -548,19 +561,68 @@ describe('cierres-indicadores.sql · el cierre', () => {
     const ind = await db.query<{ id: string }>(
       `select id from public.cierre_indicador where departamento = '${DEPTO}' limit 1`
     )
-    const cuerpo = JSON.stringify([{ indicador_id: ind.rows[0].id, porcentaje: 99 }])
-    const motivo = 'Un comentario largo suficiente para pasar la guarda.'
+    const cuerpo = JSON.stringify([
+      {
+        indicador_id: ind.rows[0].id,
+        porcentaje: 99,
+        comentario: 'Un comentario largo suficiente para pasar la guarda.'
+      }
+    ])
 
     await conRol(GERENTE_TH, async () => {
       await expect(
-        db.query(`select public.cierre_modificar_valores($1, $2, $3, $4)`, [PERIODO, DEPTO, motivo, cuerpo])
+        db.query(`select public.cierre_modificar_valores($1, $2, $3)`, [PERIODO, DEPTO, cuerpo])
       ).rejects.toThrow(/permiso/i)
     })
     await conAnon(async () => {
       await expect(
-        db.query(`select public.cierre_modificar_valores($1, $2, $3, $4)`, [PERIODO, DEPTO, motivo, cuerpo])
+        db.query(`select public.cierre_modificar_valores($1, $2, $3)`, [PERIODO, DEPTO, cuerpo])
       ).rejects.toThrow(/permission denied/i)
     })
+  })
+
+  it('CADA % modificado queda con SU propio comentario: una fila por valor', async () => {
+    const idDe = async (clave: string): Promise<string> => {
+      const r = await db.query<{ id: string }>(
+        `select id from public.cierre_indicador where departamento = '${DEPTO}' and clave = '${clave}'`
+      )
+      return r.rows[0].id
+    }
+    const devoluciones = await idDe('devoluciones_25_dias')
+    const botes = await idDe('conciliacion_botes')
+    const cambios = JSON.stringify([
+      { indicador_id: devoluciones, porcentaje: 60, comentario: 'Se corrigió el archivo de devoluciones.' },
+      { indicador_id: botes, porcentaje: 90, comentario: 'Faltaba una sucursal en el reporte de botes.' }
+    ])
+
+    await conRol(EVALUADOR, async () => {
+      await db.query(`select public.cierre_modificar_valores($1, $2, $3)`, [PERIODO, DEPTO, cambios])
+    })
+
+    const filas = await db.query<{
+      comentario: string
+      valores: { indicador_id: string; antes: number; despues: number }[]
+    }>(
+      `select comentario, valores from public.cierre_cambio where cierre_id =
+         (select id from public.cierre where periodo = '${PERIODO}' and departamento = '${DEPTO}')
+         and comentario in ('Se corrigió el archivo de devoluciones.', 'Faltaba una sucursal en el reporte de botes.')`
+    )
+    // UNA FILA POR VALOR, cada una con SU comentario (el orden depende del
+    // `now()` de la transacción, así que se compara por comentario).
+    expect(filas.rows).toHaveLength(2)
+    expect(filas.rows.map((f) => f.comentario).sort()).toEqual([
+      'Faltaba una sucursal en el reporte de botes.',
+      'Se corrigió el archivo de devoluciones.'
+    ])
+    const porComentario = Object.fromEntries(filas.rows.map((f) => [f.comentario, f.valores]))
+    // Y cada fila trae SU cambio, sin el comentario adentro (ese va en su
+    // columna).
+    expect(porComentario['Se corrigió el archivo de devoluciones.']).toMatchObject([
+      { indicador_id: devoluciones, despues: 60 }
+    ])
+    expect(porComentario['Faltaba una sucursal en el reporte de botes.']).toMatchObject([
+      { indicador_id: botes, despues: 90 }
+    ])
   })
 })
 

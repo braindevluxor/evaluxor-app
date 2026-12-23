@@ -634,26 +634,27 @@ export async function cerrarCierre(
 }
 
 /**
- * MODIFICAR LOS % DECLARADOS de un cierre CERRADO.
+ * MODIFICAR LOS % DECLARADOS de un corte.
  *
- * Es la ÚNICA puerta para tocar un cerrado, y viene con dos condiciones:
- * el COMENTARIO es obligatorio (mínimo 10 caracteres: el por qué cambia la
- * nota) y todo se hace de una — la RPC recalcula la nota con la MISMA
- * cuenta que al cerrar, la vuelve a aplicar a los pagos PENDIENTES y deja
- * la movida anotada en `cierre_cambio` (antes/después, quién y cuándo).
+ * Es la ÚNICA puerta para tocar un valor, y viene con dos condiciones:
+ * CADA % va con SU COMENTARIO (mínimo 10 caracteres: el por qué de ese
+ * cambio) y todo se hace de una — la RPC recalcula la nota con la MISMA
+ * cuenta que al cerrar, la vuelve a aplicar a los pagos PENDIENTES y
+ * deja UNA FILA en `cierre_cambio` POR VALOR: qué punto, de cuánto a
+ * cuánto, con qué comentario, quién y cuándo.
  *
- * Devuelve la nota vieja, la nueva y a cuántos pagos se aplicó.
+ * Devuelve la nota vieja, la nueva, a cuántos pagos se aplicó y el estado
+ * del cierre (en un ABIERTO las notas vienen en null: todavía no hay
+ * nota aplicada).
  */
 export async function modificarValoresCerrados(
   periodo: string,
   departamento: string,
-  comentario: string,
-  valores: { indicador_id: string; porcentaje: number }[]
+  valores: { indicador_id: string; porcentaje: number; comentario: string }[]
 ): Promise<{ nota_anterior: number | null; nota_nueva: number | null; pagos: number; estado: string }> {
   const { data, error } = await supabase.rpc('cierre_modificar_valores', {
     p_periodo: periodo,
     p_departamento: departamento,
-    p_comentario: comentario,
     p_valores: valores
   })
   if (error) throw new Error(mensajeDeError(error.message))

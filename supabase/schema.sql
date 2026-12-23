@@ -6204,22 +6204,27 @@ revoke execute on function public.cierre_pagos_pendientes(text, text) from publi
 grant  execute on function public.cierre_pagos_pendientes(text, text) to authenticated;
 
 -- ---------------------------------------------------------------------------
--- MODIFICAR UN CIERRE CERRADO — CON EL POR QUÉ ESCRITO
+-- MODIFICAR LOS VALORES DE UN CORTE — CADA % CON SU PROPIO COMENTARIO
 --
 -- Cerrar es plata: la nota se escribe en los pagos. Por eso un cerrado no
--- se toca… salvo por ESTA vía, que exige el MOTIVO y deja constancia:
+-- se toca… salvo por ESTA vía, que exige el POR QUÉ de CADA cambio y
+-- deja constancia:
 --
---   · el COMENTARIO es obligatorio (mínimo 10 caracteres);
---   · los % nuevos entran de una, para un cierre que YA está cerrado;
+--   · cada % modificado viene con SU COMENTARIO (mínimo 10 caracteres);
 --   · la nota se recalcula con la MISMA cuenta que al cerrar —se reabre en
 --     la transacción y se vuelve a llamar a `cerrar_indicadores`— y se
 --     vuelve a aplicar a los pagos PENDIENTES (los ya pagados no se tocan);
---   · todo queda anotado en `cierre_cambio`: quién, cuándo, qué punto, de
---     cuánto a cuánto y con qué comentario.
+--   · UNA FILA DE `cierre_cambio` POR VALOR MODIFICADO: qué punto, de
+--     cuánto a cuánto, con qué comentario, quién y cuándo.
 --
--- Todo en UNA transacción: o se modifica con su comentario, su nota y su
+-- Todo en UNA transacción: o se modifica con sus comentarios, su nota y su
 -- auditoría, o no se modifica nada.
+--
+-- La firma vieja (con un comentario único) queda afuera: `drop` antes de
+-- crear, para que no queden DOS funciones con el mismo nombre.
 -- ---------------------------------------------------------------------------
+drop function if exists public.cierre_modificar_valores(text, text, text, jsonb);
+
 create table if not exists public.cierre_cambio (
   id uuid primary key default gen_random_uuid(),
   cierre_id uuid not null references public.cierre (id) on delete cascade,
@@ -6250,13 +6255,13 @@ create policy cierre_cambio_select on public.cierre_cambio
 create or replace function public.cierre_modificar_valores(
   p_periodo text,
   p_departamento text,
-  p_comentario text,
   p_valores jsonb
 ) returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   v_cierre_id uuid;
   v_estado text;
   v_comentario text;
+  v_item jsonb;
   v_nota_anterior numeric;
   v_nota_nueva numeric;
   v_pagos int := 0;
@@ -6267,14 +6272,6 @@ declare
 begin
   if not (public.es_lider() or public.es_evaluador()) then
     raise exception 'No tenés permiso para modificar un cierre.';
-  end if;
-
-  -- EL COMENTARIO: lo que justifica que la nota cambie. Sin eso no se toca
-  -- nada — el mismo mínimo que pide el trigger. Vale para ABIERTO y para
-  -- CERRADO: la modificación siempre queda explicada.
-  v_comentario := btrim(coalesce(p_comentario, ''));
-  if length(v_comentario) < 10 then
-    raise exception 'Dejá un comentario de al menos 10 caracteres explicando por qué cambia la nota.';
   end if;
 
   if p_valores is null or jsonb_typeof(p_valores) <> 'array' or jsonb_array_length(p_valores) = 0 then
@@ -6288,13 +6285,13 @@ begin
     raise exception 'No existe el cierre de ese período para ese departamento.';
   end if;
 
-  -- EL PERMISO DEL TRIGGER: el motivo viaja en una GUC de la transacción y
-  -- la mira `cierre_cerrado` para dejar pasar SÓLO esto. No se queda en la
-  -- sesión: al terminar la transacción, el cerrado sigue cerrado. (En un
-  -- ABIERTO la GUC no hace falta, pero tampoco estorba.)
-  perform set_config('app.cierre_modificacion', v_comentario, true);
-
   for v_reg in select * from jsonb_array_elements(p_valores) loop
+    -- CADA % CON SU PROPIO COMENTARIO: sin el por qué de ESTE punto no
+    -- pasa — y es el mismo que viaja en la GUC que abre el trigger.
+    v_comentario := btrim(coalesce(v_reg->>'comentario', ''));
+    if length(v_comentario) < 10 then
+      raise exception 'Cada %% modificado necesita su propio comentario (mínimo 10 caracteres).';
+    end if;
     if coalesce(v_reg->>'indicador_id', '') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
       raise exception 'La modificación viene con un indicador inválido.';
     end if;
@@ -6315,6 +6312,11 @@ begin
       from public.cierre_valor v
      where v.cierre_id = v_cierre_id and v.indicador_id = (v_reg->>'indicador_id')::uuid;
 
+    -- EL PERMISO DEL TRIGGER: el motivo viaja en una GUC de la transacción
+    -- y la mira `cierre_cerrado` para dejar pasar SÓLO esto. No se queda en
+    -- la sesión: al terminar la transacción, el cerrado sigue cerrado.
+    perform set_config('app.cierre_modificacion', v_comentario, true);
+
     insert into public.cierre_valor (cierre_id, indicador_id, porcentaje, updated_at)
     values (v_cierre_id, (v_reg->>'indicador_id')::uuid, (v_reg->>'porcentaje')::numeric, now())
     on conflict (cierre_id, indicador_id)
@@ -6323,7 +6325,8 @@ begin
     v_cambios := v_cambios || jsonb_build_array(jsonb_build_object(
       'indicador_id', v_reg->>'indicador_id',
       'antes', v_antes,
-      'despues', (v_reg->>'porcentaje')::numeric
+      'despues', (v_reg->>'porcentaje')::numeric,
+      'comentario', v_comentario
     ));
   end loop;
 
@@ -6353,10 +6356,17 @@ begin
     v_nota_nueva := null;
   end if;
 
-  insert into public.cierre_cambio
-    (cierre_id, comentario, nota_anterior, nota_nueva, valores, modificado_por)
-  values
-    (v_cierre_id, v_comentario, v_nota_anterior, v_nota_nueva, v_cambios, auth.uid());
+  -- UNA FILA POR VALOR MODIFICADO, cada una con SU comentario: la
+  -- historia se lee valor por valor (y el papel imprime una línea por
+  -- cada una). El objeto que queda en `valores` es el cambio, sin el
+  -- comentario — ese va en su columna.
+  for v_item in select * from jsonb_array_elements(v_cambios) loop
+    insert into public.cierre_cambio
+      (cierre_id, comentario, nota_anterior, nota_nueva, valores, modificado_por)
+    values
+      (v_cierre_id, v_item->>'comentario', v_nota_anterior, v_nota_nueva,
+       jsonb_build_array(v_item - 'comentario'), auth.uid());
+  end loop;
 
   return jsonb_build_object(
     'nota_anterior', v_nota_anterior,
@@ -6366,8 +6376,8 @@ begin
   );
 end $$;
 
-revoke execute on function public.cierre_modificar_valores(text, text, text, jsonb) from public, anon;
-grant  execute on function public.cierre_modificar_valores(text, text, text, jsonb) to authenticated;
+revoke execute on function public.cierre_modificar_valores(text, text, jsonb) from public, anon;
+grant  execute on function public.cierre_modificar_valores(text, text, jsonb) to authenticated;
 
 -- LOS SEIS DE INVENTARIO, precargados. Los pesos suman 100 y los objetivos
 -- son un PARTIDA DE EJEMPLO: el Líder los ajusta desde la pantalla de Cierres
