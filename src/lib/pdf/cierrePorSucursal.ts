@@ -117,6 +117,27 @@ function okDe(i: CierreIndicador, cumple: boolean): boolean | null {
 }
 
 /**
+ * Los puntos de UNA CELDA de esta cara: la MISMA cuenta que la nota, con
+ * un ajuste — si la celda está VERDE (su fuente dice que cumple), aporta
+ * sus puntos aunque el número no llegue al objetivo del indicador.
+ *
+ * Pasaba con las API de Talento Humano: la fuente juzga con SU regla (la
+ * rotación, por ejemplo, cumple con un número BAJO) y el papel quedaba
+ * con verdes de «4,6% / 0» — o cumple y aporta, o no cumple y no aporta.
+ *
+ * `ok === null` (gris, sin meta) y `ok === false` siguen con la cuenta de
+ * siempre. Sólo cambia ésta cara: la columna del pie —la de la nota— sigue
+ * saliendo de `puntosDe`.
+ */
+function puntosDeCelda(i: CierreIndicador, pct: number | null, ok: boolean | null): number | null {
+  if (ok !== true) return puntosDe(i, pct)
+  if (pct === null) return null
+  const peso = Number(i.peso) || 0
+  const bruto = i.proporcional ? (peso * pct) / 100 : peso
+  return Math.round(Math.min(peso, bruto) * 100) / 100
+}
+
+/**
  * El número de vuelta de una celda, para poder compararla con el promedio
  * de su columna: `«3,8»` →3,8. Las que no traen dato («—», «S/D») dan
  * null y no entran a la cuenta.
@@ -353,20 +374,18 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
         // El % de la tienda: sus departamentos que llegaron a la meta.
         const pct =
           t.departamentos > 0 ? Math.round((t.cumple / t.departamentos) * 1000) / 10 : null
+        const ok = pct === null ? null : okDe(i, t.cumpleUmbral)
         mapa.set(
           canon(t.sucursal),
-          pct === null
-            ? sinDato
-            : { texto: numeroPor(pct), ok: okDe(i, t.cumpleUmbral), puntos: puntosDe(i, pct) }
+          pct === null ? sinDato : { texto: numeroPor(pct), ok, puntos: puntosDeCelda(i, pct, ok) }
         )
       }
     } else if (fuente === 'delivery') {
       for (const f of entrada.delivery?.filas ?? []) {
+        const ok = f.valor === null ? null : okDe(i, f.ok)
         mapa.set(
           canon(f.nombre),
-          f.valor === null
-            ? sinDato
-            : { texto: numeroPor(f.valor), ok: okDe(i, f.ok), puntos: puntosDe(i, f.valor) }
+          f.valor === null ? sinDato : { texto: numeroPor(f.valor), ok, puntos: puntosDeCelda(i, f.valor, ok) }
         )
       }
     } else if (fuente === 'th') {
@@ -387,16 +406,14 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
         if (g.valores.length > 0) {
           const promedio =
             Math.round((g.valores.reduce((a, b) => a + b, 0) / g.valores.length) * 100) / 100
-          mapa.set(suc, {
-            texto: numeroPor(promedio),
-            ok: okDe(i, g.cumplen === g.total),
-            puntos: puntosDe(i, promedio)
-          })
+          const ok = okDe(i, g.cumplen === g.total)
+          mapa.set(suc, { texto: numeroPor(promedio), ok, puntos: puntosDeCelda(i, promedio, ok) })
         } else {
           const pct = Math.round((g.cumplen / g.total) * 100)
           // SIN el '%' en el texto: lo pone el formato de la celda
           // («50% / 5»), igual que en las demás.
-          mapa.set(suc, { texto: numeroPor(pct), ok: okDe(i, pct === 100), puntos: puntosDe(i, pct) })
+          const ok = okDe(i, pct === 100)
+          mapa.set(suc, { texto: numeroPor(pct), ok, puntos: puntosDeCelda(i, pct, ok) })
         }
       }
     } else if (fuente === 'desglose') {

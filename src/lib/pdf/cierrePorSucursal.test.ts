@@ -389,17 +389,19 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
     })
 
     const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas]))
-    // Rotación: el número de SU fila…
-    expect(por.get('Acacias')?.[0]).toMatchObject({ texto: '3', ok: true })
-    expect(por.get('La Mora')?.[0]).toMatchObject({ texto: '7', ok: false })
+    // Rotación: el número de SU fila… y la VERDE aporta su peso aunque el
+    // número no llegue al objetivo — la roja no aporta nada.
+    expect(por.get('Acacias')?.[0]).toMatchObject({ texto: '3', ok: true, puntos: 10 })
+    expect(por.get('La Mora')?.[0]).toMatchObject({ texto: '7', ok: false, puntos: 0 })
     // Permisos: sin número → el % de SUS filas (1 de 2 = 50 %)…
-    expect(por.get('Acacias')?.[1]).toMatchObject({ texto: '50', ok: false })
-    expect(por.get('La Mora')?.[1]).toMatchObject({ texto: '100', ok: true })
+    expect(por.get('Acacias')?.[1]).toMatchObject({ texto: '50', ok: false, puntos: 0 })
+    expect(por.get('La Mora')?.[1]).toMatchObject({ texto: '100', ok: true, puntos: 10 })
     // …y el presupuesto (áreas) no se mezcla con ninguna tienda.
     expect(por.get('Acacias')?.[2]).toMatchObject({ texto: '—', ok: null })
     expect(por.get('La Mora')?.[2]).toMatchObject({ texto: '—', ok: null })
-    // Sin filas de más: La Mora jala (10 de sus puntos), Acacias no.
-    expect(m.filas.map((f) => f.sucursal)).toEqual(['La Mora', 'Acacias'])
+    // Sin filas de más: las DOS jalan ahora (10 c/u) y el desempate es el
+    // alfabético.
+    expect(m.filas.map((f) => f.sucursal)).toEqual(['Acacias', 'La Mora'])
     expect(m.sinDesglose).toBe(0)
   })
 
@@ -430,16 +432,19 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
 
     const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas[0]]))
     // Las cuatro caen en SU fila oficial con el nombre del catálogo…
-    expect(por.get('San Diego')).toMatchObject({ texto: '3', ok: true })
-    expect(por.get('Euromaxx Villas de Aragua')).toMatchObject({ texto: '4', ok: true })
-    expect(por.get('IPSFA Maracay')).toMatchObject({ texto: '2', ok: false })
-    expect(por.get('IPSFA Barquisimeto')).toMatchObject({ texto: '1', ok: true })
-    // …sin abrir filas de más (en orden alfabético, como se imprimen).
+    // …y la VERDE aporta su peso aunque el número no llegue al objetivo
+    // (la roja, en cambio, no aporta nada).
+    expect(por.get('San Diego')).toMatchObject({ texto: '3', ok: true, puntos: 10 })
+    expect(por.get('Euromaxx Villas de Aragua')).toMatchObject({ texto: '4', ok: true, puntos: 10 })
+    expect(por.get('IPSFA Maracay')).toMatchObject({ texto: '2', ok: false, puntos: 0 })
+    expect(por.get('IPSFA Barquisimeto')).toMatchObject({ texto: '1', ok: true, puntos: 10 })
+    // …sin abrir filas de más: las tres que jalan (10 c/u) van primero en
+    // orden alfabético y la que no, al final.
     expect(m.filas.map((f) => f.sucursal)).toEqual([
       'Euromaxx Villas de Aragua',
       'IPSFA Barquisimeto',
-      'IPSFA Maracay',
-      'San Diego'
+      'San Diego',
+      'IPSFA Maracay'
     ])
   })
 
@@ -827,5 +832,39 @@ describe('pintarPaginaPorSucursal · la columna que no se imprime', () => {
     // Y el pie aclara que sus puntos SIGUEN en los totales: son la misma
     // cuenta con la que sale la nota.
     expect(t).toContain('no se muestra en esta cara')
+  })
+
+  it('la celda VERDE aporta, pero la columna del pie sigue con la cuenta de la nota', () => {
+    const ROTACION = ind({
+      id: 'th9',
+      clave: 'rotacion',
+      nombre: 'Rotación de personal',
+      departamento: 'Talento Humano',
+      fuente: 'CSV',
+      peso: 20,
+      objetivo: 95
+    })
+    const m = matrizPorSucursal({
+      indicadores: [ROTACION],
+      // El % declarado NO llega al objetivo: la columna no aporta…
+      valores: { th9: '50' },
+      promedios: {},
+      metas: null,
+      delivery: null,
+      sucursales: ['Luxor Central'],
+      importes: {
+        rotacion: {
+          tipo: 'th',
+          // …pero la tienda está VERDE según su fuente.
+          r: { filas: [{ nombre: 'Luxor Central', valor: 3, ok: true }] }
+        }
+      }
+    })
+
+    // La CELDA verde aporta su peso entero (no es proporcional)…
+    expect(m.filas[0].celdas[0]).toMatchObject({ texto: '3', ok: true, puntos: 20 })
+    expect(m.filas[0].puntos).toBe(20)
+    // …y la columna del pie —la de la nota— sigue en 0.
+    expect(m.columnas[0].puntos).toBe(0)
   })
 })
