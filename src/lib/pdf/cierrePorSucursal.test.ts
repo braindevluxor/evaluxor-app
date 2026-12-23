@@ -237,15 +237,15 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
 
     // UNA FILA POR OFICIAL (el catálogo completo), con el nombre del
     // catálogo — ni «ACACIAS» ni «Las Acacias» sueltas. El ORDEN es de
-    // mayor a menor puntaje: las6 con dato empatan, y los dos IPSFA
-    // —que no traen metas— se van al final.
+    // mayor a menor puntaje: la VERDE se lleva el peso completo y sube,
+    // y los dos IPSFA —que no traen metas— se van al final.
     expect(m.filas.map((f) => f.sucursal)).toEqual([
       'Circulo Militar',
       'El Bosque',
       'El Castaño',
-      'Euromaxx Villas de Aragua',
       'La Mora',
       'Las Acacias',
+      'Euromaxx Villas de Aragua',
       'IPSFA Barquisimeto',
       'IPSFA Maracay'
     ])
@@ -282,11 +282,12 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
       delivery: null,
       sucursales: CATALOGO
     })
-    // Las dos IPSFA son las ÚNICAS con dato: van arriba; el resto, que
-    // no trae metas, se queda sin puntaje y se lista en alfabético.
+    // Las dos IPSFA son las ÚNICAS con dato: van arriba (la VERDE con el
+    // peso completo primero); el resto, que no trae metas, se queda sin
+    // puntaje y se lista en alfabético.
     expect(m.filas.map((f) => f.sucursal)).toEqual([
-      'IPSFA Barquisimeto',
       'IPSFA Maracay',
+      'IPSFA Barquisimeto',
       'Circulo Militar',
       'El Bosque',
       'El Castaño',
@@ -340,12 +341,12 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
     expect(por.get('San Diego')).toMatchObject({ texto: '75', ok: true })
     // …y VILLAS DE ARAGUA en Euromaxx Villas de Aragua (por contenido).
     expect(por.get('Euromaxx Villas de Aragua')).toMatchObject({ texto: '75', ok: false })
-    // Con una fila por oficial, sin abrirlas de más.
-    // Euromaxx y San Diego empatan (75 % de metas); La Mora, sin datos,
-    // se va al final.
+    // Con una fila por oficial, sin abrirlas de más. San Diego está
+    // VERDE (peso completo) y se adelanta a Euromaxx, que está en rojo y
+    // sólo prorratea; La Mora, sin datos, se va al final.
     expect(m.filas.map((f) => f.sucursal)).toEqual([
-      'Euromaxx Villas de Aragua',
       'San Diego',
+      'Euromaxx Villas de Aragua',
       'La Mora'
     ])
   })
@@ -834,7 +835,7 @@ describe('pintarPaginaPorSucursal · la columna que no se imprime', () => {
     expect(t).toContain('no se muestra en esta cara')
   })
 
-  it('la celda VERDE aporta, pero la columna del pie sigue con la cuenta de la nota', () => {
+  it('la celda VERDE aporta el PESO COMPLETO, y la columna del pie sigue con la nota', () => {
     const ROTACION = ind({
       id: 'th9',
       clave: 'rotacion',
@@ -842,7 +843,10 @@ describe('pintarPaginaPorSucursal · la columna que no se imprime', () => {
       departamento: 'Talento Humano',
       fuente: 'CSV',
       peso: 20,
-      objetivo: 95
+      objetivo: 70,
+      // Como la REAL de Talento Humano: proporcional, así que sin este
+      // arreglo la verde daría 20 × 3 % = 0,6 en vez de sus 20.
+      proporcional: true
     })
     const m = matrizPorSucursal({
       indicadores: [ROTACION],
@@ -861,7 +865,7 @@ describe('pintarPaginaPorSucursal · la columna que no se imprime', () => {
       }
     })
 
-    // La CELDA verde aporta su peso entero (no es proporcional)…
+    // La CELDA verde se lleva el PESO COMPLETO (20), no el prorrateo…
     expect(m.filas[0].celdas[0]).toMatchObject({ texto: '3', ok: true, puntos: 20 })
     expect(m.filas[0].puntos).toBe(20)
     // …y la columna del pie —la de la nota— sigue en 0.

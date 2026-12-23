@@ -117,24 +117,27 @@ function okDe(i: CierreIndicador, cumple: boolean): boolean | null {
 }
 
 /**
- * Los puntos de UNA CELDA de esta cara: la MISMA cuenta que la nota, con
- * un ajuste — si la celda está VERDE (su fuente dice que cumple), aporta
- * sus puntos aunque el número no llegue al objetivo del indicador.
+ * Los puntos de UNA CELDA de esta cara: si la celda está VERDE —su fuente
+ * dijo que cumple—, aporta su PESO COMPLETO; si no, la cuenta de siempre.
  *
  * Pasaba con las API de Talento Humano: la fuente juzga con SU regla (la
  * rotación, por ejemplo, cumple con un número BAJO) y el papel quedaba
- * con verdes de «4,6% / 0» — o cumple y aporta, o no cumple y no aporta.
+ * con verdes de «4,6% / 0». Y como Rotación y Ausentismo son
+ * PROPORCIONALES, el prorrateo les daba 0,92 en vez del peso entero:
+ * verde = cumple = el peso completo.
  *
- * `ok === null` (gris, sin meta) y `ok === false` siguen con la cuenta de
- * siempre. Sólo cambia ésta cara: la columna del pie —la de la nota— sigue
- * saliendo de `puntosDe`.
+ * Los PRORRATEADOS SIN META no cambian: su % ES el aporte, no hay peso
+ * que dar (y sin meta la puerta de `alcanzaElPunto` está siempre abierta).
+ * `ok === null` (gris) y `ok === false` (rojo) siguen con `puntosDe`.
+ *
+ * Sólo cambia ésta cara: la columna del pie —la de la nota— sigue saliendo
+ * de `puntosDe`, así que la nota no se mueve.
  */
 function puntosDeCelda(i: CierreIndicador, pct: number | null, ok: boolean | null): number | null {
-  if (ok !== true) return puntosDe(i, pct)
   if (pct === null) return null
-  const peso = Number(i.peso) || 0
-  const bruto = i.proporcional ? (peso * pct) / 100 : peso
-  return Math.round(Math.min(peso, bruto) * 100) / 100
+  if (sinObjetivo(i)) return puntosDe(i, pct)
+  if (ok !== true) return puntosDe(i, pct)
+  return Math.round((Number(i.peso) || 0) * 100) / 100
 }
 
 /**
