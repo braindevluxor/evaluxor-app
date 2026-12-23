@@ -905,3 +905,53 @@ export async function verImagenCierros(ruta: string): Promise<void> {
     throw e
   }
 }
+
+/* --- El PDF que firma PRESIDENCIA para el pago (mismo bucket) ------------ */
+
+/** El nombre FIJO del archivo: uno por corte, y un re-subido lo reemplaza. */
+const PDF_PRESIDENCIA = 'presidencia.pdf'
+
+/** `2026-11/talento-humano/presidencia.pdf`: la ruta del PDF del corte. */
+function rutaPdfPresidencia(periodo: string, departamento: string): string {
+  // La carpeta es la MISMA que la de los CSV del corte (mismo slug), con
+  // el nombre fijo en el lugar del indicador.
+  return carpetaCsv(periodo, departamento, PDF_PRESIDENCIA)
+}
+
+/**
+ * SUBE EL PDF FIRMADO POR PRESIDENCIA de ese corte: es el documento con el
+ * que se paga, así que va con nombre fijo — un re-subido lo reemplaza (el
+ * bucket es privado y `cierres_gestion` cubre insert y update).
+ */
+export async function subirPdfPresidencia(
+  periodo: string,
+  departamento: string,
+  archivo: File
+): Promise<{ nombre: string; ruta: string }> {
+  const esPdf = archivo.type === 'application/pdf' || archivo.name.toLowerCase().endsWith('.pdf')
+  if (!esPdf) throw new Error('El archivo tiene que ser un PDF.')
+  const ruta = rutaPdfPresidencia(periodo, departamento)
+  const { error } = await supabase.storage
+    .from('cierres')
+    .upload(ruta, archivo, { upsert: true, contentType: 'application/pdf' })
+  if (error) throw error
+  return { nombre: PDF_PRESIDENCIA, ruta }
+}
+
+/**
+ * EL PDF DE PRESIDENCIA de ese corte, si ya está. `null` = todavía no lo
+ * subieron (la pantalla sólo entonces ofrece «Ver»).
+ */
+export async function pdfPresidenciaDe(
+  periodo: string,
+  departamento: string
+): Promise<{ nombre: string; ruta: string } | null> {
+  const ruta = rutaPdfPresidencia(periodo, departamento)
+  const carpeta = ruta.split('/').slice(0, -1).join('/')
+  const { data, error } = await supabase.storage
+    .from('cierres')
+    .list(carpeta, { limit: 10, sortBy: { column: 'updated_at', order: 'desc' } })
+  if (error) throw error
+  if (!(data ?? []).some((f) => f.name === PDF_PRESIDENCIA)) return null
+  return { nombre: PDF_PRESIDENCIA, ruta }
+}

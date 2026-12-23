@@ -1190,3 +1190,25 @@ describe('cierres · modificar los valores, con el por qué escrito', () => {
     expect(pdfKpi).toContain('Modificado el ')
   })
 })
+
+describe('cierres · el PDF que firma Presidencia para el pago', () => {
+  it('se sube y se ve desde el menú Acciones, en el bucket de cierres', () => {
+    // La capa: uno por corte, con nombre fijo, en el MISMO bucket privado
+    // que los CSV y las capturas — sus políticas ya lo cubren, así que no
+    // hace falta SQL nuevo.
+    expect(datos).toContain('export async function subirPdfPresidencia')
+    expect(datos).toContain('export async function pdfPresidenciaDe')
+    expect(datos).toContain("const PDF_PRESIDENCIA = 'presidencia.pdf'")
+    expect(datos).toContain(".from('cierres')")
+    // Sólo entra un PDF.
+    expect(datos).toContain('El archivo tiene que ser un PDF.')
+
+    // En la pantalla: subir (o cambiar) y ver, desde Acciones y sólo con
+    // permiso para cerrar.
+    expect(pagina).toContain('Subir PDF de Presidencia')
+    expect(pagina).toContain('Cambiar PDF de Presidencia')
+    expect(pagina).toContain('Ver PDF de Presidencia')
+    expect(pagina).toContain('subirPdfPresidencia(periodo, departamento, archivo)')
+    expect(pagina).toContain('pdfPresidenciaDe(p, d)')
+  })
+})

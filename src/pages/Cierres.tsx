@@ -108,11 +108,13 @@ import {
   modificarValoresCerrados,
   notaDeCierre,
   pagosPendientesDe,
+  pdfPresidenciaDe,
   promediosDe,
   sinObjetivo,
   subirCsvCierros,
   subirImagenCierros,
   subirJsonCierros,
+  subirPdfPresidencia,
   verImagenCierros,
   valorDeOtroCierre,
   type Cierre,
@@ -1406,6 +1408,9 @@ export function CierresPage() {
   const [comentarios, setComentarios] = useState<Record<string, string>>({})
   /** Los cambios que ve el modal: los MISMOS que se van a mandar. */
   const [cambiosSel, setCambiosSel] = useState<CambioPendiente[]>([])
+  /** El PDF que firma Presidencia para el pago de ESTE corte (si está). */
+  const [pdfPresidencia, setPdfPresidencia] = useState<{ nombre: string; ruta: string } | null>(null)
+  const [subiendoPdf, setSubiendoPdf] = useState(false)
   const [guardandoCambio, setGuardandoCambio] = useState(false)
   const [editandoPesos, setEditandoPesos] = useState(false)
   /** Qué punto automático está DESPLEGADO mostrando su detalle por sucursal. */
@@ -1956,24 +1961,29 @@ export function CierresPage() {
       setCierre(null)
       setIndicadores([])
       setValores({})
+      setPdfPresidencia(null)
       setCargando(false)
       return
     }
     setCargando(true)
     setError(null)
     try {
-      const [inds, estado, listaCambios] = await Promise.all([
+      const [inds, estado, listaCambios, pdfFirmado] = await Promise.all([
         listarIndicadores(d),
         listarCierre(p, d),
         // LAS MODIFICACIONES DE ESTE CORTE: si un punto se cambió a mano
         // (con su comentario), ni el automático ni el recálculo del archivo
         // lo vuelven a pisar. Va en la MISMA tanda para que el efecto de
         // sincronización las tenga apenas aparezca el cierre.
-        listarCambiosCierre(p, d).catch(() => [] as CierreCambio[])
+        listarCambiosCierre(p, d).catch(() => [] as CierreCambio[]),
+        // EL PDF QUE FIRMA PRESIDENCIA para el pago: si el bucket falla,
+        // el corte se carga igual (sin la opción de «Ver»).
+        pdfPresidenciaDe(p, d).catch(() => null)
       ])
       setIndicadores(inds)
       setCierre(estado.cierre)
       setCambios(listaCambios)
+      setPdfPresidencia(pdfFirmado)
       const modificados = new Set<string>()
       for (const c of listaCambios) for (const v of c.valores) modificados.add(v.indicador_id)
       const crudo: Record<string, string> = {}
@@ -3114,6 +3124,21 @@ export function CierresPage() {
     }
   }
 
+  /** Sube el PDF firmado por Presidencia de ESTE corte (uno por corte). */
+  const subirPdfDePresidencia = async (archivo: File | undefined) => {
+    if (!archivo || subiendoPdf) return
+    setSubiendoPdf(true)
+    try {
+      const r = await subirPdfPresidencia(periodo, departamento, archivo)
+      setPdfPresidencia(r)
+      avisar(`PDF de Presidencia guardado para ${etiquetaPeriodo(periodo)}.`)
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo subir el PDF de Presidencia.', 'error')
+    } finally {
+      setSubiendoPdf(false)
+    }
+  }
+
   /** Peso y objetivo de un punto: sólo el Líder, y sólo mientras edita. */
   const guardarPeso = async (
     indicador: CierreIndicador,
@@ -3485,6 +3510,49 @@ export function CierresPage() {
                     >
                       <Printer className="h-4 w-4 shrink-0 text-slate-400" /> Imprimir resultado
                     </button>
+                  ) : null}
+                  {/* EL PDF QUE FIRMA PRESIDENCIA para el pago: uno por
+                      corte, con nombre fijo. Subir (o cambiar) siempre;
+                      «Ver» sólo si ya está. */}
+                  {cierre && puedeCerrar ? (
+                    <>
+                      <div className="my-1.5 border-t border-slate-100" />
+                      <label
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-bold text-slate-700 hover:bg-slate-50"
+                        title="PDF firmado por Presidencia para el pago de este corte"
+                      >
+                        <Upload className="h-4 w-4 shrink-0 text-slate-400" />
+                        {subiendoPdf
+                          ? 'Subiendo…'
+                          : pdfPresidencia
+                            ? 'Cambiar PDF de Presidencia'
+                            : 'Subir PDF de Presidencia'}
+                        <input
+                          type="file"
+                          accept="application/pdf,.pdf"
+                          className="hidden"
+                          onChange={(e) => {
+                            const archivo = e.target.files?.[0]
+                            e.target.value = ''
+                            void subirPdfDePresidencia(archivo)
+                          }}
+                        />
+                      </label>
+                      {pdfPresidencia ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAccionesAbiertas(false)
+                            // El helper es genérico: baja el archivo y lo abre en una pestaña.
+                            void verImagenCierros(pdfPresidencia.ruta)
+                          }}
+                          title={`Abrir ${pdfPresidencia.nombre}`}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Download className="h-4 w-4 shrink-0 text-slate-400" /> Ver PDF de Presidencia
+                        </button>
+                      ) : null}
+                    </>
                   ) : null}
                   {cierre && !cerrado && puedeCerrar ? (
                     <>
