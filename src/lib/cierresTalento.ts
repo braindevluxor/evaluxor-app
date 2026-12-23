@@ -50,8 +50,17 @@ const UMBRAL_COBERTURA = 95
  * `config.tolerancia` del punto (lo que se edita en «Pesos y objetivos»)
  * y, si no trae, de la semilla (5 % y 2 %). Los demás puntos no tienen
  * tolerancia: `null`.
+ *
+ * EVALUACIÓN EN SUCURSAL es la excepción sin semilla: su tolerancia es
+ * el MÍNIMO desde el que prorratean sus puntos en la cara «Por sucursal»
+ * (ahí se reparten los 25 de «Control del presupuesto»), así que sólo
+ * tiene la que se le cargue — sin configurar, `null` y no hay mínimo.
  */
 export function toleranciaDe(clave: string, config: unknown): number | null {
+  if (clave === 'evaluacion_sucursal') {
+    const t = config && typeof config === 'object' ? (config as Record<string, unknown>).tolerancia : null
+    return typeof t === 'number' && Number.isFinite(t) && t >= 0 && t <= 100 ? t : null
+  }
   const porDefecto =
     clave === 'rotacion_personal' ? UMBRAL_ROTACION : clave === 'ausentismo' ? UMBRAL_AUSENTISMO : null
   if (porDefecto === null) return null

@@ -194,6 +194,11 @@ describe('toleranciaDe · la tolerancia editable de Rotación y Ausentismo', () 
     // Los demás puntos no tienen tolerancia: `null`.
     expect(toleranciaDe('permisos_vigencia', { tolerancia: 3 })).toBeNull()
     expect(toleranciaDe('cobertura_plantilla', null)).toBeNull()
+    // EVALUACIÓN EN SUCURSAL: no trae semilla, sólo la que se le cargue
+    // (es el mínimo desde el que prorratea en la cara «Por sucursal»).
+    expect(toleranciaDe('evaluacion_sucursal', { tolerancia: 65 })).toBe(65)
+    expect(toleranciaDe('evaluacion_sucursal', null)).toBeNull()
+    expect(toleranciaDe('evaluacion_sucursal', { tolerancia: 'x' })).toBeNull()
   })
 
   it('rotación con tolerancia 3,5 %: 3,4 pasa y 3,6 no (con la de 5 % pasan las dos)', () => {

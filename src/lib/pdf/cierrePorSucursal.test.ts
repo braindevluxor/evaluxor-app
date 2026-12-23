@@ -484,8 +484,9 @@ describe('cruce de nombres · las fuentes traen la misma tienda con distinto for
     expect(por.get('San Diego')?.[1]).toMatchObject({ texto: '3,8', ok: true })
     expect(por.get('La Mora')?.[1]).toMatchObject({ texto: '4,6', ok: true })
     expect(por.get('San Diego')?.[0]).toMatchObject({ texto: '91', ok: false })
-    // …con los nombres oficiales de la evaluación, sin filas de más.
-    expect(m.filas.map((f) => f.sucursal)).toEqual(['La Mora', 'San Diego'])
+    // …con los nombres oficiales de la evaluación, sin filas de más. El
+    // orden es por puntaje y San Diego evaluó mejor (91 vs 88).
+    expect(m.filas.map((f) => f.sucursal)).toEqual(['San Diego', 'La Mora'])
   })
 
   it('Reporte de monitores imprime EL % que cargó el Líder, por tienda', () => {
@@ -869,6 +870,51 @@ describe('pintarPaginaPorSucursal · la columna que no se imprime', () => {
     expect(m.filas[0].celdas[0]).toMatchObject({ texto: '3', ok: true, puntos: 20 })
     expect(m.filas[0].puntos).toBe(20)
     // …y la columna del pie —la de la nota— sigue en 0.
+    expect(m.columnas[0].puntos).toBe(0)
+  })
+
+  it('Evaluación en sucursal reparte los 25 de «presupuesto», prorrateados y sólo desde la tolerancia', () => {
+    const EVALUACION = ind({
+      id: 'ev1',
+      clave: 'evaluacion_sucursal',
+      nombre: 'Evaluación en sucursal',
+      departamento: 'Talento Humano',
+      fuente: 'EVALUACION',
+      peso: 0,
+      objetivo: 70,
+      // La tolerancia que se carga en «Pesos y objetivos»: el mínimo.
+      config: { tolerancia: 65 }
+    })
+    const PRESUPUESTO = ind({
+      id: 'pr1',
+      clave: 'presupuesto',
+      nombre: 'Control del presupuesto',
+      departamento: 'Talento Humano',
+      fuente: 'CSV',
+      peso: 25,
+      objetivo: 100
+    })
+    const m = matrizPorSucursal({
+      indicadores: [EVALUACION, PRESUPUESTO],
+      valores: { ev1: '80', pr1: '0' },
+      promedios: {
+        evaluacion_sucursal: prom([
+          { sucursal: 'Luxor Central', promedio: 80 },
+          { sucursal: 'La Mora', promedio: 40 }
+        ])
+      },
+      metas: null,
+      delivery: null,
+      sucursales: ['Luxor Central', 'La Mora']
+    })
+
+    const por = new Map(m.filas.map((f) => [f.sucursal, f.celdas[0]]))
+    // La que llega a la tolerancia (80 ≥ 65) prorratea los 25: 20 puntos.
+    expect(por.get('Luxor Central')).toMatchObject({ texto: '80', puntos: 20 })
+    // La que se queda por debajo (40 < 65) no aporta nada.
+    expect(por.get('La Mora')).toMatchObject({ texto: '40', puntos: 0 })
+    // Y la columna del pie sigue con el peso del punto (0): la nota no
+    // cambia — esto es sólo para esta cara.
     expect(m.columnas[0].puntos).toBe(0)
   })
 })

@@ -3924,7 +3924,11 @@ export function CierresPage() {
                   // bien (5 % y 2 % por defecto). Es lo único que se
                   // edita de esos puntos además del peso.
                   const tolerancia = toleranciaDe(i.clave, i.config)
-                  const toleranciaEditable = tolerancia !== null
+                  // EVALUACIÓN EN SUCURSAL TAMBIÉN la lleva: es el mínimo
+                  // desde el que prorratea en la cara «Por sucursal» (ahí
+                  // se reparten los 25 de «Control del presupuesto»). Si
+                  // todavía no trae, se carga acá.
+                  const toleranciaEditable = tolerancia !== null || i.clave === 'evaluacion_sucursal'
                   const totalUnidades =
                     imp?.tipo === 'saldos'
                       ? Math.round(imp.r.localizaciones.reduce((s, l) => s + l.unidades, 0) * 100) / 100
@@ -4398,7 +4402,10 @@ export function CierresPage() {
                             {/* LA TOLERANCIA: Rotación y Ausentismo miden
                                 un umbral POR SUCURSAL (por debajo de X %),
                                 no el objetivo del punto. Vacía = la de la
-                                semilla (5 % y 2 %). */}
+                                semilla (5 % y 2 %). Evaluación en sucursal
+                                la lleva también: es el mínimo desde el que
+                                prorratea en la cara «Por sucursal» (sin
+                                cargar, no hay mínimo). */}
                             {toleranciaEditable ? (
                               <span className="flex items-center gap-1">
                                 <input
@@ -4446,10 +4453,14 @@ export function CierresPage() {
                                       : 'Que no baje'
                                     : `${i.objetivo}%`}
                             </span>
-                            {toleranciaEditable ? (
+                            {toleranciaEditable && tolerancia !== null ? (
                               <span
                                 className="text-[11px] text-slate-400"
-                                title="Tolerancia: todas las sucursales por debajo de este %."
+                                title={
+                                  i.clave === 'evaluacion_sucursal'
+                                    ? 'Mínimo desde el que prorratea sus puntos en la cara «Por sucursal».'
+                                    : 'Tolerancia: todas las sucursales por debajo de este %.'
+                                }
                               >
                                 tol {tolerancia}%
                               </span>

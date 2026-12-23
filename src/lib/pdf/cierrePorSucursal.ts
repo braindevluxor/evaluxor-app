@@ -8,7 +8,7 @@ import {
   type PromedioAutomatico
 } from '../data/cierres'
 import type { ResultadoMetasSucursales } from '../cierresCompras'
-import type { ResultadoTH } from '../cierresTalento'
+import { toleranciaDe, type ResultadoTH } from '../cierresTalento'
 import { etiquetaPeriodo } from '../data/bonos'
 import {
   ESTILO_TABLA,
@@ -451,6 +451,24 @@ export function matrizPorSucursal(entrada: EntradaMatriz): MatrizPorSucursal {
         }
       }
     }
+    // EVALUACIÓN EN SUCURSAL: acá se reparten los 25 PUNTOS de «Control
+    // del presupuesto» (que no sale en esta cara), PRORRATEADOS y sólo a
+    // partir de la TOLERANCIA del punto —por debajo, 0—. Sólo ésta cara:
+    // la columna del pie sigue con el peso propio del punto (0) y la nota
+    // no se mueve.
+    if (i.clave === 'evaluacion_sucursal') {
+      const peso = Number(activos.find((x) => x.clave === 'presupuesto')?.peso) || 25
+      const tolerancia = toleranciaDe(i.clave, i.config)
+      for (const [llave, celda] of mapa) {
+        const pct = numeroDeCelda(celda)
+        if (pct === null) continue
+        const bruto = (peso * pct) / 100
+        const puntos =
+          tolerancia !== null && pct < tolerancia ? 0 : Math.round(bruto * 100) / 100
+        mapa.set(llave, { ...celda, puntos })
+      }
+    }
+
     return { fuente, mapa, sinDato }
   })
 

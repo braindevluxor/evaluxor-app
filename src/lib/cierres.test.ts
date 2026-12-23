@@ -505,6 +505,9 @@ describe('cierres · dónde vive', () => {
     expect(pagina).toContain("toleranciaDe('ausentismo', indicador?.config)")
     // La fila muestra la tolerancia vigente (la del config o la semilla).
     expect(pagina).toContain('const tolerancia = toleranciaDe(i.clave, i.config)')
+    // EVALUACIÓN EN SUCURSAL TAMBIÉN la edita: es el mínimo desde el que
+    // prorratea sus puntos en la cara «Por sucursal», y no trae semilla.
+    expect(pagina).toContain("tolerancia !== null || i.clave === 'evaluacion_sucursal'")
   })
 
   it('Talento Humano: Cobertura, Rotación y Ausentismo se PRORRATEAN', () => {
