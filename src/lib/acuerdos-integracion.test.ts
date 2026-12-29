@@ -691,6 +691,32 @@ describe('acuerdos comerciales · la tabla de proveedores', () => {
     expect(pagina).toContain('}, [proveedores])')
     expect(pagina).toContain("vista === 'proveedores' ? (")
   })
+
+  it('un proveedor DADO DE BAJA no se pierde: se busca, se ve y se reactiva', () => {
+    // El caso real: «Pastas Capri» no aparecía en el buscador —la lista
+    // sólo traía `activo = true`— pero su `unique (nombre)` bloqueaba el
+    // alta: «no lo encuentro y me dice que ya existe».
+    // La capa de datos puede pedir los de baja…
+    expect(datos).toContain('incluirInactivos')
+    // …pero por defecto siguen saliendo sólo los activos (el selector de
+    // un acuerdo y el resto de las pantallas no cambian).
+    expect(datos).toContain(".eq('activo', true)")
+    // La tabla los pide TODOS y oculta los de baja con su casillero.
+    expect(pagina).toContain('listarProveedores({ incluirInactivos: true })')
+    expect(pagina).toContain('Dados de baja')
+    expect(pagina).toContain('mostrarBaja')
+    // El buscador compara SIN acentos ni espacios de más…
+    expect(pagina).toContain('normalizarTexto(buscar)')
+    expect(datos).toContain('export function normalizarTexto')
+    // …y al crear, si el nombre ya está aunque esté de baja, se REACTIVA
+    // en vez de devolver un «ya existe» sin salida.
+    expect(datos).toContain("error.code !== '23505'")
+    expect(datos).toContain('estaba dado de baja')
+    expect(datos).toContain('export async function reactivarProveedor')
+    // La fila de un dado de baja trae su botón de vuelta.
+    expect(pagina).toContain('Reactivar proveedor')
+    expect(pagina).toContain('reactivarDeBaja(p)')
+  })
 })
 
 describe('acuerdos comerciales · el plano aprovecha el ancho de la pantalla', () => {

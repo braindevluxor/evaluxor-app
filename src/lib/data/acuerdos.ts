@@ -205,14 +205,42 @@ export async function crearOpcionCatalogo(clase: ClaseCatalogo, valor: string): 
 
 /* --- Proveedores ----------------------------------------------------------- */
 
-export async function listarProveedores(): Promise<Proveedor[]> {
-  const { data, error } = await supabase
+/**
+ * El texto COMPARABLE: minúsculas, sin acentos y con un solo espacio.
+ *
+ * Para buscar y para chocar contra el `unique (nombre)` de la base sin
+ * que «PASTAS CAPRÍ» o «PASTAS  CAPRI» pasen por ser otro proveedor
+ * distinto de «PASTAS CAPRI».
+ */
+export function normalizarTexto(texto: string): string {
+  return texto
+    .normalize('NFD')
+    // Los diacríticos que quedan sueltos después de separar la letra.
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Los proveedores de la lista.
+ *
+ * POR DEFECTO sólo los ACTIVOS —que es lo que quieren el selector del
+ * formulario de acuerdo y el resto de las pantallas—. La TABLA de
+ * proveedores los pide todos (`incluirInactivos`) para poder buscar y
+ * ver también los dados de baja: si no, un proveedor dado de baja es
+ * invisible para el buscador pero su `unique (nombre)` sigue bloqueando
+ * el alta.
+ */
+export async function listarProveedores(opciones?: { incluirInactivos?: boolean }): Promise<Proveedor[]> {
+  let consulta = supabase
     .from('acuerdo_proveedor')
     .select(
       'id, nombre, rif, contacto, telefono, correo, color, activo, externo_id, termino_pago, n_contactos, ultima_orden'
     )
-    .eq('activo', true)
     .order('nombre')
+  if (!opciones?.incluirInactivos) consulta = consulta.eq('activo', true)
+  const { data, error } = await consulta
   if (error) throw error
   return (data ?? []) as Proveedor[]
 }
@@ -221,6 +249,9 @@ export async function listarProveedores(): Promise<Proveedor[]> {
  * Crea o edita un proveedor. El COLOR se asigna solo con la primera paleta
  * libre —es el que lo pinta en la lista y a su espacio en el plano— salvo
  * que venga uno explícito.
+ *
+ * Devuelve el AVISO que muestra la pantalla: crear y reactivar no dicen lo
+ * mismo, y quien lo creó tiene que saber que ya existía.
  */
 export async function guardarProveedor(entrada: {
   id?: string
@@ -230,7 +261,7 @@ export async function guardarProveedor(entrada: {
   telefono?: string
   correo?: string
   color?: string
-}): Promise<void> {
+}): Promise<{ mensaje: string }> {
   const nombre = entrada.nombre.trim().toUpperCase()
   if (!nombre) throw new Error('Escribí el nombre del proveedor.')
   // Todo lo del proveedor se guarda en MAYÚSCULAS (decisión de la pantalla).
@@ -246,17 +277,46 @@ export async function guardarProveedor(entrada: {
   if (entrada.id) {
     const { error } = await supabase.from('acuerdo_proveedor').update(cuerpo).eq('id', entrada.id)
     if (error) throw error
-    return
+    return { mensaje: 'Proveedor actualizado.' }
   }
 
   const existentes = await listarProveedores()
   const { error } = await supabase
     .from('acuerdo_proveedor')
     .insert({ ...cuerpo, color: entrada.color ?? colorLibre(existentes.map((p) => p.color)) })
-  if (error) {
-    if (error.code === '23505') throw new Error('Ya existe un proveedor con ese nombre.')
-    throw error
+  if (!error) return { mensaje: 'Proveedor creado.' }
+  if (error.code !== '23505') throw error
+
+  // EL NOMBRE YA ESTÁ EN LA BASE. El `unique (nombre)` NO mira el
+  // `activo`, así que un proveedor DADO DE BAJA bloquea el alta —y encima
+  // no aparece en el buscador, que sólo lista los activos: el caso
+  // exacto de «no lo encuentro y me dice que ya existe». Se lo busca
+  // (incluso dado de baja) y, si está así, se REACTIVA con lo cargado.
+  const todos = await listarProveedores({ incluirInactivos: true })
+  const encontrado =
+    todos.find((p) => p.nombre === nombre) ??
+    todos.find((p) => normalizarTexto(p.nombre) === normalizarTexto(nombre))
+  if (!encontrado) throw new Error('Ya existe un proveedor con ese nombre.')
+  if (encontrado.activo) {
+    const rif = encontrado.rif ? ` (RIF ${encontrado.rif})` : ''
+    throw new Error(`Ya existe un proveedor con ese nombre: ${encontrado.nombre}${rif}.`)
   }
+  // Lo que venga EN BLANCO conserva el dato que ya tenía el proveedor.
+  const conservar = (nuevo: string, viejo: string) => (nuevo === '' ? viejo : nuevo)
+  const { error: reactivar } = await supabase
+    .from('acuerdo_proveedor')
+    .update({
+      rif: conservar(cuerpo.rif, encontrado.rif),
+      contacto: conservar(cuerpo.contacto, encontrado.contacto),
+      telefono: conservar(cuerpo.telefono, encontrado.telefono),
+      correo: conservar(cuerpo.correo, encontrado.correo),
+      color: entrada.color ?? encontrado.color,
+      activo: true,
+      updated_at: cuerpo.updated_at
+    })
+    .eq('id', encontrado.id)
+  if (reactivar) throw reactivar
+  return { mensaje: `Proveedor reactivado: ${encontrado.nombre} estaba dado de baja.` }
 }
 
 /**
@@ -265,6 +325,16 @@ export async function guardarProveedor(entrada: {
  */
 export async function eliminarProveedor(id: string): Promise<void> {
   const { error } = await supabase.from('acuerdo_proveedor').update({ activo: false }).eq('id', id)
+  if (error) throw error
+}
+
+/**
+ * La vuelta de `eliminarProveedor`: vuelve a aparecer en las listas y en
+ * el selector de acuerdos. Los acuerdos y cobros no se tocaron al darlo
+ * de baja, así que no hay nada que restaurar.
+ */
+export async function reactivarProveedor(id: string): Promise<void> {
+  const { error } = await supabase.from('acuerdo_proveedor').update({ activo: true }).eq('id', id)
   if (error) throw error
 }
 

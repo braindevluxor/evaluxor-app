@@ -25,7 +25,9 @@ import {
   listarProveedores,
   listarSucursalesAcuerdos,
   listarTiposEspacio,
+  normalizarTexto,
   registrarCobro,
+  reactivarProveedor,
   subirContrato,
   quitarContrato,
   quitarDelPlano,
@@ -49,7 +51,7 @@ import { DetalleProveedor } from './DetalleProveedor'
 import { HistorialAcuerdos } from './HistorialAcuerdos'
 import { datosDeContrato, descargarContratoAcuerdo } from '../../lib/pdf/acuerdos'
 import { SelectorRango } from './SelectorRango'
-import { ChevronLeft, ChevronRight, Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Paperclip, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react'
 
 type Vista =
   | 'dashboard'
@@ -188,6 +190,13 @@ export function AcuerdosPage() {
   const [proveedores, setProveedores] = useState<Proveedor[]>([])
   /** El texto del buscador de la tabla de proveedores. */
   const [buscar, setBuscar] = useState('')
+  /**
+   * ¿La tabla muestra también los DADOS DE BAJA? Sin esto un proveedor
+   * dado de baja es invisible —el `activo` lo saca de la lista— pero su
+   * `unique (nombre)` sigue bloqueando un alta nueva: el caso de «no lo
+   * encuentro y me dice que ya existe».
+   */
+  const [mostrarBaja, setMostrarBaja] = useState(false)
   /** La columna por la que está ordenada la tabla (ciclo ASC → DESC). */
   const [ordenProv, setOrdenProv] = useState<Orden<OrdenProveedor>>({ campo: 'nombre', dir: 'asc' })
   /** La página visible (50 por página, como la planilla de gastos). */
@@ -203,16 +212,21 @@ export function AcuerdosPage() {
    * Los proveedores: filtrados por el buscador y ORDENADOS por la columna
    * elegida. Son ~4500 filas: sin el filtro no se puede usar la tabla, y
    * sin el orden no se encuentra nada a mano.
+   *
+   * EL FILTRO IGNORA MAYÚSCULAS, ACENTOS Y ESPACIOS DE MÁS: busca por
+   * `normalizarTexto`, así «pastas capri» encuentra «PASTAS  CAPRÍ».
+   * Los dados de baja se esconden salvo que se los pida.
    */
   const proveedoresFiltrados = useMemo(() => {
-    const q = buscar.trim().toLowerCase()
+    const q = normalizarTexto(buscar)
+    const base = mostrarBaja ? proveedores : proveedores.filter((p) => p.activo)
     const filtrados = q
-      ? proveedores.filter((p) =>
+      ? base.filter((p) =>
           [p.nombre, p.rif, p.contacto, p.telefono, p.correo, p.termino_pago].some((campo) =>
-            String(campo ?? '').toLowerCase().includes(q)
+            normalizarTexto(String(campo ?? '')).includes(q)
           )
         )
-      : proveedores
+      : base
     const valor = (p: Proveedor): string | number => {
       switch (ordenProv.campo) {
         case 'externo_id':
@@ -236,13 +250,16 @@ export function AcuerdosPage() {
       return ''
     }
     return ordenarPor(filtrados, valor, ordenProv.dir)
-  }, [proveedores, buscar, ordenProv])
+  }, [proveedores, buscar, ordenProv, mostrarBaja])
 
   /** La página visible y su porción de filas (con su numeración). */
   const paginasProv = Math.max(1, Math.ceil(proveedoresFiltrados.length / POR_PAGINA_PROVEEDORES))
   const paginaVisible = Math.min(paginaProv, paginasProv - 1)
   const desdeFila = paginaVisible * POR_PAGINA_PROVEEDORES
   const proveedoresVisibles = proveedoresFiltrados.slice(desdeFila, desdeFila + POR_PAGINA_PROVEEDORES)
+
+  /** Los ACTIVOS: lo único que ofrece el selector de un acuerdo nuevo. */
+  const proveedoresActivos = useMemo(() => proveedores.filter((p) => p.activo), [proveedores])
 
   /**
    * Cuántos proveedores traen TODO (contacto, teléfono y correo) y a
@@ -253,6 +270,8 @@ export function AcuerdosPage() {
   const completitud = useMemo(() => {
     const r = { completa: 0, sinTelefono: 0, sinCorreo: 0, sinContacto: 0, incompleta: 0 }
     for (const p of proveedores) {
+      // Los dados de baja no cuentan: el resumen es de lo VIGENTE.
+      if (!p.activo) continue
       const hayContacto = Boolean(p.contacto.trim())
       const hayTelefono = Boolean(p.telefono.trim())
       const hayCorreo = Boolean(p.correo.trim())
@@ -288,7 +307,9 @@ export function AcuerdosPage() {
         listarTiposEspacio(),
         listarCatalogo('FRECUENCIA'),
         listarCatalogo('TIPO_PAGO'),
-        listarProveedores(),
+        // TODOS, activos y dados de baja: la tabla busca sobre esta
+        // lista y oculta los de baja con el filtro de arriba.
+        listarProveedores({ incluirInactivos: true }),
         listarPlanos(),
         listarAcuerdos(),
         listarCobros(),
@@ -549,7 +570,7 @@ export function AcuerdosPage() {
     e.preventDefault()
     if (!formProveedor) return
     try {
-      await guardarProveedor({
+      const r = await guardarProveedor({
         id: editandoProveedor ?? undefined,
         nombre: formProveedor.nombre,
         rif: formProveedor.rif,
@@ -557,7 +578,7 @@ export function AcuerdosPage() {
         telefono: formProveedor.telefono,
         correo: formProveedor.correo
       })
-      avisar(editandoProveedor ? 'Proveedor actualizado.' : 'Proveedor creado.')
+      avisar(editandoProveedor ? 'Proveedor actualizado.' : r.mensaje)
       setFormProveedor(null)
       setEditandoProveedor(null)
       await cargar()
@@ -576,6 +597,21 @@ export function AcuerdosPage() {
       await cargar()
     } catch (e) {
       avisar(e instanceof Error ? e.message : 'No se pudo eliminar el proveedor.', 'error')
+    }
+  }
+
+  /**
+   * La vuelta de la baja, desde la fila: un proveedor dado de baja no
+   * aparece en el buscador ni en el selector de acuerdos, y su nombre
+   * sigue bloqueando un alta nueva.
+   */
+  const reactivarDeBaja = async (p: Proveedor) => {
+    try {
+      await reactivarProveedor(p.id)
+      avisar(`Proveedor reactivado: ${p.nombre}.`)
+      await cargar()
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo reactivar el proveedor.', 'error')
     }
   }
 
@@ -804,13 +840,17 @@ export function AcuerdosPage() {
             ))}
           </div>
 
-          {proveedores.length === 0 ? (
+          {proveedoresActivos.length === 0 ? (
             <EmptyState
               title="Sin proveedores"
               subtitle={
-                puedeGestionar
-                  ? 'Cargá el primer proveedor para poder alquilarle espacios.'
-                  : 'Todavía no se registró ningún proveedor.'
+                // Hay, pero todos dados de baja: es el síntoma de este
+                // caso, así que se dice dónde están.
+                proveedores.length > 0
+                  ? `Hay ${proveedores.length} dado(s) de baja: marcá «Dados de baja» para verlos.`
+                  : puedeGestionar
+                    ? 'Cargá el primer proveedor para poder alquilarle espacios.'
+                    : 'Todavía no se registró ningún proveedor.'
               }
             />
           ) : (
@@ -824,6 +864,18 @@ export function AcuerdosPage() {
                     : `Mostrando ${desdeFila + 1}–${desdeFila + proveedoresVisibles.length} de ${proveedoresFiltrados.length.toLocaleString('es-VE')}`}
                 </span>
                 <div className="flex flex-wrap items-center gap-2">
+                  <label
+                    className="flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-slate-600"
+                    title="Mostrar también los proveedores dados de baja"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={mostrarBaja}
+                      onChange={(e) => setMostrarBaja(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-slate-300"
+                    />
+                    Dados de baja
+                  </label>
                   <input
                     type="search"
                     value={buscar}
@@ -935,6 +987,18 @@ export function AcuerdosPage() {
                               >
                                 <Pencil className="h-4 w-4" />
                               </ButtonIcon>
+                              {p.activo ? null : (
+                                <ButtonIcon
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    void reactivarDeBaja(p)
+                                  }}
+                                  title="Reactivar proveedor"
+                                  aria-label={`Reactivar ${p.nombre}`}
+                                >
+                                  <RotateCcw className="h-4 w-4 text-emerald-600" />
+                                </ButtonIcon>
+                              )}
                               <ButtonIcon
                                 onClick={(e) => {
                                   e.stopPropagation()
@@ -1154,7 +1218,7 @@ export function AcuerdosPage() {
                     className="flex-1"
                   >
                     <option value="">— Elegí el proveedor —</option>
-                    {proveedores.map((p) => (
+                    {proveedoresActivos.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.nombre}
                       </option>
