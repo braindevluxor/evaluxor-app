@@ -249,6 +249,64 @@ export function resumenDeImagenes(cantidad: number): string {
     : `${cantidad} captura(s) subida(s): el punto no pasa (0 %).`
 }
 
+/* --- JUEGA Y GANA (un concurso por día) ----------------------------------- */
+
+/** La clave de «Juega y gana»: su meta NO es un crecimiento, son los días del mes. */
+export const CLAVE_JUEGA_GANA = 'redes_juega_gana'
+
+/**
+ * Los DÍAS del mes de un período `AAAA-MM` —la meta de «Juega y gana»—.
+ *
+ * `2026-02` → 28 (29 en bisiesto), `2026-12` → 31. `null` si el período no
+ * es un mes legible: ahí no hay meta que calcular y quien llama avisa, en
+ * vez de inventar un número.
+ */
+export function diasDelPeriodo(periodo: string): number | null {
+  const m = /^(\d{4})-(\d{2})$/.exec(periodo.trim())
+  if (!m) return null
+  const anio = Number(m[1])
+  const mes = Number(m[2])
+  if (mes < 1 || mes > 12) return null
+  // `new Date(año, mes, 0)` es el ÚLTIMO día del mes: 0 llega al de antes.
+  return new Date(anio, mes, 0).getDate()
+}
+
+/** Lo que sale del cálculo de Juega y gana. */
+export interface ResultadoJuegaGana {
+  /** Los concursos del mes, tal como se teclearon (lo negativo cuenta 0). */
+  concursos: number
+  /** La meta: los días del mes evaluado. */
+  dias: number
+  /** BINARIO: 100 con un concurso por día, 0 si falta aunque sea uno. */
+  porcentaje: number
+  /** El mensaje que se avisa al guardar. */
+  resumen: string
+}
+
+/**
+ * JUEGA Y GANA: la meta es UN CONCURSO POR DÍA del mes evaluado —un mes de
+ * 30 días pide 30 o más concursos—.
+ *
+ * BINARIO: `concursos ≥ días` → 100; con uno menos → 0. No hay punto
+ * intermedio: el indicador no es proporcional, así que paga todo o nada.
+ *
+ * `dias < 1` lanza: no hay mes que evaluar (período mal formado), y mejor
+ * que se avise que declarar un % inventado.
+ */
+export function juegaGana(concursos: number, dias: number): ResultadoJuegaGana {
+  if (!Number.isFinite(dias) || dias < 1) {
+    throw new Error('No se pudieron calcular los días del mes del período: revisá el período del cierre.')
+  }
+  const d = Math.round(dias)
+  const n = Number.isFinite(concursos) ? Math.max(0, Math.round(concursos)) : 0
+  const porcentaje = n >= d ? 100 : 0
+  const resumen =
+    porcentaje === 100
+      ? `Juega y gana: ${n} concursos sobre ${d} días del mes → 100 % (un concurso por día).`
+      : `Juega y gana: ${n} concursos sobre ${d} días del mes → 0 % (faltan ${d - n} para un concurso por día).`
+  return { concursos: n, dias: d, porcentaje, resumen }
+}
+
 /* --- DELIVERY (se importa de un Excel) ------------------------------------ */
 
 /**
@@ -360,6 +418,13 @@ export interface EvidenciaFila {
   actual: number
   crecimiento: number | null
   porcentaje: number | null
+  /**
+   * JUEGA Y GANA guarda SU dato en vez del crecimiento: los concursos del
+   * mes y los días contra los que se midieron, para reabrir el campo y
+   * volver a ver de dónde salió el %.
+   */
+  concursos?: number
+  dias?: number
 }
 
 /** Lo que se guarda de Marca propia. */

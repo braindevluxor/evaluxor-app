@@ -65,10 +65,13 @@ import {
   type ResultadoTH
 } from '../lib/cierresTalento'
 import {
+  CLAVE_JUEGA_GANA,
   GRUPOS_FORMULARIO,
   GRUPO_DE_CLAVE,
   deliveryDelMatriz,
+  diasDelPeriodo,
   esClaveDeFormulario,
+  juegaGana,
   marcaPropia,
   numeroDeCampo,
   numeroEs,
@@ -76,6 +79,7 @@ import {
   porcentajeDeCrecimiento,
   porcentajeDeImagenes,
   resumenDeImagenes,
+  type EvidenciaFila,
   type EvidenciaFormulario
 } from '../lib/cierresMercadeo'
 import {
@@ -1884,7 +1888,11 @@ export function CierresPage() {
           const campos: CamposGrupo = {}
           if (e.tipo === 'crecimiento' && e.filas) {
             for (const [clave, f] of Object.entries(e.filas)) {
-              campos[clave] = { anterior: String(f.anterior), actual: String(f.actual) }
+              // JUEGA Y GANA guarda SU dato: los concursos, no un crecimiento.
+              campos[clave] =
+                clave === CLAVE_JUEGA_GANA && typeof f.concursos === 'number'
+                  ? { concursos: String(f.concursos) }
+                  : { anterior: String(f.anterior), actual: String(f.actual) }
             }
           } else if (e.tipo === 'marca_propia' && e.marca) {
             campos[g.claves[0]] = {
@@ -2768,6 +2776,10 @@ export function CierresPage() {
         const e = parsearEvidencia(new TextDecoder().decode(await archivo.blob.arrayBuffer()))
         if (!e) continue
         if (e.tipo === 'crecimiento' && e.filas?.[clave]) {
+          // JUEGA Y GANA NO se arrastra: su meta son los días del mes que
+          // viene, no el último dato — arrastrar el número viejo sería
+          // declarar un concursos que no es del período.
+          if (clave === CLAVE_JUEGA_GANA) continue
           siguiente[clave] = { ...siguiente[clave], anterior: String(e.filas[clave].actual) }
           arrastro = true
         } else if (e.tipo === 'marca_propia' && e.marca) {
@@ -2862,13 +2874,43 @@ export function CierresPage() {
       }
 
       /* CRECIMIENTO: mes anterior contra mes actual, indicador por indicador. */
-      const filas: Record<
-        string,
-        { anterior: number; actual: number; crecimiento: number | null; porcentaje: number | null }
-      > = {}
+      const filas: Record<string, EvidenciaFila> = {}
       const detalles: string[] = []
       for (const i of puntos) {
         const f = campos[i.clave] ?? {}
+
+        /* JUEGA Y GANA: la meta son los DÍAS del mes, no un crecimiento. */
+        if (i.clave === CLAVE_JUEGA_GANA) {
+          const dias = diasDelPeriodo(periodo)
+          const concursos = numeroDeCampo(f.concursos ?? '')
+          if (dias === null) {
+            avisar(
+              `No se pudieron calcular los días de ${etiquetaPeriodo(periodo)}: revisá el período del cierre.`,
+              'aviso'
+            )
+            return
+          }
+          if (concursos === null) {
+            avisar(
+              `Falta la cantidad de concursos del mes de «${i.nombre}»: sin ese número no hay % que declarar.`,
+              'aviso'
+            )
+            return
+          }
+          const r = juegaGana(concursos, dias)
+          await declarar(i, String(r.porcentaje))
+          filas[i.clave] = {
+            anterior: 0,
+            actual: r.concursos,
+            crecimiento: null,
+            porcentaje: r.porcentaje,
+            concursos: r.concursos,
+            dias: r.dias
+          }
+          detalles.push(`Juega y gana ${r.concursos}/${r.dias} días → ${r.porcentaje} %`)
+          continue
+        }
+
         const anterior = numeroDeCampo(f.anterior ?? '')
         const actual = numeroDeCampo(f.actual ?? '')
         if (anterior === null || actual === null) {
@@ -4432,26 +4474,32 @@ export function CierresPage() {
                               title={
                                 conBanda
                                   ? 'Aprueba si el % declarado cae dentro de la banda.'
-                                  : i.crecimiento_min !== null
-                                    ? 'Crecimiento mínimo mensual: el % declarado es el crecimiento contra esta meta.'
-                                    : '% mínimo para aprobar.'
+                                  : i.clave === CLAVE_JUEGA_GANA
+                                    ? 'Un concurso por cada día del mes: 100 % sólo si hay tantos concursos como días.'
+                                    : i.crecimiento_min !== null
+                                      ? 'Crecimiento mínimo mensual: el % declarado es el crecimiento contra esta meta.'
+                                      : '% mínimo para aprobar.'
                               }
                             >
                               {/* EN LOS PUNTOS DE CRECIMIENTO manda
                                   `crecimiento_min`, no `objetivo`: el % que se
                                   declara ya viene escalado contra esa meta, así
-                                  que el objetivo es llegar al 100 %. */}
+                                  que el objetivo es llegar al 100 %. JUEGA Y
+                                  GANA es la excepción: su meta son los días del
+                                  mes, que el sistema calcula solo. */}
                               {sinObjetivo(i)
                                 ? i.proporcional
                                   ? 'Prorrateado'
                                   : 'Peso entero'
                                 : conBanda
                                   ? `${i.banda_min}–${i.banda_max}%`
-                                  : i.crecimiento_min !== null
-                                    ? i.crecimiento_min > 0
-                                      ? `+${i.crecimiento_min} % crec.`
-                                      : 'Que no baje'
-                                    : `${i.objetivo}%`}
+                                  : i.clave === CLAVE_JUEGA_GANA
+                                    ? '1 concurso/día'
+                                    : i.crecimiento_min !== null
+                                      ? i.crecimiento_min > 0
+                                        ? `+${i.crecimiento_min} % crec.`
+                                        : 'Que no baje'
+                                      : `${i.objetivo}%`}
                             </span>
                             {toleranciaEditable && tolerancia !== null ? (
                               <span
@@ -5428,6 +5476,7 @@ export function CierresPage() {
                         <td colSpan={6} className="px-4 py-3">
                           <FormularioCierre
                             grupo={grupoForm}
+                            periodo={periodo}
                             indicadores={indicadores}
                             datos={formularios[grupoForm] ?? {}}
                             onCampo={(clave, campo, valor) => campoFormulario(grupoForm, clave, campo, valor)}

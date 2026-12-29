@@ -153,10 +153,20 @@ describe('filasDeCierre · la tabla que se imprime', () => {
       fuente: 'API',
       config: { tolerancia: 3 }
     })
-    const filas = filasDeCierre([conBanda, conCrecimiento, queNoBaje, conTolerancia], {})
+    // JUEGA Y GANA trae `crecimiento_min` como las otras métricas de
+    // Redes, pero NO es lo que manda: su meta son los días del mes. Como
+    // la fila de grupo es UNA, la meta imprime las DOS reglas del grupo.
+    const juegaGana = ind({
+      id: 'j',
+      clave: 'redes_juega_gana',
+      nombre: 'Redes sociales · Juega y gana',
+      fuente: 'FORMULARIO',
+      crecimiento_min: 5
+    })
+    const filas = filasDeCierre([conBanda, conCrecimiento, queNoBaje, conTolerancia, juegaGana], {})
     expect(filas.map((f) => f.objetivo)).toEqual([
       '31–34%',
-      '+5 % crec.',
+      '+5 % crec. · 1 concurso/día',
       'Que no baje',
       '95% (tol 3%)'
     ])

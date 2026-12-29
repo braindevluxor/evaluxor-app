@@ -9,7 +9,7 @@ import {
   type NotaCierre
 } from '../data/cierres'
 import { etiquetaPeriodo } from '../data/bonos'
-import { GRUPOS_FORMULARIO, GRUPO_DE_CLAVE } from '../cierresMercadeo'
+import { CLAVE_JUEGA_GANA, GRUPOS_FORMULARIO, GRUPO_DE_CLAVE } from '../cierresMercadeo'
 import { toleranciaDe } from '../cierresTalento'
 import {
   ESTILO_TABLA,
@@ -160,13 +160,31 @@ function textoObjetivo(indicador: CierreIndicador): string {
   const conBanda = indicador.banda_min !== null && indicador.banda_max !== null
   const base = conBanda
     ? `${indicador.banda_min}–${indicador.banda_max}%`
-    : indicador.crecimiento_min !== null
-      ? indicador.crecimiento_min > 0
-        ? `+${indicador.crecimiento_min} % crec.`
-        : 'Que no baje'
-      : `${indicador.objetivo}%`
+    : // JUEGA Y GANA no es de crecimiento: su meta son los días del mes,
+      // que el sistema calcula solo («1 concurso/día»), no el +5 % de las
+      // otras métricas de Redes.
+      indicador.clave === CLAVE_JUEGA_GANA
+        ? '1 concurso/día'
+        : indicador.crecimiento_min !== null
+          ? indicador.crecimiento_min > 0
+            ? `+${indicador.crecimiento_min} % crec.`
+            : 'Que no baje'
+          : `${indicador.objetivo}%`
   const tolerancia = toleranciaDe(indicador.clave, indicador.config)
   return tolerancia === null ? base : `${base} (tol ${numero(tolerancia)}%)`
+}
+
+/**
+ * La meta de la FILA DE GRUPO: las DIFERENTES de sus miembros, unidas.
+ *
+ * Redes sociales es UNA fila con cinco métricas y hoy DOS reglas —cuatro
+ * de crecimiento y «Juega y gana» contra los días del mes—: con la meta
+ * del primero sólo, el papel diría «+5 % crec.» para un punto que no se
+ * mide así. Si todas dan lo mismo (el caso normal), sale una sola.
+ */
+function textoObjetivoDeGrupo(miembros: readonly CierreIndicador[]): string {
+  const metas = [...new Set(miembros.map((m) => textoObjetivo(m)))]
+  return metas.join(' · ')
 }
 
 /**
@@ -227,7 +245,7 @@ export function filasDeCierre(
       fuente: etiquetaFuente(i),
       // La fila de grupo suma los pesos de TODOS sus miembros.
       peso: esPrimeroDeGrupo && g ? Math.round(miembros.reduce((s, m) => s + m.peso, 0) * 100) / 100 : i.peso,
-      objetivo: textoObjetivo(i),
+      objetivo: esPrimeroDeGrupo && g ? textoObjetivoDeGrupo(miembros) : textoObjetivo(i),
       declarado,
       resultado: declarado === null ? 'Sin declarar' : aprobado ? 'Aprobado' : 'No aprueba',
       aporte

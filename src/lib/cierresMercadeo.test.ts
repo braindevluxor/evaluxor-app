@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   GRUPO_DE_CLAVE,
   GRUPOS_FORMULARIO,
+  CLAVE_JUEGA_GANA,
   crecimiento,
   deliveryDelMatriz,
+  diasDelPeriodo,
   esClaveDeFormulario,
+  juegaGana,
   marcaPropia,
   numeroDeCampo,
   parsearEvidencia,
@@ -234,6 +237,58 @@ describe('Diseño y publicidad · el objetivo es que no haya capturas', () => {
     expect(resumenDeImagenes(0)).toContain('Sin capturas')
     expect(resumenDeImagenes(3)).toContain('3 captura')
     expect(resumenDeImagenes(3)).toContain('0 %')
+  })
+})
+
+describe('diasDelPeriodo · la meta de Juega y gana', () => {
+  it('cuenta los días del mes del período', () => {
+    expect(diasDelPeriodo('2026-12')).toBe(31)
+    expect(diasDelPeriodo('2026-04')).toBe(30)
+    expect(diasDelPeriodo('2026-02')).toBe(28)
+    // Bisiesto: la meta se calcula, no se escribe a mano.
+    expect(diasDelPeriodo('2028-02')).toBe(29)
+  })
+
+  it('un período ilegible no inventa días: devuelve null', () => {
+    expect(diasDelPeriodo('2026')).toBeNull()
+    expect(diasDelPeriodo('2026-13')).toBeNull()
+    expect(diasDelPeriodo('')).toBeNull()
+  })
+})
+
+describe('juegaGana · un concurso por día del mes', () => {
+  it('con un concurso por día llega al 100 %, y si sobran también', () => {
+    expect(juegaGana(30, 30)).toMatchObject({ concursos: 30, dias: 30, porcentaje: 100 })
+    expect(juegaGana(45, 30).porcentaje).toBe(100)
+    // El caso del usuario al revés: 30 concursos en un mes de 31 no llegan.
+    expect(juegaGana(30, 31).porcentaje).toBe(0)
+  })
+
+  it('con uno menos no llega: BINARIO, sin puntos intermedios', () => {
+    expect(juegaGana(29, 30).porcentaje).toBe(0)
+    expect(juegaGana(0, 30).porcentaje).toBe(0)
+    // No es proporcional: 29 de 30 no declara 96,67 %.
+    expect(juegaGana(29, 30).porcentaje).not.toBeCloseTo(96.67, 2)
+  })
+
+  it('el aviso dice los dos números y cuántos faltan', () => {
+    expect(juegaGana(28, 30).resumen).toContain('28 concursos sobre 30 días')
+    expect(juegaGana(28, 30).resumen).toContain('faltan 2')
+    expect(juegaGana(30, 30).resumen).toContain('100 %')
+  })
+
+  it('sin días que evaluar lanza, en vez de declarar un % inventado', () => {
+    expect(() => juegaGana(10, 0)).toThrow('días del mes')
+    expect(() => juegaGana(10, Number.NaN)).toThrow('días del mes')
+  })
+
+  it('lo negativo cuenta cero', () => {
+    expect(juegaGana(-5, 30).concursos).toBe(0)
+  })
+
+  it('es el indicador de Redes que NO va con crecimiento', () => {
+    expect(CLAVE_JUEGA_GANA).toBe('redes_juega_gana')
+    expect(GRUPOS_FORMULARIO.redes.claves).toContain(CLAVE_JUEGA_GANA)
   })
 })
 

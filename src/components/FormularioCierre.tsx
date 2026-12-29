@@ -3,7 +3,10 @@ import type { ChangeEvent } from 'react'
 import { Badge, Button, cn } from './ui'
 import type { CierreIndicador } from '../lib/data/cierres'
 import {
+  CLAVE_JUEGA_GANA,
   GRUPOS_FORMULARIO,
+  diasDelPeriodo,
+  juegaGana,
   marcaPropia,
   numeroDeCampo,
   numeroEs,
@@ -11,6 +14,7 @@ import {
   porcentajeDeImagenes,
   resumenDeImagenes
 } from '../lib/cierresMercadeo'
+import { etiquetaPeriodo } from '../lib/data/bonos'
 
 /**
  * EL FORMULARIO DE UN PUNTO DE MERCADEO
@@ -22,7 +26,9 @@ import {
  *
  *  · CRECIMIENTO — Redes sociales (cinco métricas) y Acuerdos comerciales
  *    (Negociación y Recaudación): una tabla con mes anterior y mes actual
- *    por métrica, el crecimiento en vivo y el % que se va a declarar.
+ *    por métrica, el crecimiento en vivo y el % que se va a declarar. La
+ *    EXCEPCIÓN es «Juega y gana»: su meta son los DÍAS del mes, así que va
+ *    en su propio bloque con un solo campo —los concursos del mes— y el %  *    binario en vivo (un concurso por día o nada).
  *  · MARCA PROPIA — un campo con los SKU incorporados, la deuda que venía
  *    y los productos que dejaron de exhibirse.
  *  · IMÁGENES — Diseño y publicidad: subir capturas y nada más; el punto
@@ -39,6 +45,8 @@ export type CamposGrupo = Record<string, Record<string, string>>
 export interface FormularioCierreProps {
   /** La clave del grupo en `GRUPOS_FORMULARIO`. */
   grupo: string
+  /** El período del cierre (`AAAA-MM`): de ahí salen los días de «Juega y gana». */
+  periodo: string
   /** Los indicadores del departamento: el panel filtra los SUYOS. */
   indicadores: CierreIndicador[]
   /** Lo que se tecleó en cada campo. */
@@ -64,6 +72,7 @@ const CLASE_CAMPO =
 
 export function FormularioCierre({
   grupo,
+  periodo,
   indicadores,
   datos,
   onCampo,
@@ -86,6 +95,11 @@ export function FormularioCierre({
     .map((clave) => indicadores.find((i) => i.clave === clave))
     .filter((i): i is CierreIndicador => !!i)
   if (filas.length === 0) return null
+
+  // JUEGA Y GANA NO ES DE CRECIMIENTO: su meta son los días del mes, así
+  // que se saca de la tabla y va en su propio bloque, con un solo campo.
+  const juega = g.tipo === 'crecimiento' ? filas.find((i) => i.clave === CLAVE_JUEGA_GANA) : undefined
+  const deCrecimiento = juega ? filas.filter((i) => i.clave !== CLAVE_JUEGA_GANA) : filas
 
   const editable = puedeCerrar && !cerrado
   const bloqueado = !editable || guardando
@@ -114,7 +128,7 @@ export function FormularioCierre({
         {nota ? <span className="font-normal normal-case tracking-normal text-slate-500">{nota}</span> : null}
       </p>
 
-      {g.tipo === 'crecimiento' ? (
+      {g.tipo === 'crecimiento' && deCrecimiento.length > 0 ? (
         <div className="-mx-1 overflow-x-auto px-1">
           <table className="w-full min-w-[560px] text-xs">
             <thead>
@@ -127,7 +141,7 @@ export function FormularioCierre({
               </tr>
             </thead>
             <tbody>
-              {filas.map((i) => {
+              {deCrecimiento.map((i) => {
                 const fila = datos[i.clave] ?? {}
                 const anterior = numeroDeCampo(fila.anterior ?? '')
                 const actual = numeroDeCampo(fila.actual ?? '')
@@ -200,6 +214,16 @@ export function FormularioCierre({
         </div>
       ) : null}
 
+      {juega ? (
+        <JuegaGanaCampos
+          indicador={juega}
+          periodo={periodo}
+          valor={datos[juega.clave]?.concursos ?? ''}
+          editable={editable}
+          onCampo={(valor) => onCampo(juega.clave, 'concursos', valor)}
+        />
+      ) : null}
+
       {g.tipo === 'marca_propia' ? (
         <MarcaPropiaCampos
           fila={datos[filas[0].clave] ?? {}}
@@ -222,7 +246,9 @@ export function FormularioCierre({
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <p className="text-[11px] text-slate-500">
           {g.tipo === 'crecimiento'
-            ? 'El % sale del crecimiento contra la meta; no se teclea el porcentaje.'
+            ? juega
+              ? 'El % sale del crecimiento contra la meta —y, en «Juega y gana», de los concursos contra los días del mes—; no se teclea el porcentaje.'
+              : 'El % sale del crecimiento contra la meta; no se teclea el porcentaje.'
             : g.tipo === 'marca_propia'
               ? 'El % sale de los SKU incorporados sobre lo debido; no se teclea el porcentaje.'
               : 'El % lo decide la cantidad de capturas: con CERO el punto pasa.'}
@@ -240,6 +266,79 @@ export function FormularioCierre({
             {guardando ? 'Declarando…' : 'Declarar sin capturas'}
           </Button>
         ) : null}
+      </div>
+    </div>
+  )
+}
+
+/* --- JUEGA Y GANA --------------------------------------------------------- */
+
+/**
+ * El campo de «Juega y gana»: UN número —los concursos del mes— contra la
+ * meta del sistema, que son los DÍAS del mes evaluado.
+ *
+ * No hay «mes anterior» ni crecimiento: la meta cambia con cada período
+ * (30 días en un mes de 30) y el % es BINARIO —un concurso por día o
+ * nada—, así que el resultado en vivo se muestra como `concursos de días`.
+ */
+function JuegaGanaCampos({
+  indicador,
+  periodo,
+  valor,
+  editable,
+  onCampo
+}: {
+  indicador: CierreIndicador
+  periodo: string
+  valor: string
+  editable: boolean
+  onCampo: (valor: string) => void
+}) {
+  const dias = diasDelPeriodo(periodo)
+  const concursos = numeroDeCampo(valor)
+  const r = concursos !== null && dias !== null ? juegaGana(concursos, dias) : null
+  return (
+    <div className="mt-3 flex flex-wrap items-end gap-4 rounded-lg border border-primary-100 bg-white/70 p-2.5">
+      <div className="min-w-[220px]">
+        <p className="text-[11px] font-bold text-slate-600">
+          {indicador.nombre}
+          <span
+            className="ml-1.5 rounded-full bg-primary-50 px-1.5 py-0.5 text-[10px] font-bold text-primary-700"
+            title="Un concurso por cada día del mes evaluado"
+          >
+            meta {dias ?? '—'} concursos
+          </span>
+        </p>
+        <p className="text-[11px] text-slate-500">
+          {dias !== null
+            ? `Un concurso por día: ${etiquetaPeriodo(periodo)} tiene ${dias} días.`
+            : 'No se pudieron calcular los días del período.'}
+        </p>
+      </div>
+      <label className="block">
+        <span className="block text-[11px] font-bold text-slate-600">Concursos del mes</span>
+        <input
+          type="text"
+          inputMode="numeric"
+          value={valor}
+          placeholder="0"
+          aria-label={`Concursos del mes de ${indicador.nombre}`}
+          title="La cantidad de «Juega y gana» que hubo en el mes"
+          onChange={(e) => onCampo(e.target.value)}
+          disabled={!editable}
+          className="w-32 rounded-lg border border-slate-200 px-2 py-1 text-right text-xs font-bold tabular-nums focus:border-primary focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
+        />
+      </label>
+      <div className="rounded-lg bg-white px-3 py-1.5 text-xs shadow-sm">
+        <p className="text-[11px] uppercase tracking-wide text-slate-400">Resultado en vivo</p>
+        <p
+          className={cn(
+            'font-bold tabular-nums',
+            r === null ? 'text-slate-400' : r.porcentaje === 100 ? 'text-emerald-600' : 'text-red-600'
+          )}
+        >
+          {r ? `${r.concursos} de ${r.dias} días → ${r.porcentaje} %` : '—'}
+        </p>
       </div>
     </div>
   )

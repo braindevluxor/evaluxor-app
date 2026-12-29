@@ -15,6 +15,7 @@ function fuente(rel: string): string {
 const pagina = fuente('../pages/Cierres.tsx')
 const datos = fuente('./data/cierres.ts')
 const merc = fuente('./cierresMercadeo.ts')
+const form = fuente('../components/FormularioCierre.tsx')
 const th = fuente('./cierresTalento.ts')
 const consola = fuente('../components/layouts/ConsoleLayout.tsx')
 const app = fuente('../App.tsx')
@@ -633,6 +634,29 @@ describe('cierres · dónde vive', () => {
     expect(datos).toContain('export async function listarImagenesCierros')
     expect(datos).toContain('export async function subirImagenCierros')
     expect(datos).toContain('export async function borrarImagenCierros')
+  })
+
+  it('Juega y gana mide UN CONCURSO POR DÍA, no un crecimiento', () => {
+    // La regla que pidió el usuario: la meta de «Juega y gana» es la
+    // cantidad de DÍAS del mes evaluado (30 días → 30 o más concursos),
+    // no el crecimiento del 5 % de las otras métricas de Redes.
+    expect(merc).toContain('export const CLAVE_JUEGA_GANA')
+    expect(merc).toContain('export function diasDelPeriodo')
+    expect(merc).toContain('export function juegaGana')
+    // Binario: un concurso por día o nada.
+    expect(merc).toMatch(/porcentaje = n >= d \? 100 : 0/)
+    // El panel le pide UN campo —los concursos— y muestra la meta que
+    // calcula el sistema desde el período, con el % en vivo.
+    expect(form).toContain('function JuegaGanaCampos')
+    expect(form).toContain('Concursos del mes')
+    expect(form).toContain('meta {dias ?? ')
+    expect(form).toContain('diasDelPeriodo(periodo)')
+    // Al declarar usa los días del MES, y el campo no se arrastra.
+    expect(pagina).toContain('if (i.clave === CLAVE_JUEGA_GANA)')
+    expect(pagina).toContain('juegaGana(concursos, dias)')
+    expect(pagina).toContain('if (clave === CLAVE_JUEGA_GANA) continue')
+    // Y en «Pesos y objetivos» la meta se lee distinto que la de crecimiento.
+    expect(pagina).toContain("'1 concurso/día'")
   })
 
   it('lo importado y lo consultado por API se GUARDAN y se restauran al recargar', () => {
